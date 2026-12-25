@@ -391,8 +391,15 @@
     if (!mount) { mount = el('div', 'viz-stage'); fig.insertBefore(mount, fig.firstChild); }
     mount.innerHTML = ''; mount.classList.add('is-mounted');
     var wrap = el('div', 'viz-canvas'), canvas = el('canvas'), stepCap = el('p', 'viz-step'), bar = el('div', 'viz-controls');
-    wrap.appendChild(canvas); mount.appendChild(wrap); mount.appendChild(stepCap); mount.appendChild(bar);
+    /* A guided simulator adds: a header that names it, a rail of steps with the narration ABOVE the picture
+       (read what to do, then look), and a watch strip of the live values below it. */
+    var head = el('div', 'viz-head'), top = el('div', 'viz-top'), rail = el('div', 'viz-rail'), say = el('div', 'viz-say'), watchEl = el('div', 'viz-watch');
+    head.hidden = top.hidden = watchEl.hidden = true; say.setAttribute('aria-live', 'polite'); top.appendChild(rail); top.appendChild(say);
+    wrap.appendChild(canvas); mount.appendChild(head); mount.appendChild(top); mount.appendChild(wrap); mount.appendChild(watchEl); mount.appendChild(stepCap); mount.appendChild(bar);
     stepCap.hidden = true; stepCap.setAttribute('aria-live', 'polite');
+    if (opts.title) { head.hidden = false; head.appendChild(el('span', 'viz-kind', opts.kind || 'Simulator')); head.appendChild(el('span', 'viz-name', opts.title)); }
+    var lastSay = null, lastWatch = null;
+    function escH(v) { return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
     var capEl = fig.querySelector('figcaption');
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', opts.label || (capEl ? capEl.textContent.trim() : 'Interactive figure'));
@@ -425,6 +432,12 @@
         VZ.text(ctx, 'This figure hit an error: ' + (e && e.message ? e.message : e), 16, 24, { color: C.rose, size: 13 });
       }
       ctx.restore();
+      if (opts.watch) {
+        try {
+          var hw = (opts.watch(st, S) || []).map(function (x) { return '<span class="vw' + (x[2] ? ' vw-' + x[2] : '') + '"><b>' + escH(x[0]) + '</b>' + escH(x[1]) + '</span>'; }).join('');
+          if (hw !== lastWatch) { lastWatch = hw; watchEl.hidden = !hw; watchEl.innerHTML = hw; }
+        } catch (e) { if (!failed) report(id + ' watch: ' + e); failed = true; }
+      }
     }
     function frame(now) {
       raf = 0; var dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
@@ -501,24 +514,75 @@
         rec.sync = function () { if (ti.value !== st[c.key]) ti.value = st[c.key]; };
         rec.test = function () { var keep = ti.value; ['', 'a', 'the quick brown fox 123 !?', keep].forEach(function (v) { ti.value = v.slice(0, ti.maxLength > 0 ? ti.maxLength : 80); ti.dispatchEvent(new Event('input')); paint(); }); };   // a reader cannot type past maxLength either
       } else if (c.type === 'steps') {
-        var key = c.key || 'step', count = c.count || (c.captions ? c.captions.length : 1);
+        /* Two shapes. captions: [...]  a caption under the picture (the original form).
+           steps: [{ say: 'html' | function (st), set: {key: value} | function (st, stage) }, ...]  a guided simulator:
+           a clickable rail, narration above the picture, Next / Back / Reset (and Play with play: ms), keys n b r.
+           Other controls may carry from: n (shown from step n on) or at: [n, m] (shown only at those steps). */
+        var key = c.key || 'step', list = c.steps || null, count = list ? list.length : (c.count || (c.captions ? c.captions.length : 1));
         if (st[key] == null) st[key] = 0;
-        node = el('div', 'vc vc-steps'); var prev = el('button', 'vc-btn', 'Back'), pos = el('span', 'vc-pos'), next = el('button', 'vc-btn is-primary', 'Next');
-        prev.type = next.type = 'button'; node.appendChild(prev); node.appendChild(pos); node.appendChild(next);
-        var go = function (i) {
-          i = VZ.clamp(i, 0, count - 1); if (i === st[key]) return; S.prevStep = st[key]; st[key] = i; stepStart = performance.now(); S.stepT = reduced ? 99 : 0; rec.sync(); changed(key);
+        node = el('div', 'vc vc-steps'); var prev = el('button', 'vc-btn', 'Back'), pos = el('span', 'vc-pos'), next = el('button', 'vc-btn is-primary', list ? 'Next \u25B8' : 'Next');
+        prev.type = next.type = 'button';
+        if (list) { node.appendChild(next); node.appendChild(prev); } else { node.appendChild(prev); node.appendChild(pos); node.appendChild(next); }
+        var segs = [], timer = 0, playB = null, resetB = null, st0 = null;
+        var stopPlay = function () { if (timer) { clearInterval(timer); timer = 0; if (playB) playB.textContent = '\u25B6 Play'; } };
+        var applySet = function (i) {
+          var sp = list && list[i]; if (!sp || !sp.set) return;
+          var o = typeof sp.set === 'function' ? sp.set(st, api) : sp.set;
+          if (o) Object.keys(o).forEach(function (k) { st[k] = o[k]; if (opts.onChange) { try { opts.onChange(k, st[k], st, api); } catch (e) { report(id + ' onChange(' + k + '): ' + e); } } });
+        };
+        var go = function (i, force) {
+          i = VZ.clamp(i, 0, count - 1); if (i === st[key] && !force) return;
+          S.prevStep = st[key]; st[key] = i; stepStart = performance.now(); S.stepT = reduced ? 99 : 0;
+          applySet(i); ctrls.forEach(function (k) { if (k.sync) k.sync(); }); changed(key);
           api.kick(opts.stepDuration == null ? 2.2 : opts.stepDuration);
         };
-        prev.addEventListener('click', function () { go(st[key] - 1); }); next.addEventListener('click', function () { go(st[key] + 1); });
+        if (list) {
+          top.hidden = false;
+          list.forEach(function (sp, i) { var b = el('button', 'viz-seg'); b.type = 'button'; b.setAttribute('aria-label', 'Go to step ' + (i + 1) + ' of ' + count); b.addEventListener('click', function () { stopPlay(); go(i); }); rail.appendChild(b); segs.push(b); });
+          if (c.play) {
+            playB = el('button', 'vc-btn', '\u25B6 Play'); playB.type = 'button';
+            playB.addEventListener('click', function () {
+              if (timer) { stopPlay(); return; }
+              if (st[key] >= count - 1) go(0, true);
+              playB.textContent = '\u275A\u275A Pause';
+              timer = setInterval(function () { if (st[key] >= count - 1) stopPlay(); else go(st[key] + 1); }, typeof c.play === 'number' ? c.play : 1800);
+            });
+            node.appendChild(playB);
+          }
+          resetB = el('button', 'vc-btn', 'Reset'); resetB.type = 'button';
+          resetB.addEventListener('click', function () {
+            stopPlay(); if (st0) Object.keys(st0).forEach(function (k) { st[k] = st0[k]; });
+            try { if (opts.reset) opts.reset(st, api); } catch (e) { report(id + ' reset: ' + e); }
+            go(0, true);
+          });
+          node.appendChild(resetB); node.appendChild(pos);
+          var keys = el('span', 'vc-keys'); keys.innerHTML = '<kbd>n</kbd><kbd>b</kbd><kbd>r</kbd>'; keys.title = 'Keyboard, when this simulator has the focus: n next, b back, r reset'; node.appendChild(keys);
+          mount.addEventListener('keydown', function (e) {
+            var tg = e.target && e.target.tagName; if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
+            var kk = (e.key || '').toLowerCase();
+            if (kk === 'n') { stopPlay(); go(st[key] + 1); } else if (kk === 'b') { stopPlay(); go(st[key] - 1); } else if (kk === 'r') resetB.click();
+          });
+        }
+        prev.addEventListener('click', function () { stopPlay(); go(st[key] - 1); }); next.addEventListener('click', function () { stopPlay(); go(st[key] + 1); });
         rec.key = key;
         rec.sync = function () {
-          pos.textContent = 'Step ' + (st[key] + 1) + ' of ' + count; prev.disabled = st[key] <= 0; next.disabled = st[key] >= count - 1;
+          pos.textContent = list ? (st[key] + 1) + ' / ' + count : 'Step ' + (st[key] + 1) + ' of ' + count; prev.disabled = st[key] <= 0; next.disabled = st[key] >= count - 1;
           if (c.captions) { stepCap.hidden = false; stepCap.textContent = c.captions[st[key]] || ''; }
+          if (list) {
+            segs.forEach(function (b, i) { b.className = 'viz-seg' + (i < st[key] ? ' is-done' : i === st[key] ? ' is-on' : ''); });
+            var sp = list[st[key]] || {}, html = '';
+            try { html = typeof sp.say === 'function' ? sp.say(st, api) : (sp.say || ''); } catch (e) { report(id + ' say: ' + e); }
+            if (html !== lastSay) { lastSay = html; say.innerHTML = html; if (VZ.onSay) VZ.onSay(say); }
+            ctrls.forEach(function (k) { var d = k.def; if (d && k.node && (d.from != null || d.at)) k.node.hidden = d.at ? d.at.indexOf(st[key]) < 0 : st[key] < d.from; });
+          }
         };
+        rec.afterInit = function () { st0 = {}; Object.keys(st).forEach(function (k) { var v = st[k]; if (v === null || typeof v !== 'object') st0[k] = v; }); applySet(st[key]); };
         rec.sync(); api.goStep = go;
+        if (list && count === 1) { next.hidden = prev.hidden = pos.hidden = rail.hidden = true; if (keys) keys.hidden = true; }   /* one step: narration and Reset only */
         rec.test = function () {
           for (var i = 0; i < count; i++) { go(i); [0, 0.2, 0.5, 1, 99].forEach(function (t) { S.stepT = t; paint(); }); }
           for (i = count - 1; i >= 0; i--) { go(i); S.stepT = 99; paint(); }
+          if (resetB) { resetB.click(); paint(); }
         };
       } else { report(id + ': unknown control type ' + c.type); return; }
       if (c.title) node.title = c.title;
@@ -551,6 +615,7 @@
     else window.addEventListener('resize', function () { if (size()) request(); });
     if (window.IntersectionObserver) new IntersectionObserver(function (en) { visible = en[0].isIntersecting; if (visible) request(); }, { rootMargin: '120px' }).observe(wrap);
     try { if (opts.init) opts.init(st, api); } catch (e) { report(id + ' init: ' + e); }
+    ctrls.forEach(function (c) { if (c.afterInit) c.afterInit(); });
     ctrls.forEach(function (c) { if (c.sync) c.sync(); });
     size(); request();
 
@@ -588,7 +653,8 @@
      Text that leaves the board or is under 11 px is reported as a layout error (at most three per figure and width). */
   VZ.selfTest = function (widths) {
     VZ.audit = true; VZ.auditLog = []; VZ._audSeen = {};
-    (widths || [338, 420, 578, 620, 640, 700, 900]).forEach(function (w) { VZ.stages.forEach(function (s) { s._test(w); }); });
+    widths = widths || [338, 420, 578, 620, 640, 700, 900];
+    VZ.stages.forEach(function (s) { (s.opts.testWidths || widths).forEach(function (w) { s._test(w); }); });
     VZ.audit = false;
     var count = {};
     VZ.auditLog.forEach(function (m) { var k = m.split(': "')[0]; count[k] = (count[k] || 0) + 1; if (count[k] <= 3) report('layout: ' + m); });

@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Week 7 · One neuron: regression and classification · Token by Token</title>
-<meta name="description" content="Train a single artificial neuron twice: once to predict a number with mean squared error, once to predict a probability with a sigmoid and cross-entropy.">
+<meta name="description" content="One neuron, step by step: weights, bias and activation, fitting a line with the mean squared error, answering yes or no with the sigmoid and cross-entropy, and the pattern one neuron cannot learn.">
 <!-- share:start (written by tools/build_meta.py) -->
 <link rel="canonical" href="https://jamilasad.github.io/token-by-token/lessons/w07-neuron.html">
 <meta property="og:site_name" content="Token by Token">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Week 7 · One neuron: regression and classification · Token by Token">
-<meta property="og:description" content="Train a single artificial neuron twice: once to predict a number with mean squared error, once to predict a probability with a sigmoid and cross-entropy.">
+<meta property="og:description" content="One neuron, step by step: weights, bias and activation, fitting a line with the mean squared error, answering yes or no with the sigmoid and cross-entropy, and the pattern one neuron cannot learn.">
 <meta property="og:url" content="https://jamilasad.github.io/token-by-token/lessons/w07-neuron.html">
 <meta property="og:image" content="https://jamilasad.github.io/token-by-token/assets/share.png">
 <meta property="og:image:width" content="1200">
@@ -23,153 +23,450 @@
 </head>
 <body data-page="lesson" data-id="w07">
 <main id="main">
-<article class="lesson">
+<article class="lesson v2">
 
 <header class="lesson-head">
   <h1>One neuron: regression and classification</h1>
-  <p class="lede">The largest language model is built from a part so small you can compute it on paper. This week you take one such part, train it to predict a number, train it again to make a decision, and find the simple pattern it cannot learn.</p>
+  <p class="lede">Every large language model is built from one small part, repeated billions of times. This week you take that part, a single neuron, and teach it two jobs: to predict a number, and to answer yes or no.</p>
 </header>
 
+<section id="before">
+  <h2>Before you start</h2>
+  <p>This lesson uses five ideas from earlier weeks. <mark>Click one for a one-minute recap.</mark> It opens beside the lesson, so you keep your place.</p>
+  <ol id="prereq"></ol>
+</section>
+
 <section id="where">
-  <h2>Where we are</h2>
-  <p>The foundations are in place. You have the dot product (week 3), derivatives and the chain rule (week 4), a way to score probabilities (week 5) and a way to walk downhill (week 6). Now they meet for the first time in a model that learns from data. Every later model in this course is trained by the same four moves: predict, measure the loss, compute the gradient, update.</p>
+  <h2>The plan for this week</h2>
+  <p>A neuron is a small machine with a few knobs. This week is one story with four stops:</p>
+  <ol class="storymap">
+    <li><strong>Meet the neuron</strong><span>Inputs, weights, a bias, one output.</span></li>
+    <li><strong>Job 1: predict a number</strong><span>How long does a message take to read?</span></li>
+    <li><strong>Job 2: answer yes or no</strong><span>Is this email spam?</span></li>
+    <li><strong>The limit</strong><span>A pattern one neuron cannot learn.</span></li>
+  </ol>
+  <p>For each job you answer the same three questions: <mark>What does the neuron compute?</mark> <mark>How wrong is it?</mark> <mark>Which way should its knobs turn?</mark> Every model in this course, up to the largest, is trained by answering these three questions again and again.</p>
   <p>By the end of the week you will be able to:</p>
   <ul class="objectives">
-    <li>Compute the output of a neuron by hand, and say what the weights and the bias each do.</li>
-    <li>Derive the gradient of the mean squared error for a line, and use it to fit data.</li>
-    <li>Turn a score into a probability with the sigmoid, and train with binary cross-entropy.</li>
-    <li>Explain why squared error is a poor loss for a neuron that outputs a probability.</li>
-    <li>Find the decision boundary of a neuron, and recognize data that no single neuron can separate.</li>
+    <li>Compute the output of a neuron by hand, and say what each weight and the bias do.</li>
+    <li>Measure how wrong a line is with the mean squared error, and explain why we square.</li>
+    <li>Work out which way to turn each knob, and train a line on data.</li>
+    <li>Turn a score into a chance with the sigmoid, and measure it with cross-entropy.</li>
+    <li>Find the decision boundary of a neuron, and spot data that one neuron cannot separate.</li>
   </ul>
 </section>
 
-<section id="neuron">
-  <h2>The artificial neuron</h2>
-  <p>An <span class="term">artificial neuron</span> takes several numbers and returns one. It does so in two moves.</p>
-  <ol>
-    <li><strong>A weighted sum.</strong> Multiply each input \(x_i\) by its own <span class="term">weight</span> \(w_i\), add the results, and add one more number \(b\), the <span class="term">bias</span>: \(z = w_1x_1 + w_2x_2 + \dots + b\). With vectors, that is the dot product of week 3 plus a constant: \(z = \mathbf{w}\cdot\mathbf{x} + b\).</li>
-    <li><strong>An <span class="term">activation function</span>.</strong> Pass \(z\) through a fixed function \(f\): the output is \(a = f(z)\).</li>
-  </ol>
-  <p>A weight says how much its input matters, and in which direction. A large positive weight means “more of this pushes the output up”. A negative weight pushes it down, and a weight near zero ignores the input. The bias sets the output when all inputs are zero: it is the neuron’s default leaning. The weights and the bias are the parameters, and training changes only them.</p>
+<section id="neuron" class="step" data-min="15">
+  <h2>Meet the neuron</h2>
+  <p class="why"><b>Why start here</b> Every model in this course is made of neurons. If you can compute one by hand, nothing later is magic.</p>
+  <p>An <span class="term">artificial neuron</span> takes a few numbers in and gives one number out. It does this in four small moves:</p>
+  <ul class="points">
+    <li class="x"><span class="k k-x">Inputs</span> come in. Each input is a number from the data, for example the length of a message.</li>
+    <li class="w">Each input is multiplied by its own <span class="k k-w">weight</span>. The weight says <strong>how much that input matters</strong>.</li>
+    <li class="b">One more number is added: the <span class="k k-b">bias</span>. It is the starting value, before any input counts.</li>
+    <li class="o">The total goes through an <span class="term">activation function</span>. What comes out is the <span class="k k-o">output</span>.</li>
+  </ul>
+  <p>Do not learn a formula yet. <mark>Run the simulator first.</mark> It builds the formula one move at a time, with real numbers.</p>
 
   <figure class="viz" id="v-neuron">
     <div class="viz-stage"></div>
-    <figcaption><strong>Inside one neuron.</strong> Two inputs on the left, one output on the right. Step through the calculation, then move the sliders and follow the numbers. Blue links have positive weights and rose links negative ones, and a thicker link means a larger weight. The last step applies the sigmoid, which is explained later on this page.</figcaption>
+    <figcaption><strong>Inside one neuron.</strong> Two inputs enter on the left and one output leaves on the right. Press Next to run the calculation one move at a time. The lines of arithmetic under the picture show the same numbers. In the last step you can change the weights, the bias and the activation.</figcaption>
   </figure>
 
-  <p>On the last step, set both weights to zero. The inputs stop mattering, and only the bias decides. Then raise one weight to its maximum and see how a small change in that input swings the output. The name “neuron” comes from a loose analogy with brain cells. The analogy will not help you further. Treat it as arithmetic: a dot product, a shift, and a bend.</p>
-  <p>The choice of activation decides what the output means. With no activation (\(f(z) = z\)) the neuron predicts any real number. With a squashing function it can predict a probability. We take them in that order.</p>
+  <p>Now the same thing as one line. The colors match the simulator:</p>
+  <div class="math-block">\[ \ko{\text{output}} = f\bigl(\,\underbrace{\kw{w_1}\kx{x_1} + \kw{w_2}\kx{x_2} + \kb{b}}_{\text{the weighted sum } z}\,\bigr) \]</div>
+  <p>The part under the brace is the <span class="term">weighted sum</span>, written \(z\). It is the <a data-recap="weighted-sum" href="w03-linear-algebra.html#dot">dot product of week 3</a> plus the bias. \(f\) is the activation function.</p>
+  <h3>What each knob does</h3>
+  <ul class="points">
+    <li class="w">A <strong>large positive</strong> <span class="k k-w">weight</span>: more of this input pushes the output <strong>up</strong>.</li>
+    <li class="w">A <strong>negative</strong> <span class="k k-w">weight</span>: more of this input pushes the output <strong>down</strong>.</li>
+    <li class="w">A <span class="k k-w">weight</span> <strong>near zero</strong>: the neuron ignores this input.</li>
+    <li class="b">The <span class="k k-b">bias</span>: the output when every input is 0. It is the neuron’s default answer.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> The weights and the bias are the only numbers that training changes. They are called the <span class="term">parameters</span>. The inputs come from the data and are never changed.</p>
+  <h3>What the activation function is for</h3>
+  <p>The activation function is the last move. It decides <strong>what the output means</strong>:</p>
+  <ul class="points">
+    <li class="o"><strong>No activation</strong> (the output is \(z\) itself): the neuron can give any number. This suits “how many seconds?”.</li>
+    <li class="o"><strong>A squashing activation</strong> (the output stays between 0 and 1): the output can be read as a chance. This suits “yes or no?”.</li>
+  </ul>
+  <p>These are the two jobs of this week, and we take them in that order. One more remark: the word “neuron” comes from a loose comparison with brain cells. The comparison will not help you further. Think of a neuron as arithmetic: multiply, add, bend.</p>
+  <div id="c1"></div>
 </section>
 
-<section id="regression">
-  <h2>Linear regression: predicting a number</h2>
-  <p>Predicting a number is called <span class="term">regression</span>. Our data is five messages, with their length \(x\) in tens of words and the time \(y\) in seconds that a person took to read them (invented numbers):</p>
+<section id="regression" class="step" data-min="12">
+  <h2>Job 1: predict a number</h2>
+  <p class="why"><b>Why now</b> The simplest thing a neuron can do is give a number. We need a small problem to try it on.</p>
+  <p>The problem: <strong>how long does a person need to read a message?</strong> We timed five messages. (The numbers are invented for this lesson.)</p>
   <table>
-    <thead><tr><th>Length \(x\)</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead>
-    <tbody><tr><td>Time \(y\)</td><td>3</td><td>5</td><td>6</td><td>8</td><td>11</td></tr></tbody>
+    <thead><tr><th>Message</th><th class="num">1</th><th class="num">2</th><th class="num">3</th><th class="num">4</th><th class="num">5</th></tr></thead>
+    <tbody>
+      <tr><td><span class="k k-x">Length \(x\)</span>, in tens of words</td><td class="num">1</td><td class="num">2</td><td class="num">3</td><td class="num">4</td><td class="num">5</td></tr>
+      <tr><td><span class="k k-t">Time \(y\)</span>, in seconds</td><td class="num">3</td><td class="num">5</td><td class="num">6</td><td class="num">8</td><td class="num">11</td></tr>
+    </tbody>
   </table>
-  <p>With one input and no activation, the neuron computes \(\hat y = wx + b\) (read “y hat”; a hat marks a prediction). That is a straight line with slope \(w\) and intercept \(b\). Which line is best? For each point take the error \(e = \hat y - y\), square it, and average over the \(n\) points:</p>
-  <div class="math-block">\[ \mathrm{MSE} = \frac{1}{n} \sum_{i=1}^{n} (\hat y_i - y_i)^2 \]</div>
-  <p>This is the <span class="term">mean squared error</span>. Squaring makes every error positive, so that a miss above does not cancel a miss below. It also makes one large error cost more than several small ones. And the result has a smooth slope everywhere, which gradient descent needs.</p>
+  <p>Predicting a number like this is called <span class="term">regression</span>. We use the smallest possible neuron: one input and no activation.</p>
+  <div class="math-block">\[ \ko{\hat y} = \kw{w}\,\kx{x} + \kb{b} \]</div>
+  <ul class="points">
+    <li class="o">\(\ko{\hat y}\) is read “y hat”. The hat means <strong>predicted</strong>. It is the neuron’s guess for the time.</li>
+    <li class="w">\(\kw{w}\) is the <strong>slope</strong>: how many seconds each extra ten words adds.</li>
+    <li class="b">\(\kb{b}\) is the <strong>intercept</strong>: the time for a message of zero words.</li>
+  </ul>
+  <p>This is the equation of a straight line. The simulator shows how five messages become five dots, and how one neuron becomes a line through them.</p>
 
-  <figure class="viz" id="v-line">
+  <figure class="viz" id="v-data">
     <div class="viz-stage"></div>
-    <figcaption><strong>Fit a line by hand, then by gradient.</strong> Each shaded square is one squared error, and the loss is their average area. Move the slope and the intercept to make the squares as small as you can. Then press the step buttons to let gradient descent continue from wherever you stopped.</figcaption>
+    <figcaption><strong>From messages to a line.</strong> Each message becomes one dot: its length across, its reading time up. A neuron with one input is a straight line through the chart. Press Next to see what the slope and the intercept do and how the line predicts a new message. In the last step, move the line yourself and switch to three other problems with the same shape. All four data sets are invented.</figcaption>
   </figure>
 
-  <p>The best possible loss here is 0.22, at slope 1.9 and intercept 0.9. See how close you get by hand. Then set the slope to 0 and press “One gradient step” several times: the first steps are large and the later ones small. Notice also that the line gets the slope roughly right long before it gets the intercept right. That is the ravine of week 6, in a real problem.</p>
-
-  <h3>Deriving the gradient</h3>
-  <p>We need \(\partial \mathrm{MSE}/\partial w\) and \(\partial \mathrm{MSE}/\partial b\). Start with a single point, whose loss is \(\ell = e^2\) with \(e = wx + b - y\). Use the chain rule: how much does \(\ell\) change with \(e\), times how much does \(e\) change with the parameter.</p>
-  <div class="math-block">\[ \frac{\partial \ell}{\partial e} = 2e, \qquad \frac{\partial e}{\partial w} = x, \qquad \frac{\partial e}{\partial b} = 1 \]</div>
-  <div class="math-block">\[ \frac{\partial \ell}{\partial w} = 2e\,x, \qquad \frac{\partial \ell}{\partial b} = 2e \]</div>
-  <p>The derivative of an average is the average of the derivatives, so</p>
-  <div class="math-block">\[ \frac{\partial\,\mathrm{MSE}}{\partial w} = \frac{2}{n}\sum_i e_i x_i, \qquad \frac{\partial\,\mathrm{MSE}}{\partial b} = \frac{2}{n}\sum_i e_i \]</div>
-  <p>Check it on our data with \(w = 1\), \(b = 1\). The predictions are 2, 3, 4, 5, 6 and the errors are −1, −2, −2, −3, −5. The loss is \((1 + 4 + 4 + 9 + 25)/5 = 8.6\). The slope gradient is \(\tfrac{2}{5}(-1 - 4 - 6 - 12 - 25) = -19.2\), and the intercept gradient is \(\tfrac{2}{5}(-13) = -5.2\). Both are negative, so both parameters should increase. With a learning rate of 0.02 the new values are \(w = 1.384\) and \(b = 1.104\), and the loss falls to about 2.6.</p>
-  <p>Read the formula in words, because it returns in every layer of every network: <strong>the gradient for a weight is the error times the input that the weight multiplied</strong>. An input of zero took no part in the prediction, so its weight gets no blame.</p>
+  <p>Many everyday problems have this shape. In the last step of the simulator, switch the data: the size and price of a home, hours of study and a test score, the temperature and ice creams sold. Each time the dots lie near a line, and one neuron can describe them.</p>
+  <p class="keep"><b>Keep this</b> A neuron with one input and no activation is a straight line. Training means finding the \(\kw{w}\) and \(\kb{b}\) whose line fits the dots best.</p>
+  <p>But what does “best” mean? That is the next stop.</p>
 </section>
 
-<section id="logistic">
-  <h2>Logistic regression: predicting a probability</h2>
-  <p>Now a yes-or-no question: is this email spam? This is <span class="term">classification</span>. Say the only input is the number of links in the email, and we have ten labeled examples (invented): normal emails with 0, 1, 1, 2 and 4 links, and spam with 3, 5, 6, 7 and 8. The label \(y\) is 1 for spam and 0 for normal.</p>
-  <p>A line is a bad tool here. It would predict values such as −0.3 or 1.4, which cannot be probabilities. We want an output that stays between 0 and 1, whatever the weighted sum is. The <span class="term">sigmoid</span> function does that:</p>
+<section id="mse" class="step" data-min="15">
+  <h2>How wrong is a line?</h2>
+  <p class="why"><b>Why now</b> “The best line” means nothing until we can give every line a score. We need <strong>one number</strong> that is small for a good line and large for a bad one. This number is called the <span class="term">loss</span>.</p>
+  <p>We build the score in three tries. The first two fail. The reason they fail explains the formula that everyone uses.</p>
+
+  <figure class="viz" id="v-error">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Three ways to score a line.</strong> Each rose stick is the gap between the line and one dot. Press Next to see the gaps added up (which fails), then taken without their signs, then squared. The table shows the numbers for each message. In the last step, move the line and choose the score yourself.</figcaption>
+  </figure>
+
+  <p>Here is the same path in words:</p>
+  <ol class="walk">
+    <li><strong>The gap.</strong> For each message, <span class="k k-e">gap</span> = prediction − truth. In symbols: \(\ke{e} = \ko{\hat y} - \kt{y}\). A negative gap means the line is too low at that dot.</li>
+    <li><strong>Try 1: add the gaps.</strong> This fails. Positive and negative gaps cancel, so a terrible line can get the perfect score 0.</li>
+    <li><strong>Try 2: drop the signs.</strong> Take each gap as a positive number (its absolute value). This works, and it is used in practice. But it treats one miss of 4 the same as four misses of 1, and its curve has a sharp corner at zero, which makes the next stop harder.</li>
+    <li><strong>Try 3: square the gaps.</strong> A square is never negative, so nothing cancels. A big miss costs much more than a small one: a gap of 4 costs 16. And the curve is smooth everywhere.</li>
+  </ol>
+  <p>The third try is the <span class="term">mean squared error</span>, or MSE:</p>
+  <div class="math-block">\[ \ke{\mathrm{MSE}} = \frac{1}{n} \sum_{i=1}^{n} \bigl(\ko{\hat y_i} - \kt{y_i}\bigr)^2 \]</div>
+  <p>Read it from the inside out: take each gap, square it, add the squares (the sign \(\sum\) means “add them up”), and divide by the number of messages \(n\). It is the <strong>mean</strong> of the <strong>squared</strong> <strong>errors</strong>.</p>
+  <p class="keep"><b>Keep this</b> The loss is one number that says how wrong the model is. For predicting numbers we use the MSE. Smaller is better, and 0 means every prediction is exact.</p>
+  <div id="c2"></div>
+</section>
+
+<section id="gradient" class="step" data-min="20">
+  <h2>Which way should the knobs turn?</h2>
+  <p class="why"><b>Why now</b> We can score a line. To improve it we must know, for each knob, <strong>whether to turn it up or down</strong>. Trying values by hand works for two knobs. A language model has billions.</p>
+  <h3>First, see the loss as a curve</h3>
+  <p>Hold \(\kb{b}\) still and change only \(\kw{w}\). Every value of \(\kw{w}\) gives one MSE. Plot them and you get a bowl.</p>
+
+  <figure class="viz" id="v-bowl">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The loss is a bowl.</strong> On the left is the line for the current slope w. On the right, each tried value of w becomes one point: w across, MSE up. All the points together form a bowl with the best w at the bottom. The amber line touches the bowl at your position. Its slope says which way is downhill.</figcaption>
+  </figure>
+
+  <p>The <a data-recap="slope" href="w04-calculus.html#slope">slope</a> of the bowl at your position tells you which way is downhill:</p>
+  <ul class="points">
+    <li class="e"><strong>Slope negative:</strong> the loss falls when \(\kw{w}\) goes up. So <strong>increase</strong> \(\kw{w}\).</li>
+    <li class="e"><strong>Slope positive:</strong> the loss falls when \(\kw{w}\) goes down. So <strong>decrease</strong> \(\kw{w}\).</li>
+    <li class="e"><strong>Slope zero:</strong> you are at the bottom. Stop.</li>
+  </ul>
+  <p>A model has many knobs. The slope for one knob, <mark>while all the other knobs are held still</mark>, is called a <span class="term">partial derivative</span>. It is written \(\partial\,\mathrm{MSE}/\partial w\) and read “the slope of the MSE for \(w\)”. The curly \(\partial\) only means “the other knobs are held still”. The list of all these slopes, one per knob, is the <span class="term">gradient</span>.</p>
+  <h3>Now find the slope without drawing the bowl</h3>
+  <p>Drawing the bowl needs the loss at every possible \(\kw{w}\). That is far too slow. We want a formula that gives the slope at once. We find it with <strong>one message</strong> and <strong>one small nudge</strong>.</p>
+
+  <figure class="viz" id="v-nudge">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One message, one small nudge.</strong> The boxes are the chain from the knob to the loss of one message: the knob, the prediction, the gap, the squared gap. Press Next to raise w by 0.01 and follow the change through each box. In the last step choose another message or nudge b.</figcaption>
+  </figure>
+
+  <p>The simulator used two short names. Here they are, with the full reasoning:</p>
+  <ol class="walk">
+    <li><strong>Name the pieces.</strong> For one message the gap is \(\ke{e} = \kw{w}\kx{x} + \kb{b} - \kt{y}\). Its squared gap is \(\ke{\ell} = \ke{e}^2\). The letter \(\ell\) is a small L, for “the loss of one message”. It is the same square as in the last section, with a short name.</li>
+    <li><strong>Link 1, from the knob to the gap.</strong> In \(\ke{e} = \kw{w}\kx{x} + \kb{b} - \kt{y}\), the knob \(\kw{w}\) is multiplied by \(\kx{x}\). So if \(\kw{w}\) grows by 1, the gap grows by \(\kx{x}\). The knob \(\kb{b}\) is added as it is, so if \(\kb{b}\) grows by 1, the gap grows by 1.</li>
+    <li><strong>Link 2, from the gap to its square.</strong> The slope of \(\ke{e}^2\) is \(2\ke{e}\). This is the power rule of week 4.</li>
+    <li><strong>Multiply the links.</strong> This is the <a data-recap="chain" href="w04-calculus.html#chain">chain rule</a>: a nudge passes through each link, and each link multiplies it.
+      <div class="math-block">\[ \frac{\partial \ke{\ell}}{\partial \kw{w}} = 2\ke{e}\cdot\kx{x} \qquad\qquad \frac{\partial \ke{\ell}}{\partial \kb{b}} = 2\ke{e}\cdot 1 \]</div></li>
+    <li><strong>All the messages.</strong> The MSE is the average of the \(\ell\) values, so its slope is the average of their slopes.
+      <div class="math-block">\[ \frac{\partial\,\mathrm{MSE}}{\partial \kw{w}} = \frac{2}{n}\sum_i \ke{e_i}\,\kx{x_i} \qquad\qquad \frac{\partial\,\mathrm{MSE}}{\partial \kb{b}} = \frac{2}{n}\sum_i \ke{e_i} \]</div></li>
+  </ol>
+  <p class="keep"><b>Keep this</b> The slope for a weight is <mark>the error times the input that the weight multiplied</mark>. This one sentence returns in every layer of every network in this course.</p>
+  <h3>Check it with numbers</h3>
+  <p>Take \(\kw{w} = 1\) and \(\kb{b} = 1\). Fill in the table row by row:</p>
+  <table>
+    <thead><tr><th>Message</th><th class="num">1</th><th class="num">2</th><th class="num">3</th><th class="num">4</th><th class="num">5</th><th class="num">Sum</th></tr></thead>
+    <tbody>
+      <tr><td><span class="k k-x">\(x\)</span></td><td class="num">1</td><td class="num">2</td><td class="num">3</td><td class="num">4</td><td class="num">5</td><td class="num"></td></tr>
+      <tr><td><span class="k k-t">truth \(y\)</span></td><td class="num">3</td><td class="num">5</td><td class="num">6</td><td class="num">8</td><td class="num">11</td><td class="num"></td></tr>
+      <tr><td><span class="k k-o">prediction \(\hat y = x + 1\)</span></td><td class="num">2</td><td class="num">3</td><td class="num">4</td><td class="num">5</td><td class="num">6</td><td class="num"></td></tr>
+      <tr><td><span class="k k-e">gap \(e\)</span></td><td class="num">−1</td><td class="num">−2</td><td class="num">−2</td><td class="num">−3</td><td class="num">−5</td><td class="num">−13</td></tr>
+      <tr><td>\(e^2\)</td><td class="num">1</td><td class="num">4</td><td class="num">4</td><td class="num">9</td><td class="num">25</td><td class="num">43</td></tr>
+      <tr><td>\(e \cdot x\)</td><td class="num">−1</td><td class="num">−4</td><td class="num">−6</td><td class="num">−12</td><td class="num">−25</td><td class="num">−48</td></tr>
+    </tbody>
+  </table>
+  <ul class="points">
+    <li class="e">MSE \(= 43 / 5 = 8.6\)</li>
+    <li class="w">Slope for \(\kw{w}\) \(= \tfrac{2}{5} \times (-48) = -19.2\)</li>
+    <li class="b">Slope for \(\kb{b}\) \(= \tfrac{2}{5} \times (-13) = -5.2\)</li>
+  </ul>
+  <p>Both slopes are negative. So both knobs should go <strong>up</strong>. That agrees with the picture: the line \(\hat y = x + 1\) lies under every dot.</p>
+  <div id="c3"></div>
+</section>
+
+<section id="train" class="step" data-min="15">
+  <h2>Let the neuron learn</h2>
+  <p class="why"><b>Why now</b> We have a score (the loss) and a direction (the gradient). Put them in a loop and the neuron improves itself. This is the training loop of every model in this course.</p>
+  <p>The loop has four moves. The last one is the <a data-recap="descent" href="w06-gradient-descent.html#update">update rule of week 6</a>.</p>
+  <ol class="walk">
+    <li><strong>Predict.</strong> Compute \(\ko{\hat y} = \kw{w}\kx{x} + \kb{b}\) for every message.</li>
+    <li><strong>Measure.</strong> Compute the loss, the MSE.</li>
+    <li><strong>Find the slopes.</strong> Compute the gradient with the two formulas above.</li>
+    <li><strong>Update.</strong> Move each knob a small step against its slope: new \(\kw{w}\) = old \(\kw{w}\) − learning rate × slope. The <span class="term">learning rate</span> is a small number, here 0.02, that keeps each step short.</li>
+  </ol>
+  <p>One step by hand, from \(\kw{w} = 1\) and \(\kb{b} = 1\):</p>
+  <ul class="points">
+    <li class="w">new \(\kw{w}\) \(= 1 - 0.02 \times (-19.2) = 1.384\)</li>
+    <li class="b">new \(\kb{b}\) \(= 1 - 0.02 \times (-5.2) = 1.104\)</li>
+    <li class="e">The MSE falls from 8.6 to about 2.6.</li>
+  </ul>
+  <p>The simulator runs the same loop as code, <mark>one line at a time</mark>. Watch the numbers after each line. Then press “Run 10 steps” a few times.</p>
+
+  <figure class="viz" id="v-code">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The training loop, line by line.</strong> On the left are the seven lines of the loop. The amber line is the one that runs next. Press “Next line” and read what that line just computed. The strip under the picture shows the current values. On the right, the line moves toward the dots and the loss falls. “Run 10 steps” repeats the whole loop ten times.</figcaption>
+  </figure>
+
+  <p>Three things to notice in the simulator:</p>
+  <ul class="points">
+    <li>The first steps are <strong>large</strong> and the later ones <strong>small</strong>. Near the bottom of the bowl the slope is small, so the steps shrink by themselves.</li>
+    <li>The slope \(\kw{w}\) is nearly right after a few steps. The intercept \(\kb{b}\) needs many more. This is the long, narrow valley of week 6, in a real problem.</li>
+    <li>The loss never reaches 0. The five dots do not lie exactly on a line. The best possible is 0.22, at \(\kw{w} = 1.9\) and \(\kb{b} = 0.9\).</li>
+  </ul>
+  <p>Here is the complete program. It is the simulator’s seven lines, plus the data and the starting values. You will run it in the lesson notebook.</p>
+<pre><code class="language-python">import numpy as np
+
+x = np.array([1, 2, 3, 4, 5])        # length of each message, in tens of words
+y = np.array([3, 5, 6, 8, 11])       # time to read each one, in seconds
+w, b = 1.0, 1.0                      # the two knobs; any starting values work
+lr = 0.02                            # learning rate: the size of each step
+
+for step in range(2000):
+    pred = w * x + b                 # 1. predict, for all five messages at once
+    gap = pred - y                   # 2. how far off is each prediction?
+    loss = np.mean(gap ** 2)         #    the MSE: one number
+    grad_w = 2 * np.mean(gap * x)    # 3. slope of the loss for w
+    grad_b = 2 * np.mean(gap)        #    slope of the loss for b
+    w = w - lr * grad_w              # 4. step against the slope
+    b = b - lr * grad_b
+
+print(w, b, loss)                    # about 1.9, 0.9 and 0.22</code></pre>
+  <p class="keep"><b>Keep this</b> Predict, measure, find the slopes, update. Repeat. Nothing else happens when a model is trained.</p>
+</section>
+
+<section id="logistic" class="step" data-min="15">
+  <h2>Job 2: answer yes or no</h2>
+  <p class="why"><b>Why now</b> Many questions do not ask for a number. Is this email spam? Is this review positive? Later in the course: which word comes next? For these the neuron must give a <strong>chance</strong>, a number between 0 and 1. The machine stays the same. Only its last move, the activation, changes.</p>
+  <p>The problem: <strong>is this email spam?</strong> We look at one thing only: the number of links in the email. A person has already sorted ten emails. (Invented data.)</p>
+  <ul class="inbox" aria-label="Ten sorted emails">
+    <li><span class="links" data-n="0"></span><span class="n">0 links</span><span class="tag ok">normal</span></li>
+    <li><span class="links" data-n="1"></span><span class="n">1 link</span><span class="tag ok">normal</span></li>
+    <li><span class="links" data-n="1"></span><span class="n">1 link</span><span class="tag ok">normal</span></li>
+    <li><span class="links" data-n="2"></span><span class="n">2 links</span><span class="tag ok">normal</span></li>
+    <li><span class="links" data-n="3"></span><span class="n">3 links</span><span class="tag bad">spam</span></li>
+    <li><span class="links" data-n="4"></span><span class="n">4 links</span><span class="tag ok">normal</span></li>
+    <li><span class="links" data-n="5"></span><span class="n">5 links</span><span class="tag bad">spam</span></li>
+    <li><span class="links" data-n="6"></span><span class="n">6 links</span><span class="tag bad">spam</span></li>
+    <li><span class="links" data-n="7"></span><span class="n">7 links</span><span class="tag bad">spam</span></li>
+    <li><span class="links" data-n="8"></span><span class="n">8 links</span><span class="tag bad">spam</span></li>
+  </ul>
+  <ul class="points">
+    <li class="t">The answer a person gave is called the <span class="term">label</span>, written \(\kt{y}\): <strong>1 for spam, 0 for normal</strong>.</li>
+    <li>Sorting things into groups is called <span class="term">classification</span>.</li>
+    <li>More links usually means spam, but not always: one normal email has 4 links and one spam email has only 3.</li>
+  </ul>
+  <p>Can the line from job 1 do this? Try it in the simulator. It fails, and the way it fails shows what we need.</p>
+
+  <figure class="viz" id="v-squash">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From a line to an S-curve.</strong> Each dot is one email: the number of links across, and up it is 1 for spam or 0 for normal. Press Next to see a straight line leave the range from 0 to 1, and then the sigmoid press it back inside. The later steps show what w and b do to the curve and where the chance is exactly one half.</figcaption>
+  </figure>
+
+  <p>The squashing function in the simulator is the <span class="term">sigmoid</span>:</p>
   <div class="math-block">\[ \sigma(z) = \frac{1}{1 + e^{-z}} \]</div>
-  <p>At \(z = 0\) it gives 0.5. At \(z = 2\) it gives 0.88, and at \(z = -2\) it gives 0.12. For large positive \(z\) it approaches 1 and for large negative \(z\) it approaches 0, without ever reaching them. It is softmax in disguise: softmax over the two logits \([z, 0]\) gives the first option \(e^z/(e^z + 1)\), and dividing top and bottom by \(e^z\) turns that into \(\sigma(z)\). So \(z\) is a logit, as in week 5.</p>
-  <p>A neuron with a sigmoid, \(p = \sigma(wx + b)\), read as the probability that \(y = 1\), is called <span class="term">logistic regression</span>. In spite of the name, it is a classifier.</p>
-
-  <h3>The loss: binary cross-entropy</h3>
-  <p>Week 5 told us how to score a predicted probability: take the negative log of the probability given to what really happened. If \(y = 1\) that probability is \(p\). If \(y = 0\) it is \(1 - p\). One formula covers both cases, because one of its two terms is always multiplied by zero:</p>
-  <div class="math-block">\[ \ell = -\bigl[\, y \ln p + (1 - y) \ln (1 - p) \,\bigr] \]</div>
-  <p>This is <span class="term">binary cross-entropy</span>. A spam email that got \(p = 0.9\) costs \(-\ln 0.9 = 0.105\). If it got \(p = 0.1\) it costs \(2.303\).</p>
-
-  <figure class="viz" id="v-sigmoid">
-    <div class="viz-stage"></div>
-    <figcaption><strong>A sigmoid neuron on one input.</strong> Dots at the top are spam and dots at the bottom are normal emails. The curve is the neuron’s probability of spam, and rose lines join each email to the probability it was given. The dashed line marks where the probability is exactly one half. Use the sliders, then let gradient descent finish.</figcaption>
-  </figure>
-
-  <p>The weight controls how <em>sharp</em> the change is, and the ratio \(-b/w\) controls <em>where</em> it happens. Make the weight large and place the step between 2 and 3. Most points are now perfect, but the normal email with 4 links is confidently wrong, and the average loss is dominated by that one point. Let gradient descent run from there and it chooses a gentler slope. With overlapping data, a good model is unsure in the overlap.</p>
+  <ul class="points">
+    <li>At \(z = 0\) it gives exactly <strong>0.5</strong>.</li>
+    <li>For a large positive \(z\) it gives a value <strong>near 1</strong>: \(\sigma(2) = 0.88\) and \(\sigma(5) = 0.99\).</li>
+    <li>For a large negative \(z\) it gives a value <strong>near 0</strong>: \(\sigma(-2) = 0.12\).</li>
+    <li>It never reaches 0 or 1 exactly.</li>
+  </ul>
+  <p>So the neuron for job 2 is</p>
+  <div class="math-block">\[ \ko{p} = \sigma(\kw{w}\,\kx{x} + \kb{b}) \]</div>
+  <p>We read \(\ko{p}\) as <mark>the chance that the email is spam</mark>. This model has a confusing historical name, <span class="term">logistic regression</span>. In spite of the name it is a classifier.</p>
+  <h3>What the two knobs do now</h3>
+  <ul class="points">
+    <li class="w">\(\kw{w}\) sets <strong>how sharp</strong> the change from 0 to 1 is. A large \(\kw{w}\) makes a steep step. A small one makes a gentle slope.</li>
+    <li class="b">\(\kb{b}\) moves the step <strong>left or right</strong>. The middle of the step, where \(\ko{p} = 0.5\), is where \(z = 0\). Solve \(\kw{w}\kx{x} + \kb{b} = 0\) and you get \(\kx{x} = -\kb{b}/\kw{w}\). With \(\kw{w} = 1.5\) and \(\kb{b} = -6\) the middle is at \(6 / 1.5 = 4\) links.</li>
+  </ul>
+  <p>For the curious: the sigmoid is the softmax of week 5 with only two options. That is why \(z\) is also called a logit here.</p>
+  <div id="c4"></div>
 </section>
 
-<section id="bce-gradient">
-  <h2>The gradient, and why squared error fails here</h2>
-  <p>The chain has three links: parameter to \(z\), \(z\) to \(p\), and \(p\) to \(\ell\). Take the last two first.</p>
-  <p><strong>The sigmoid.</strong> Write \(\sigma(z) = (1 + e^{-z})^{-1}\) and use the chain rule:</p>
-  <div class="math-block">\[ \frac{dp}{dz} = \frac{e^{-z}}{(1+e^{-z})^2} = \frac{1}{1+e^{-z}} \cdot \frac{e^{-z}}{1+e^{-z}} = p\,(1-p) \]</div>
-  <p>The last step uses \(1 - p = e^{-z}/(1+e^{-z})\). This slope is at most 0.25, when \(p = 0.5\), and it is close to zero when \(p\) is near 0 or 1.</p>
-  <p><strong>The loss.</strong> The derivative of \(\ln p\) is \(1/p\), and that of \(\ln(1-p)\) is \(-1/(1-p)\). Put both terms over one denominator:</p>
-  <div class="math-block">\[ \frac{d\ell}{dp} = -\frac{y}{p} + \frac{1-y}{1-p} = \frac{-y(1-p) + (1-y)p}{p(1-p)} = \frac{p - y}{p(1-p)} \]</div>
-  <p><strong>Multiply.</strong> The awkward factor \(p(1-p)\) cancels:</p>
-  <div class="math-block">\[ \frac{d\ell}{dz} = \frac{p-y}{p(1-p)} \cdot p(1-p) = p - y \]</div>
-  <p>And since \(z = wx + b\), the last link gives \(\partial \ell/\partial w = (p - y)\,x\) and \(\partial \ell / \partial b = p - y\). Error times input, once more, with the same shape as linear regression. The logarithm in the loss undoes the exponential in the sigmoid. Softmax with cross-entropy behaves in the same way, and that is the pair at the output of every language model.</p>
+<section id="bce" class="step" data-min="15">
+  <h2>How wrong is a chance?</h2>
+  <p class="why"><b>Why now</b> Job 2 needs its own score. The gap \(\hat y - y\) made sense for seconds. For a chance we ask a different question: <strong>how much chance did the neuron give to what really happened?</strong></p>
+  <p>Take one spam email. If the neuron said “spam, 90% sure”, it did well. If it said “spam, 10% sure”, it did badly. We want a penalty that is:</p>
+  <ul class="points">
+    <li class="e"><strong>near 0</strong> when the chance given to the truth is near 1,</li>
+    <li class="e"><strong>larger and larger</strong> as that chance falls,</li>
+    <li class="e"><strong>huge</strong> when the neuron was sure and wrong.</li>
+  </ul>
+  <p>Week 5 gave us exactly this penalty, under the name <a data-recap="surprise" href="w05-probability.html#cross-entropy">surprise</a>: \(-\ln\) of the chance given to the truth.</p>
 
+  <figure class="viz" id="v-penalty">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The penalty for a chance.</strong> The bar at the top is the neuron’s answer for one email: the chance of spam and the chance of normal. The teal frame marks what the email really is. The curve gives the penalty for the chance that was given to the truth. Press Next to try a good answer, a bad one and a very bad one, and to see the two cases joined in one formula.</figcaption>
+  </figure>
+
+  <h3>Why the formula looks the way it does</h3>
+  <ul class="points">
+    <li><strong>What is ln?</strong> The natural logarithm. It is the function that undoes \(e\): \(\ln(e^2) = 2\). Also \(\ln 1 = 0\), and the ln of a small number is a large negative number.</li>
+    <li><strong>Why the minus sign?</strong> A chance is at most 1, so its ln is zero or negative. The minus turns the penalty into a positive number.</li>
+    <li><strong>Why a logarithm at all?</strong> The penalty must grow without limit as the chance falls to 0, so that being sure and wrong is never cheap. The logarithm does that. It also turns “multiply the chances of many emails” into “add their penalties”, which is what an average needs (week 5).</li>
+  </ul>
+  <table>
+    <thead><tr><th>Chance given to the truth</th><th class="num">0.99</th><th class="num">0.9</th><th class="num">0.5</th><th class="num">0.1</th><th class="num">0.01</th></tr></thead>
+    <tbody><tr><td><span class="k k-e">Penalty</span> \(-\ln\)</td><td class="num">0.01</td><td class="num">0.105</td><td class="num">0.693</td><td class="num">2.303</td><td class="num">4.605</td></tr></tbody>
+  </table>
+  <h3>Two cases, one formula</h3>
+  <ul class="points">
+    <li class="t">The email <strong>is spam</strong> (\(\kt{y} = 1\)): the chance given to the truth is \(\ko{p}\). Penalty: \(-\ln \ko{p}\).</li>
+    <li class="t">The email <strong>is normal</strong> (\(\kt{y} = 0\)): the chance given to the truth is \(1 - \ko{p}\). Penalty: \(-\ln(1 - \ko{p})\).</li>
+  </ul>
+  <div class="math-block">\[ \ke{\ell} = -\bigl[\; \kt{y}\,\ln \ko{p} \;+\; (1 - \kt{y})\,\ln(1 - \ko{p}) \;\bigr] \]</div>
+  <p>Here \(\kt{y}\) works as a <mark>switch</mark>. When \(\kt{y} = 1\), the second part is multiplied by 0 and disappears. When \(\kt{y} = 0\), the first part disappears. Only one part is ever left.</p>
+  <p>This loss is called <span class="term">binary cross-entropy</span>. “Binary” means there are two possible answers. “Cross-entropy” is the name from week 5 for this penalty averaged over many examples. The loss for all ten emails is the average of their \(\ell\) values.</p>
+  <div id="c5"></div>
+</section>
+
+<section id="bce-gradient" class="step" data-min="15">
+  <h2>Which way should the knobs turn, again?</h2>
+  <p class="why"><b>Why now</b> The same reason as in job 1. We have a new score, so we need its slope for \(w\) and for \(b\). The chain has one more link than before, because of the sigmoid.</p>
+
+  <figure class="viz" id="v-chain2">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The chain for the classifier.</strong> The boxes are the path from the knob w to the loss of one email: w, the weighted sum z, the chance p, and the penalty. Each arrow carries the slope of its link. The small chart is the sigmoid with its touching line at the current z. Press Next to meet the three links and to multiply them.</figcaption>
+  </figure>
+
+  <ol class="walk">
+    <li><strong>Link 1, from \(w\) to \(z\).</strong> \(z = \kw{w}\kx{x} + \kb{b}\), so the slope of \(z\) for \(\kw{w}\) is \(\kx{x}\). For \(\kb{b}\) it is 1. This is the same as in job 1.</li>
+    <li><strong>Link 2, from \(z\) to \(p\): the slope of the S-curve.</strong> The curve is steep in the middle and flat at both ends. Its slope has a neat form:
+      <div class="math-block">\[ \frac{dp}{dz} = \ko{p}\,(1 - \ko{p}) \]</div>
+      At \(p = 0.5\) it is 0.25, the steepest. At \(p = 0.99\) it is about 0.01, almost flat.
+      <details><summary>Where does \(p(1-p)\) come from?</summary>
+        <p>Write the sigmoid as \(p = (1 + e^{-z})^{-1}\) and use the chain rule of week 4. The result is \(\dfrac{e^{-z}}{(1 + e^{-z})^2}\).</p>
+        <p>Split it into two fractions: \(\dfrac{1}{1 + e^{-z}} \times \dfrac{e^{-z}}{1 + e^{-z}}\). The first fraction is \(p\). The second is \(1 - p\), because \(1 - \dfrac{1}{1 + e^{-z}} = \dfrac{e^{-z}}{1 + e^{-z}}\). So the slope is \(p(1 - p)\). The lesson notebook checks this with a small nudge.</p>
+      </details></li>
+    <li><strong>Link 3, from \(p\) to the penalty.</strong> For a spam email the penalty is \(-\ln p\), and the slope of \(-\ln p\) is \(-1/p\).</li>
+    <li><strong>Multiply links 2 and 3.</strong> For a spam email: \(p(1 - p) \times \left(-\dfrac{1}{p}\right) = -(1 - p) = p - 1\). The awkward pieces cancel. For a normal email the same steps give \(p - 0\). Both cases fit one short result:
+      <div class="math-block">\[ \frac{d\ke{\ell}}{dz} = \ko{p} - \kt{y} \]</div></li>
+    <li><strong>Add link 1.</strong>
+      <div class="math-block">\[ \frac{\partial \ke{\ell}}{\partial \kw{w}} = (\ko{p} - \kt{y})\,\kx{x} \qquad\qquad \frac{\partial \ke{\ell}}{\partial \kb{b}} = \ko{p} - \kt{y} \]</div></li>
+  </ol>
+  <p class="keep"><b>Keep this</b> Again: <mark>error times input</mark>. In job 1 the error was \(\hat y - y\). In job 2 it is \(p - y\). The training loop does not change at all.</p>
   <h3>What if we had used squared error?</h3>
-  <p>With \(\ell = (p-y)^2\) nothing cancels, and \(d\ell/dz = 2(p - y)\,p(1-p)\). Suppose an email is spam, \(y = 1\), and the neuron is confidently wrong with \(z = -8\), so \(p \approx 0.0003\). The error is as large as it can be. But \(p(1-p)\) is about 0.0003, so the gradient is about −0.0007. The neuron is badly wrong and is told to change almost nothing. Cross-entropy gives −0.9997 in the same situation: change now.</p>
+  <p>A fair question. The MSE worked for job 1. Why not use \((p - y)^2\) here too? The answer is link 2. With cross-entropy, link 2 cancels. With squared error it stays:</p>
+  <ul class="points">
+    <li class="o"><strong>Cross-entropy:</strong> push on \(z\) \(= p - y\)</li>
+    <li class="e"><strong>Squared error:</strong> push on \(z\) \(= 2\,(p - y) \times p(1 - p)\)</li>
+  </ul>
+  <p>The extra factor \(p(1 - p)\) is the flat end of the S-curve. It is close to 0 exactly when the neuron is sure. So a neuron that is <strong>sure and wrong</strong> gets almost no correction.</p>
 
   <figure class="viz" id="v-losses">
     <div class="viz-stage"></div>
-    <figcaption><strong>Two losses for a spam email.</strong> The true label is 1, so a neuron should push z to the right. The upper plot shows the loss for each z, and the lower one its slope, which is the signal that gradient descent receives. Slide z to the far left, where the neuron is confidently wrong, and compare the two signals.</figcaption>
+    <figcaption><strong>How hard does each loss push?</strong> One spam email, and a neuron that gives it the chance p of being spam. The two bars show the size of the push on z from each loss. Press Next to make the neuron sure and wrong: cross-entropy pushes hard, and squared error hardly pushes at all.</figcaption>
   </figure>
-
-  <p>On the left side the squared-error curve is a flat plateau. A model that starts there stays there. There is a second reason to prefer cross-entropy: it is the negative log-likelihood of the labels, so minimizing it is maximum likelihood, exactly as in week 5.</p>
 </section>
 
-<section id="boundary">
-  <h2>Decision boundaries</h2>
-  <p>To act on a probability we need a cut. The usual choice is to say “yes” when \(p > 0.5\). The sigmoid passes 0.5 exactly at \(z = 0\), so the switch happens where</p>
-  <div class="math-block">\[ \mathbf{w}\cdot\mathbf{x} + b = 0 \]</div>
-  <p>With one input that is a single point, \(x = -b/w\). With two inputs it is a straight line in the plane, and with more it is a flat surface. It is called the <span class="term">decision boundary</span>. The weight vector is perpendicular to it and points to the “yes” side. (Take two points on the boundary. Both have the same dot product with \(\mathbf{w}\), so their difference, which runs along the boundary, has dot product zero with \(\mathbf{w}\).)</p>
-  <p>Training code for any number of inputs is short. Stack the examples as rows of a matrix \(X\) with \(n\) rows and one column per input, and the sum of “error times input” over all examples becomes a matrix product:</p>
-<pre><code class="language-python">def sigmoid(z):
-    return 1 / (1 + np.exp(-z))
+<section id="boundary" class="step" data-min="15">
+  <h2>Where does the answer flip?</h2>
+  <p class="why"><b>Why now</b> A classifier draws a border. On one side it says yes, on the other side no. Seeing the border shows what one neuron can do, and what it cannot.</p>
+  <p>The neuron says “spam” when \(\ko{p} &gt; 0.5\). That happens exactly when \(z &gt; 0\). So the border is the place where \(z = 0\). It is called the <span class="term">decision boundary</span>. Its shape depends on the number of inputs:</p>
+  <div class="scenes">
+    <figure class="scene">
+      <svg viewBox="0 0 200 130" role="img" aria-label="One input: dots on a number line, split by a single point"><line x1="14" y1="78" x2="186" y2="78" class="line" stroke-width="2"/><g class="fw"><circle cx="34" cy="78" r="6"/><circle cx="56" cy="78" r="6"/><circle cx="76" cy="78" r="6"/></g><g class="ft"><circle cx="126" cy="78" r="6"/><circle cx="148" cy="78" r="6"/><circle cx="170" cy="78" r="6"/></g><line x1="101" y1="44" x2="101" y2="104" class="si" stroke-width="3"/><text x="101" y="32" text-anchor="middle" font-size="13" font-weight="650">the border</text><text x="186" y="104" text-anchor="end" font-size="12" class="dim">x</text></svg>
+      <figcaption><strong>One input:</strong> the border is a single point, \(x = -b/w\).</figcaption>
+    </figure>
+    <figure class="scene">
+      <svg viewBox="0 0 200 130" role="img" aria-label="Two inputs: two groups of dots in a plane, split by a straight line"><line x1="24" y1="112" x2="186" y2="112" class="line" stroke-width="1.5"/><line x1="24" y1="112" x2="24" y2="12" class="line" stroke-width="1.5"/><g class="fw"><circle cx="50" cy="90" r="6"/><circle cx="72" cy="70" r="6"/><circle cx="46" cy="58" r="6"/><circle cx="84" cy="96" r="6"/></g><g class="ft"><circle cx="130" cy="40" r="6"/><circle cx="156" cy="62" r="6"/><circle cx="150" cy="28" r="6"/><circle cx="170" cy="44" r="6"/></g><line x1="62" y1="16" x2="150" y2="108" class="si" stroke-width="3"/><text x="186" y="126" text-anchor="end" font-size="12" class="dim">x₁</text><text x="10" y="18" font-size="12" class="dim">x₂</text></svg>
+      <figcaption><strong>Two inputs:</strong> the border is a straight line.</figcaption>
+    </figure>
+    <figure class="scene">
+      <svg viewBox="0 0 200 130" role="img" aria-label="Three inputs: dots in space, split by a flat sheet"><g class="line" stroke-width="1.5"><line x1="40" y1="100" x2="150" y2="100"/><line x1="40" y1="100" x2="40" y2="20"/><line x1="40" y1="100" x2="14" y2="122"/></g><polygon points="58,34 166,18 148,92 40,108" class="bb sb" stroke-width="2.5" opacity="0.9"/><g class="ft"><circle cx="96" cy="26" r="6"/><circle cx="140" cy="34" r="6"/></g><g class="fw"><circle cx="150" cy="112" r="6"/><circle cx="96" cy="118" r="6"/></g><text x="186" y="104" text-anchor="end" font-size="12" class="dim">x₁</text><text x="46" y="16" font-size="12" class="dim">x₂</text><text x="6" y="116" font-size="12" class="dim">x₃</text></svg>
+      <figcaption><strong>Three inputs:</strong> the border is a flat sheet. With more inputs it stays flat.</figcaption>
+    </figure>
+  </div>
+  <p>With two inputs the border is a line. The simulator turns the weights into the equation of that line, one small step at a time. The example is spam again, now with two inputs: links and exclamation marks.</p>
 
-w, b = np.zeros(X.shape[1]), 0.0
-for step in range(500):
-    p = sigmoid(X @ w + b)            # predict:  one probability per row
-    error = p - y                     # d loss / d z, for every example
-    w -= lr * X.T @ error / len(y)    # error times input, averaged
-    b -= lr * error.mean()</code></pre>
+  <figure class="viz" id="v-boundary">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From weights to a line.</strong> On the left, the equation z = 0 is rearranged step by step until it reads as a line. On the right, that line appears in the plane of the two inputs, then the two sides are colored, and then the weight vector is drawn as an arrow. In the last step change the weights and the bias.</figcaption>
+  </figure>
+
+  <ul class="points">
+    <li class="w">The <span class="k k-w">weights</span> set the <strong>direction</strong> of the border. The weight vector points straight across it, toward the “yes” side.</li>
+    <li class="b">The <span class="k k-b">bias</span> <strong>slides</strong> the border without turning it.</li>
+    <li>The sigmoid does not bend the border. It only decides how quickly the chance changes as you walk away from it.</li>
+  </ul>
+  <p>Now watch a neuron find its own border. It runs the training loop of section 5 with the loss of section 7.</p>
 
   <figure class="viz" id="v-plane">
     <div class="viz-stage"></div>
-    <figcaption><strong>Learning a boundary.</strong> Blue points have label 1 and amber points label 0. The background shows the neuron’s probability at each place, the white line is where it equals one half, and the arrow is the weight vector. The boundary starts in a poor position and gradient descent moves it. Compare the three data sets.</figcaption>
+    <figcaption><strong>A neuron learns its border.</strong> Teal and orange dots are the two classes, and the background color is the neuron’s answer at each place. The white line is the decision boundary, and the arrow is the weight vector. Press Next to try three sets of data: two clouds that a line can separate, two clouds that overlap, and four clouds in opposite corners.</figcaption>
   </figure>
+  <div id="c6"></div>
+</section>
 
-  <p>On “Two clouds” the line swings into place, and then the loss keeps falling although every point is already on the right side. The weights are growing, which sharpens the sigmoid: when classes can be separated perfectly, more confidence is always rewarded, so the weights would grow forever. On “Overlapping” the loss settles at a value above zero, since no line can be right everywhere.</p>
-
-  <h3>The pattern one neuron cannot learn</h3>
-  <p>Now choose “Opposite corners”. Label 1 sits at bottom left and top right, and label 0 in the other two corners. This is the <span class="term">XOR</span> pattern (exclusive or: true when exactly one of two things is true), up to swapping the labels. The boundary drifts, the loss stops near 0.69, and the neuron answers about 0.5 everywhere. That number is \(\ln 2\), the loss of a coin flip.</p>
-  <p>More training will not help, and neither will a better optimizer. A single neuron can only draw one straight line, and no straight line separates opposite corners. Data that one line can split is called <span class="term">linearly separable</span>, and this data is not. The way out is to use several neurons and feed their outputs into another one. For that we need gradients through a chain of neurons, which is next week’s work, and then the networks themselves, in week 9.</p>
+<section id="limits" class="step" data-min="8">
+  <h2>What one neuron cannot learn</h2>
+  <p class="why"><b>Why now</b> Next week you build bigger networks. First see the limit that makes them necessary.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 420 190" role="img" aria-label="Four groups of dots in the corners of a square. Teal groups are in two opposite corners and orange groups in the other two. Two dashed lines each leave one group on the wrong side.">
+      <rect x="110" y="14" width="200" height="162" rx="8" class="paper2"/>
+      <g class="ft"><circle cx="150" cy="50" r="7"/><circle cx="166" cy="42" r="7"/><circle cx="160" cy="62" r="7"/><circle cx="262" cy="136" r="7"/><circle cx="276" cy="148" r="7"/><circle cx="258" cy="152" r="7"/></g>
+      <g class="fw"><circle cx="262" cy="46" r="7"/><circle cx="278" cy="56" r="7"/><circle cx="268" cy="64" r="7"/><circle cx="152" cy="138" r="7"/><circle cx="166" cy="150" r="7"/><circle cx="148" cy="154" r="7"/></g>
+      <line x1="210" y1="6" x2="210" y2="184" class="si" stroke-width="2.5" stroke-dasharray="7 6"/>
+      <line x1="100" y1="96" x2="320" y2="96" class="si" stroke-width="2.5" stroke-dasharray="7 6"/>
+      <text x="214" y="186" font-size="13" class="dim">try 1</text><text x="324" y="100" font-size="13" class="dim">try 2</text>
+      <text x="8" y="60" font-size="13" font-weight="650">teal: yes</text><text x="8" y="80" font-size="13" font-weight="650">orange: no</text>
+    </svg>
+    <figcaption><strong>Opposite corners.</strong> Teal dots sit in two opposite corners and orange dots in the other two. Try 1, an upright line, puts one teal group with one orange group on each side. Try 2, a level line, does the same. No straight line can put both teal groups on one side and both orange groups on the other.</figcaption>
+  </figure>
+  <p>Now go back to the last simulator and choose <strong>Opposite corners</strong>. Two things happen:</p>
+  <ul class="points">
+    <li class="e">The loss stays near <strong>0.693</strong>. That is \(\ln 2\), the loss of answering 0.5 for every point.</li>
+    <li class="e">About <strong>half</strong> of the points stay on the wrong side, however long you train.</li>
+  </ul>
+  <p>One neuron has one straight border, so this pattern is out of its reach. It is often called the XOR pattern. Next week you stack neurons into layers, and the border can bend.</p>
+  <p class="keep"><b>Keep this</b> One neuron can only separate data with a straight border. Data that needs a bent border needs more than one neuron.</p>
 </section>
 
 <section id="confusions">
   <h2>Common confusions</h2>
-  <ul>
-    <li><strong>“Logistic regression predicts a number, since it is called regression.”</strong> It predicts the probability of a class. The name is historical.</li>
-    <li><strong>“The sigmoid makes the decision boundary curved.”</strong> The probability changes along a curve, but the place where it equals 0.5 is where \(\mathbf{w}\cdot\mathbf{x} + b = 0\), and that is straight.</li>
-    <li><strong>“The bias is a kind of unfairness in the model.”</strong> The word has several meanings. Here it is the constant added to the weighted sum, and without it every boundary would have to pass through the origin.</li>
-    <li><strong>“A probability of 0.9 means the model is right 90% of the time.”</strong> That holds only if the model is well <em>calibrated</em>. A neuron trained on few or unusual examples can be confidently wrong.</li>
-    <li><strong>“If accuracy stops improving, training has finished.”</strong> Accuracy counts only which side of 0.5 each point is on. The loss can still fall as the probabilities improve.</li>
+  <ul class="points">
+    <li><strong>“Logistic regression predicts a number, since it is called regression.”</strong> It predicts the chance of a class. The name is historical.</li>
+    <li><strong>“The sigmoid makes the border curved.”</strong> The chance changes along a curve. But the place where it equals 0.5 is where \(z = 0\), and that place is straight.</li>
+    <li><strong>“The bias is a kind of unfairness in the model.”</strong> The word has several meanings. Here it is only the number added to the weighted sum. Without it, every border would have to pass through the point where all inputs are 0.</li>
+    <li><strong>“If accuracy stops improving, training has finished.”</strong> Accuracy only counts which side of 0.5 each point is on. The loss can still fall while the chances get better.</li>
+    <li><strong>“A chance of 0.9 means the model is right 90% of the time.”</strong> Only if the model is well <span class="term">calibrated</span>. This one needs a picture: see below.</li>
   </ul>
+  <h3>What “calibrated” means</h3>
+  <p>Collect all the emails for which the model said “about 90% spam”. Then count how many of them really are spam.</p>
+  <ul class="points">
+    <li class="o"><strong>Calibrated:</strong> about 90 out of 100 are spam. The model’s 90% can be trusted as a number.</li>
+    <li class="e"><strong>Overconfident:</strong> only 60 out of 100 are spam. The model says 90% and is right 60% of the time. This is common when a model was trained on few examples, or meets emails unlike the ones it learned from.</li>
+    <li class="e"><strong>Underconfident:</strong> the model says 60% and is right 90% of the time.</li>
+  </ul>
+
+  <figure class="viz" id="v-calib">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Does 90% mean 90%?</strong> Emails are grouped by the chance the model gave them. Across is what the model said, and up is how many in that group really were spam. A calibrated model stays on the dashed line. Press Next to see an overconfident model fall below it. The numbers are invented to show the idea.</figcaption>
+  </figure>
+
+  <p>So treat \(p\) as the model’s <strong>opinion</strong>. Check it against real outcomes before you rely on it as a number. You will measure calibration properly in week 27.</p>
 </section>
 
 <section id="lenses">
@@ -177,29 +474,40 @@ for step in range(500):
   <div class="lenses">
     <div class="callout research">
       <span class="callout-title">Research lens</span>
-      <p>Logistic regression is an everyday research instrument under the name <em>linear probe</em>. To ask whether a network’s internal vector contains some fact, such as whether a word is a verb, train one neuron to read it out. If it succeeds, the fact is present in a form a single dot product can reach. If it fails, the fact may be absent, or stored in a form that is not linearly separable. You will build probes in research week 42.</p>
+      <p>Logistic regression is an everyday research tool under the name <em>linear probe</em>. To ask whether a network’s internal vector holds some fact, such as “this word is a verb”, researchers train one neuron to read it out. If the neuron succeeds, the fact is there in a form that a single dot product can reach. If it fails, the fact may be absent, or stored in a form that a straight border cannot separate. You will build probes in research week 42.</p>
     </div>
     <div class="callout industry">
       <span class="callout-title">Industry lens</span>
-      <p>Before reaching for a language model, try logistic regression on a few good features. It trains in seconds, costs almost nothing to run, and its weights can be read and explained to an auditor. It is the baseline any larger system should have to beat. And choose the cut deliberately: 0.5 is right only when both kinds of mistake cost the same.</p>
+      <p>Before you reach for a language model, try logistic regression on a few good features. It trains in seconds, costs almost nothing to run, and its weights can be read and explained to an auditor. It is the baseline that any larger system should have to beat. And choose the cut on purpose: 0.5 is right only when both kinds of mistake cost the same.</p>
     </div>
   </div>
 </section>
 
 <section id="recap" class="recap">
-  <h2>Recap</h2>
+  <h2>Recap: the page to keep</h2>
+  <table>
+    <thead><tr><th></th><th>Job 1: a number</th><th>Job 2: yes or no</th></tr></thead>
+    <tbody>
+      <tr><td>Name</td><td>linear regression</td><td>logistic regression</td></tr>
+      <tr><td><span class="k k-o">Output</span></td><td>\(\hat y = wx + b\)</td><td>\(p = \sigma(wx + b)\)</td></tr>
+      <tr><td><span class="k k-e">Loss</span></td><td>mean squared error</td><td>binary cross-entropy</td></tr>
+      <tr><td>Error</td><td>\(\hat y - y\)</td><td>\(p - y\)</td></tr>
+      <tr><td><span class="k k-w">Slope for \(w\)</span></td><td>average of \(2 \times\) error \(\times\, x\)</td><td>average of error \(\times\, x\)</td></tr>
+      <tr><td><span class="k k-b">Slope for \(b\)</span></td><td>average of \(2 \times\) error</td><td>average of error</td></tr>
+    </tbody>
+  </table>
   <ul>
-    <li>A neuron computes a dot product plus a bias, then applies an activation function.</li>
-    <li>With no activation and mean squared error it is linear regression, and its gradient is the average of twice the error times the input.</li>
-    <li>With a sigmoid and binary cross-entropy it is logistic regression, and the gradient is the average of (probability minus label) times the input.</li>
-    <li>Squared error on a sigmoid output gives almost no gradient when the neuron is confidently wrong, and cross-entropy does not have that flaw.</li>
-    <li>The decision boundary of one neuron is straight, so patterns such as opposite corners are out of its reach.</li>
+    <li>A neuron computes a weighted sum plus a bias, then applies an activation function.</li>
+    <li>The loss is one number that says how wrong the model is. We square the gaps so that they cannot cancel and so that big misses count more.</li>
+    <li>The gradient says which way to turn each knob. For a weight it is the error times the input.</li>
+    <li>The sigmoid turns any score into a chance between 0 and 1. Cross-entropy punishes being sure and wrong.</li>
+    <li>One neuron draws one straight border. Patterns such as opposite corners are out of its reach.</li>
   </ul>
 </section>
 
 <section id="checkpoint">
   <h2>Checkpoint</h2>
-  <p>Two of these need a short calculation. Do it before reading the options.</p>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
   <div id="quiz"></div>
 </section>
 
@@ -208,138 +516,555 @@ for step in range(500):
 <script src="../assets/js/curriculum.js"></script>
 <script src="../assets/js/viz.js"></script>
 <script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
 <script>
 (function () {
   'use strict';
   var C = VZ.colors;
-  function lin(a, b) { return function (v) { return v.toFixed(a == null ? 1 : a) + (b || ''); }; }
+  /* numbers with a real minus sign, so that "−5.0" reads as one thing */
+  function nd(v, d) { var t = VZ.fmt(Math.abs(v), d); return (v < 0 && +t !== 0 ? '−' : '') + t; }
+  function n1(v) { return nd(v, 1); } function n2(v) { return nd(v, 2); } function n3(v) { return nd(v, 3); }
+  function sg(v, d) { var t = VZ.fmt(Math.abs(v), d == null ? 1 : d); return +t === 0 ? t : (v < 0 ? '−' : '+') + t; }
+  /* several pieces of text on one line, each with its own color: [[text, color, weight], ...] */
+  function seq(ctx, parts, x, y, size, alpha) { parts.forEach(function (p) { if (p[0] !== '') x += VZ.text(ctx, p[0], x, y, { size: size || 13.5, mono: true, color: p[1] || C.ink, weight: p[2] || 500, alpha: alpha }); }); return x; }
+  function list(a, d) { return a.map(function (v) { return nd(v, d == null ? 1 : d); }).join(', '); }
 
-  /* ---------------------------------------------------------------- figure 1: inside a neuron */
-  VZ.stage('#v-neuron', {
-    height: function (w) { return w < 620 ? 340 : 330; },
-    controls: [
-      { type: 'steps', key: 'step', captions: [
-        'Two inputs arrive. They are data: the neuron cannot change them.',
-        'Each input is multiplied by its own weight.',
-        'The products and the bias are added. The result z can be any number.',
-        'The activation turns z into the output. Here it is the sigmoid, which squeezes any number into the range from 0 to 1.'] },
-      { type: 'slider', key: 'x1', label: 'Input x₁', min: -3, max: 3, step: 0.1, value: 1.5, fmt: lin() },
-      { type: 'slider', key: 'x2', label: 'Input x₂', min: -3, max: 3, step: 0.1, value: -1, fmt: lin() },
-      { type: 'slider', key: 'w1', label: 'Weight w₁', min: -3, max: 3, step: 0.1, value: 2, fmt: lin() },
-      { type: 'slider', key: 'w2', label: 'Weight w₂', min: -3, max: 3, step: 0.1, value: 0.5, fmt: lin() },
-      { type: 'slider', key: 'b', label: 'Bias b', min: -3, max: 3, step: 0.1, value: -1, fmt: lin() }
-    ],
-    draw: function (ctx, s, st) {
-      var narrow = s.w < 620, X = function (f) { return 34 + f * (s.w - 68); }, y1 = 80, y2 = 220, ym = 150, r = narrow ? 24 : 32, xi = X(0), xs = X(narrow ? 0.58 : 0.55), xo = X(1);
-      var p1 = st.x1 * st.w1, p2 = st.x2 * st.w2, z = p1 + p2 + st.b, a = VZ.sigmoid(z), k = VZ.prog(s.stepT, 0.5), sh = function (n) { return st.step > n ? 1 : st.step === n ? k : 0; };
-      [[y1, st.w1, p1, 'w₁'], [y2, st.w2, p2, 'w₂']].forEach(function (q) {
-        var dy = ym - q[0], len = Math.hypot(xs - xi, dy);
-        VZ.line(ctx, xi + r * (xs - xi) / len, q[0] + r * dy / len, xs - r * (xs - xi) / len, ym - r * dy / len, { color: q[1] >= 0 ? C.blue : C.rose, width: 1 + Math.abs(q[1]) * 2.2, alpha: 0.75 });
-        var mx = xi + (xs - xi) * 0.5, up = q[0] < ym;
-        VZ.label(ctx, q[3] + ' = ' + VZ.fmt(q[1], 1), mx, up ? q[0] + dy / 2 - 30 : q[0] + dy / 2 + 30, { color: C.amber, align: 'center', size: 12.5 });
-        if (st.step >= 1) VZ.text(ctx, 'product ' + VZ.fmt(q[2], 2), mx, up ? q[0] - 14 : q[0] + 18, { size: 12.5, align: 'center', color: C.ink, alpha: sh(1), weight: 600 });
-      });
-      VZ.line(ctx, xs, 268, xs, ym + r, { color: st.b >= 0 ? C.blue : C.rose, width: 1 + Math.abs(st.b) * 2.2, alpha: 0.75 }); VZ.label(ctx, 'bias b = ' + VZ.fmt(st.b, 1), xs, 272, { color: C.amber, align: 'center', size: 12.5 });
-      VZ.arrow(ctx, xs + r, ym, xo - r - 3, ym, { color: C.dim, width: 2 });
-      VZ.circle(ctx, xi, y1, r, { fill: C.panel, stroke: C.blue, width: 2 }); VZ.circle(ctx, xi, y2, r, { fill: C.panel, stroke: C.blue, width: 2 });
-      VZ.text(ctx, VZ.fmt(st.x1, 1), xi, y1, { align: 'center', size: 14, mono: true }); VZ.text(ctx, VZ.fmt(st.x2, 1), xi, y2, { align: 'center', size: 14, mono: true });
-      VZ.text(ctx, 'x₁', xi, y1 - r - 12, { align: 'center', size: 13, color: C.blue }); VZ.text(ctx, 'x₂', xi, y2 + r + 13, { align: 'center', size: 13, color: C.blue });
-      VZ.circle(ctx, xs, ym, r, { fill: C.panel, stroke: C.amber, width: 2 });
-      if (st.step >= 2) VZ.text(ctx, VZ.fmt(z, 2), xs, ym, { align: 'center', size: narrow ? 12.5 : 14, mono: true, alpha: sh(2) }); else VZ.text(ctx, '+', xs, ym, { align: 'center', size: 20, color: C.dim });
-      VZ.text(ctx, 'sum z', xs, ym - r - 12, { align: 'center', size: 13, color: C.amber });
-      VZ.circle(ctx, xo, ym, r, { fill: st.step >= 3 ? VZ.seq(a * sh(3), C.green) : C.panel, stroke: C.green, width: 2 });
-      if (st.step >= 3) VZ.text(ctx, VZ.fmt(a, 2), xo, ym, { align: 'center', size: narrow ? 12.5 : 14, mono: true, alpha: sh(3), color: VZ.on(VZ.seq(a, C.green)) });
-      VZ.text(ctx, 'output', xo, ym - r - 12, { align: 'center', size: 13, color: C.green });
-      if (st.step >= 3) VZ.text(ctx, 'σ(z)', (xs + xo) / 2, ym - 14, { align: 'center', size: 13, color: C.dim, alpha: sh(3) });
-      var par = function (v) { return v < 0 ? '(' + VZ.fmt(v, 2) + ')' : VZ.fmt(v, 2); };
-      if (st.step >= 2) VZ.text(ctx, 'z = ' + VZ.fmt(p1, 2) + ' + ' + par(p2) + ' + ' + par(st.b) + ' = ' + VZ.fmt(z, 2), 14, s.h - 20, { size: 13, mono: true, color: C.amber, alpha: sh(2) });
-    }
-  });
+  /* the five messages of job 1: length in tens of words, reading time in seconds */
+  var MX = [1, 2, 3, 4, 5], MY = [3, 5, 6, 8, 11];
+  function mse(w, b) { var t = 0; MX.forEach(function (x, i) { var e = w * x + b - MY[i]; t += e * e; }); return t / 5; }
+  function grad(w, b) { var gw = 0, gb = 0; MX.forEach(function (x, i) { var e = w * x + b - MY[i]; gw += e * x; gb += e; }); return [2 * gw / 5, 2 * gb / 5]; }
+  function msgPlot(ctx, box) { return VZ.plot(ctx, box, { xmin: 0, xmax: 6, ymin: 0, ymax: 14, xlabel: 'length (tens of words)', ylabel: 'time (s)', yticks: [0, 4, 8, 12] }); }
+  function msgDots(ctx, P) { MX.forEach(function (x, i) { VZ.circle(ctx, P.X(x), P.Y(MY[i]), 5.5, { fill: C.teal, stroke: C.bg, width: 1.5 }); }); }
+  function lineOn(ctx, P, w, b) { VZ.fn(ctx, P, function (x) { return w * x + b; }, { color: C.green, width: 2.5, n: 2 }); }
 
-  /* ---------------------------------------------------------------- figure 2: fit a line */
+  /* ================================================================ 1. inside one neuron */
   (function () {
-    var X = [1, 2, 3, 4, 5], Y = [3, 5, 6, 8, 11], sw = null, sb = null;
-    function step(st, n) { for (var i = 0; i < n; i++) { var gw = 0, gb = 0; X.forEach(function (x, j) { var e = st.w * x + st.b - Y[j]; gw += 0.4 * e * x; gb += 0.4 * e; }); st.w -= 0.02 * gw; st.b -= 0.02 * gb; } st.steps += n; }
-    VZ.stage('#v-line', {
-      height: function (w) { return w < 620 ? 560 : 400; },
-      state: { steps: 0 },
+    var X = [3, 2], base = { w1: 2, w2: 1, b: 1, act: 'none' };
+    function calc(st) { var z = st.w1 * X[0] + st.w2 * X[1] + st.b; return { z: z, out: st.act === 'sig' ? VZ.sigmoid(z) : z }; }
+    VZ.stage('#v-neuron', {
+      title: 'Inside one neuron', height: function (w) { return w < 620 ? 352 : 346; }, state: { w1: 2, w2: 1, b: 1 },
       controls: [
-        { type: 'slider', key: 'w', label: 'Slope w', min: -1, max: 4, step: 0.05, value: 1, fmt: lin(2) },
-        { type: 'slider', key: 'b', label: 'Intercept b', min: -3, max: 6, step: 0.05, value: 1, fmt: lin(2) },
-        { type: 'button', label: 'One gradient step', onClick: function (st) { step(st, 1); } },
-        { type: 'button', label: '50 steps', onClick: function (st) { step(st, 50); } }
+        { type: 'steps', steps: [
+          { set: base, say: 'A neuron is a small machine. <b>Numbers go in</b> on the left and <b>one number comes out</b> on the right. Our example: guess how many seconds a message takes to read. Press <b>Next</b>.' },
+          { set: base, say: '<b>Two inputs arrive.</b> This message has <em>3</em> tens of words and <em>2</em> hard words. Inputs come from the data. The neuron cannot change them.' },
+          { set: base, say: '<b>Multiply each input by its weight.</b> Each ten words costs 2 seconds, so w₁ = 2. Each hard word costs 1 second, so w₂ = 1. A weight says how much its input matters.' },
+          { set: base, say: '<b>Add the bias.</b> Opening a message takes about 1 second, whatever its length. That fixed part is the bias: b = 1.' },
+          { set: base, say: '<b>Add everything up.</b> The total is called the weighted sum, z. Here z = 6 + 2 + 1 = <em>9</em>.' },
+          { set: base, say: '<b>Pass z through the activation function.</b> The small chart <i>is</i> that function: z goes in along the bottom, and the output is read at the height of the amber dot. Here the activation is “none”, a straight line, so the output is z itself: <em>9 seconds</em>.' },
+          { set: { w1: 2, w2: 1, b: 1, act: 'sig' }, say: 'Now switch the activation to <b>squash</b>. The chart becomes an S-curve that presses any z into the range from 0 to 1. With z = 9 the output is almost 1. You will need this in job 2, for yes-or-no questions.' },
+          { say: function (st) { var c = calc(st); return '<b>Your turn.</b> Move the sliders. Try both weights at 0: only the bias decides. Then give w₁ a negative value. Now: z = ' + n1(c.z) + ' and the output is <em>' + (st.act === 'sig' ? n2(c.out) : n1(c.out)) + '</em>.'; } }
+        ] },
+        { type: 'seg', key: 'act', label: 'Activation', options: [['none', 'None'], ['sig', 'Squash']], from: 6 },
+        { type: 'slider', key: 'w1', label: 'w₁', min: -3, max: 3, step: 0.5, value: 2, fmt: n1, from: 7 },
+        { type: 'slider', key: 'w2', label: 'w₂', min: -3, max: 3, step: 0.5, value: 1, fmt: n1, from: 7 },
+        { type: 'slider', key: 'b', label: 'b', min: -6, max: 6, step: 0.5, value: 1, fmt: n1, from: 7 }
       ],
-      onChange: function (k, v, st) { st.steps = 0; },
+      watch: function (st) { var c = calc(st); return [['x₁', '3', 'x'], ['x₂', '2', 'x'], ['w₁', n1(st.w1), 'w'], ['w₂', n1(st.w2), 'w'], ['b', n1(st.b), 'b'], ['z', n1(c.z)], ['output', st.act === 'sig' ? n2(c.out) : n1(c.out), 'o']]; },
       draw: function (ctx, s, st) {
-        sw = VZ.follow(sw, st.w, s, 10); sb = VZ.follow(sb, st.b, s, 10);
-        var narrow = s.w < 620, A = narrow ? { x: 6, y: 8, w: s.w - 12, h: 340 } : { x: 6, y: 8, w: s.w * 0.6, h: s.h - 16 };
-        var P = VZ.plot(ctx, A, { xmin: 0, xmax: 6, ymin: 0, ymax: 13, xlabel: 'length (tens of words)', ylabel: 'reading time (s)' });
+        var nw = s.w < 620, L = 14, R = s.w - 14, top = 30, dh = 150, cy = top + dh / 2, c = calc(st), k = st.step, w = [st.w1, st.w2], sig = st.act === 'sig';
+        var bw = nw ? 58 : 90, xi = L + bw / 2 + (nw ? 0 : 20), xs = L + (R - L) * (nw ? 0.46 : 0.44), xa = L + (R - L) * (nw ? 0.70 : 0.68), ow = nw ? 50 : 76, xo = R - ow / 2, ys = [cy - 44, cy + 44], aw = nw ? 58 : 78, ah = 56;
+        function A(n) { return k >= n ? 1 : 0.16; }
+        [0, 1].forEach(function (i) {
+          VZ.text(ctx, i ? 'hard words' : 'length', xi, ys[i] - 30, { size: 11.5, color: C.dim, align: 'center', alpha: A(1) });
+          VZ.rrect(ctx, xi - bw / 2, ys[i] - 19, bw, 38, 8, { fill: C.panel, stroke: C.blue, width: 2, alpha: A(1) });
+          VZ.text(ctx, (i ? 'x₂' : 'x₁') + ' = ' + X[i], xi, ys[i] + 0.5, { size: nw ? 13 : 14.5, color: C.blue, mono: true, weight: 700, align: 'center', alpha: A(1) });
+          var x1 = xi + bw / 2 + 3, x2 = xs - 27, y2 = cy + (i ? 9 : -9);
+          VZ.line(ctx, x1, ys[i], x2, y2, { color: C.amber, width: 1.2 + Math.min(3, Math.abs(w[i])), alpha: A(2) * (Math.abs(w[i]) < 0.01 ? 0.3 : 1) });
+          VZ.label(ctx, '× ' + n1(w[i]), (x1 + x2) / 2, (ys[i] + y2) / 2 + (i ? 15 : -15), { color: C.amber, align: 'center', size: 12, alpha: A(2) });
+        });
+        VZ.label(ctx, 'b = ' + n1(st.b), xs, top - 16, { color: C.violet, align: 'center', size: 12, alpha: A(3) });
+        VZ.arrow(ctx, xs, top - 3, xs, cy - 28, { color: C.violet, width: 2, head: 7, alpha: A(3) });
+        VZ.circle(ctx, xs, cy, 25, { fill: C.panel, stroke: C.ink, width: 2, alpha: A(4) });
+        VZ.text(ctx, k >= 4 ? n1(c.z) : '+', xs, cy + 0.5, { size: 14.5, weight: 700, mono: true, align: 'center', alpha: A(4) });
+        VZ.text(ctx, 'z', xs, cy + 39, { size: 12, color: C.dim, align: 'center', alpha: A(4) });
+        VZ.arrow(ctx, xs + 28, cy, xa - aw / 2 - 3, cy, { color: C.dim, width: 2, head: 7, alpha: A(5) });
+        VZ.rrect(ctx, xa - aw / 2, cy - ah / 2, aw, ah, 8, { fill: C.panel, stroke: C.dim, width: 1.5, alpha: A(5) });
+        var zr = 12, px = function (z) { return xa + z / zr * (aw / 2 - 7); }, py = function (z) { return sig ? cy + (ah / 2 - 9) - VZ.sigmoid(z) * (ah - 18) : cy - z / zr * (ah / 2 - 7); };
+        ctx.save(); ctx.globalAlpha *= A(5); ctx.beginPath(); for (var q = -zr; q <= zr; q += 0.5) { if (q === -zr) ctx.moveTo(px(q), py(q)); else ctx.lineTo(px(q), py(q)); }
+        ctx.strokeStyle = C.green; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+        if (k >= 5) { var zc = VZ.clamp(c.z, -zr, zr); VZ.circle(ctx, px(zc), py(zc), 4.5, { fill: C.amber }); }
+        VZ.text(ctx, sig ? 'squash' : 'none', xa, cy + ah / 2 + 13, { size: 11.5, color: C.dim, align: 'center', alpha: A(5) });
+        VZ.text(ctx, 'activation', xa, cy - ah / 2 - 11, { size: 11.5, color: C.dim, align: 'center', alpha: A(5) });
+        VZ.arrow(ctx, xa + aw / 2 + 3, cy, xo - ow / 2 - 3, cy, { color: C.dim, width: 2, head: 7, alpha: A(5) });
+        VZ.rrect(ctx, xo - ow / 2, cy - 19, ow, 38, 8, { fill: C.panel, stroke: C.green, width: 2, alpha: A(5) });
+        VZ.text(ctx, k >= 5 ? (sig ? n2(c.out) : n1(c.out)) : '?', xo, cy + 0.5, { size: 14.5, color: C.green, mono: true, weight: 700, align: 'center', alpha: A(5) });
+        VZ.text(ctx, 'output', xo, cy - 30, { size: 11.5, color: C.dim, align: 'center', alpha: A(5) });
+        var y0 = top + dh + 24, rh = 23, sz = nw ? 12.5 : 13.5, x0 = L + 2, p = [w[0] * X[0], w[1] * X[1]];
+        if (k >= 2) [0, 1].forEach(function (i) { seq(ctx, [[(i ? 'w₂ × x₂' : 'w₁ × x₁') + ' = ', C.dim], [n1(w[i]), C.amber, 700], [' × ', C.dim], [String(X[i]), C.blue, 700], [' = ', C.dim], [n1(p[i]), C.ink, 700]], x0, y0 + i * rh, sz); });
+        if (k >= 3) seq(ctx, [['bias b = ', C.dim], [n1(st.b), C.violet, 700]], x0, y0 + 2 * rh, sz);
+        if (k >= 4) seq(ctx, [['z = ', C.dim], [n1(p[0]), C.ink], [' + ', C.dim], [n1(p[1]), C.ink], [' + ', C.dim], [n1(st.b), C.violet], [' = ', C.dim], [n1(c.z), C.ink, 700]], x0, y0 + 3 * rh, sz);
+        if (k >= 5) seq(ctx, [['output = ', C.dim], [sig ? 'squash(' + n1(c.z) + ') = ' : 'z = ', C.dim], [sig ? n2(c.out) : n1(c.out), C.green, 700], [sig ? '' : ' seconds', C.dim]], x0, y0 + 4 * rh, sz);
+      }
+    });
+  })();
+
+  /* ================================================================ 2. from messages to a line */
+  (function () {
+    var DS = {
+      msg: { x: MX, y: MY, xl: 'length of the message (tens of words)', yl: 'time to read (s)', xr: [0, 6], yr: [0, 14] },
+      home: { x: [4, 6, 8, 10, 12], y: [9, 13, 15, 21, 24], xl: 'size of the home (tens of m²)', yl: 'price (10,000s)', xr: [0, 14], yr: [0, 28], t: 'bigger homes cost more.' },
+      study: { x: [1, 2, 3, 4, 5, 6], y: [35, 45, 50, 62, 70, 74], xl: 'hours of study', yl: 'test score', xr: [0, 7], yr: [0, 100], t: 'more hours of study, a higher score.' },
+      ice: { x: [15, 20, 25, 30, 35], y: [20, 34, 41, 58, 66], xl: 'temperature (°C)', yl: 'ice creams sold', xr: [10, 40], yr: [0, 80], t: 'hotter days, more ice creams sold.' }
+    };
+    Object.keys(DS).forEach(function (k) { var d = DS[k], mx = VZ.mean(d.x), my = VZ.mean(d.y), a = 0, q = 0; d.x.forEach(function (x, i) { a += (x - mx) * (d.y[i] - my); q += (x - mx) * (x - mx); }); d.fit = [a / q, my - a / q * mx]; });
+    function wb(st) { return st.data === 'msg' ? [st.w, st.b] : DS[st.data].fit; }
+    VZ.stage('#v-data', {
+      title: 'From messages to a line', height: function (w) { return w < 620 ? 330 : 350; }, state: { w: 1, b: 1, data: 'msg' },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { w: 1, b: 1, data: 'msg' }, say: 'Here are the five messages. The blue bar is the length, and the teal number is the time a person needed to read it. <b>Longer messages take longer.</b> Can we turn that into a rule?' },
+          { set: { w: 1, b: 1, data: 'msg' }, say: 'Put every message on a chart: <b>length across, time up</b>. One message becomes one dot. Message 3 has 30 words and took 6 seconds, so its dot sits at (3, 6).' },
+          { set: { w: 1, b: 1, data: 'msg' }, say: 'The dots lie almost on a straight line. A neuron with one input <b>is</b> a straight line: ŷ = w·x + b. Here is one such line, with w = 1 and b = 1. It is too low.' },
+          { set: { w: 2, b: 1, data: 'msg' }, say: 'The weight <b>w is the slope</b>. With w = 2, every extra ten words adds 2 seconds, so the line is steeper.' },
+          { set: { w: 2, b: -1, data: 'msg' }, say: 'The bias <b>b is the intercept</b>: the height of the line at the left edge, where x = 0. Lowering b from 1 to −1 slides the whole line down without turning it.' },
+          { set: { w: 1.9, b: 0.9, data: 'msg' }, say: '<b>A line predicts.</b> For a new message of 35 words (x = 3.5), go up to the line and read across: ŷ = 1.9 × 3.5 + 0.9 = <em>7.55 seconds</em>.' },
+          { say: function (st) { return st.data === 'msg' ? '<b>Your turn.</b> Move w and b until the green line passes close to all five dots. Then choose another problem below.' : '<b>Same shape, another problem:</b> ' + DS[st.data].t + ' The green line is the best line for these dots. One neuron can describe each of these problems.'; } }
+        ] },
+        { type: 'slider', key: 'w', label: 'Slope w', min: 0, max: 4, step: 0.1, value: 1, fmt: n1, from: 6 },
+        { type: 'slider', key: 'b', label: 'Intercept b', min: -3, max: 6, step: 0.1, value: 1, fmt: n1, from: 6 },
+        { type: 'seg', key: 'data', label: 'Problem', options: [['msg', 'Messages'], ['home', 'Homes'], ['study', 'Study'], ['ice', 'Ice cream']], from: 6 }
+      ],
+      watch: function (st) { var v = wb(st), o = [['w', n2(v[0]), 'w'], ['b', n2(v[1]), 'b']]; if (st.step >= 5 && st.data === 'msg') o.push(['35 words →', n2(v[0] * 3.5 + v[1]) + ' s', 'o']); return st.step >= 2 ? o : []; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, d = DS[st.data], v = wb(st);
+        if (k === 0) {
+          MX.forEach(function (x, i) {
+            var y = 40 + i * 56, bx = nw ? 88 : 124, mw = s.w - bx - (nw ? 150 : 210), bwid = mw * x / 5;
+            VZ.text(ctx, 'message ' + (i + 1), 14, y, { size: 12.5, color: C.dim });
+            VZ.rrect(ctx, bx, y - 13, bwid, 26, 7, { fill: C.blue });
+            VZ.text(ctx, (x * 10) + ' words', bx + bwid + 8, y + 0.5, { size: 12, color: C.blue, weight: 600 });
+            VZ.label(ctx, MY[i] + ' s', s.w - 14, y, { align: 'right', color: C.teal, size: 13 });
+          });
+          return;
+        }
+        var P = VZ.plot(ctx, { x: 4, y: 8, w: s.w - 8, h: s.h - 14 }, { xmin: d.xr[0], xmax: d.xr[1], ymin: d.yr[0], ymax: d.yr[1], xlabel: d.xl, ylabel: d.yl });
+        if (k >= 2) { lineOn(ctx, P, v[0], v[1]); VZ.label(ctx, 'ŷ = ' + n2(v[0]) + ' · x ' + (v[1] < 0 ? '− ' : '+ ') + VZ.fmt(Math.abs(v[1]), 2), P.x + 10, P.y + 16, { color: C.green, size: 12.5 }); }
+        if (k === 5 && st.data === 'msg') {
+          var yq = v[0] * 3.5 + v[1];
+          VZ.line(ctx, P.X(3.5), P.Y(0), P.X(3.5), P.Y(yq), { color: C.amber, width: 2, dash: [5, 4] }); VZ.line(ctx, P.X(3.5), P.Y(yq), P.x, P.Y(yq), { color: C.amber, width: 2, dash: [5, 4] });
+          VZ.circle(ctx, P.X(3.5), P.Y(yq), 5, { fill: C.amber }); VZ.label(ctx, '35 words → ' + n2(yq) + ' s', P.X(3.5) + 10, P.Y(yq) + 18, { color: C.amber, size: 12 });
+        }
+        d.x.forEach(function (x, i) { VZ.circle(ctx, P.X(x), P.Y(d.y[i]), 5.5, { fill: C.teal, stroke: C.bg, width: 1.5 }); });
+        if (k === 1) VZ.label(ctx, 'message 3: (3, 6)', P.X(3) + 10, P.Y(6) + 16, { color: C.teal, size: 12 });
+      }
+    });
+  })();
+
+  /* ================================================================ 3. three ways to score a line */
+  (function () {
+    function gaps(st) { return MX.map(function (x, i) { return st.w * x + st.b - MY[i]; }); }
+    function score(st) { var e = gaps(st), m = st.mode; return m === 'abs' ? VZ.mean(e.map(Math.abs)) : m === 'sq' ? VZ.mean(e.map(function (v) { return v * v; })) : VZ.sum(e); }
+    VZ.stage('#v-error', {
+      title: 'Three ways to score a line', height: function (w) { return w < 620 ? 520 : 344; }, state: { w: 1, b: 1, mode: 'none' },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { w: 1, b: 1, mode: 'none' }, say: 'Here is a line: w = 1, b = 1. Is it a good line? We need <b>one number</b> that says how wrong it is.' },
+          { set: { w: 1, b: 1, mode: 'gap' }, say: 'For each message, measure the <b>gap</b>: prediction − truth. The rose sticks are the gaps. All five are negative here, because the line is under every dot.' },
+          { set: { w: 1, b: 1, mode: 'add' }, say: '<b>Try 1: add the gaps.</b> The total is −13. A total far from 0 looks like a fair score for a bad line. But watch the next step.' },
+          { set: { w: 0, b: 6.6, mode: 'add' }, say: 'This flat line ignores the length completely. It is a <u>terrible</u> line. But its gaps are +3.6, +1.6, +0.6, −1.4 and −4.4, and they add up to <u>exactly 0</u>. Plus and minus cancel. <b>Adding the gaps fails.</b>' },
+          { set: { w: 0, b: 6.6, mode: 'abs' }, say: '<b>Try 2: drop the signs.</b> Now nothing cancels: 3.6 + 1.6 + 0.6 + 1.4 + 4.4 = 11.6, and the mean is 2.32. This works. Its weak point: one miss of 4 counts the same as four misses of 1.' },
+          { set: { w: 0, b: 6.6, mode: 'sq' }, say: '<b>Try 3: square each gap.</b> Each gap becomes a real square on the chart. The big miss of 4.4 now costs 19.36, far more than the small ones. The mean of the squares is 7.44. This is the <em>mean squared error</em>.' },
+          { set: { w: 1.9, b: 0.9, mode: 'sq' }, say: 'For comparison, the best possible line. Its squares are tiny, and its MSE is only <em>0.22</em>.' },
+          { say: function (st) { return '<b>Your turn.</b> Move w and b and try to bring the MSE under 0.5. Then switch the score to “Add” and look for a bad line that scores 0. Score now: <em>' + n2(score(st)) + '</em>.'; } }
+        ] },
+        { type: 'slider', key: 'w', label: 'Slope w', min: 0, max: 4, step: 0.1, value: 1, fmt: n1, from: 7 },
+        { type: 'slider', key: 'b', label: 'Intercept b', min: -2, max: 8, step: 0.1, value: 1, fmt: n1, from: 7 },
+        { type: 'seg', key: 'mode', label: 'Score', options: [['add', 'Add'], ['abs', 'No signs'], ['sq', 'Square']], from: 7 }
+      ],
+      watch: function (st) { var m = st.mode, o = [['w', n1(st.w), 'w'], ['b', n1(st.b), 'b']]; if (m === 'add') o.push(['sum of gaps', sg(score(st)), 'e']); if (m === 'abs') o.push(['mean gap, no signs', n2(score(st)), 'e']); if (m === 'sq') o.push(['MSE', n2(score(st)), 'e']); return o; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, m = st.mode, e = gaps(st), PB = nw ? { x: 4, y: 6, w: s.w - 8, h: 262 } : { x: 4, y: 6, w: s.w * 0.56, h: s.h - 12 }, P = msgPlot(ctx, PB);
+        lineOn(ctx, P, st.w, st.b);
+        if (m !== 'none') {
+          ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+          MX.forEach(function (x, i) {
+            var px = P.X(x), y1 = P.Y(MY[i]), y2 = P.Y(st.w * x + st.b), side = Math.abs(y2 - y1);
+            if (m === 'sq') VZ.rrect(ctx, px, Math.min(y1, y2), side, side, 2, { fill: VZ.alpha(C.rose, 0.22), stroke: C.rose, width: 1 });
+            VZ.line(ctx, px, y1, px, y2, { color: C.rose, width: 3 });
+            if (m !== 'sq') VZ.text(ctx, m === 'abs' ? VZ.fmt(Math.abs(e[i]), 1) : sg(e[i]), px + 7, (y1 + y2) / 2, { size: 11.5, color: C.rose, weight: 700 });
+          });
+          ctx.restore();
+        }
+        msgDots(ctx, P);
+        var T = nw ? { x: 16, y: 284, w: s.w - 32 } : { x: s.w * 0.56 + 22, y: 26, w: s.w * 0.44 - 40 }, c2 = T.x + T.w * 0.62, c3 = T.x + T.w, rh = 23;
+        if (m === 'none') { VZ.wrap(ctx, 'One number for the whole line: what should it be?', T.x, T.y, T.w, { size: 13.5, color: C.dim }); return; }
+        VZ.text(ctx, 'message', T.x, T.y, { size: 12, color: C.dim }); VZ.text(ctx, 'gap', c2, T.y, { size: 12, color: C.dim, align: 'right' });
+        if (m === 'abs' || m === 'sq') VZ.text(ctx, m === 'abs' ? 'no sign' : 'squared', c3, T.y, { size: 12, color: C.dim, align: 'right' });
+        MX.forEach(function (x, i) {
+          var y = T.y + (i + 1) * rh;
+          VZ.text(ctx, String(i + 1), T.x + 8, y, { size: 13, mono: true }); VZ.text(ctx, sg(e[i]), c2, y, { size: 13, mono: true, color: C.rose, align: 'right' });
+          if (m === 'abs') VZ.text(ctx, VZ.fmt(Math.abs(e[i]), 1), c3, y, { size: 13, mono: true, align: 'right' });
+          if (m === 'sq') VZ.text(ctx, VZ.fmt(e[i] * e[i], 2), c3, y, { size: 13, mono: true, align: 'right' });
+        });
+        if (m === 'gap') return;
+        var yt = T.y + 6 * rh + 4; VZ.line(ctx, T.x, yt - 13, c3, yt - 13, { color: C.axis, width: 1 });
+        VZ.text(ctx, 'total', T.x, yt, { size: 12.5, color: C.dim });
+        if (m === 'add') VZ.text(ctx, sg(VZ.sum(e)), c2, yt, { size: 14, mono: true, weight: 700, color: C.amber, align: 'right' });
+        else {
+          var col = e.map(function (v) { return m === 'abs' ? Math.abs(v) : v * v; });
+          VZ.text(ctx, VZ.fmt(VZ.sum(col), m === 'abs' ? 1 : 2), c3, yt, { size: 13, mono: true, align: 'right' });
+          VZ.text(ctx, m === 'abs' ? 'mean' : 'mean = MSE', T.x, yt + rh, { size: 12.5, color: C.dim });
+          VZ.text(ctx, VZ.fmt(VZ.mean(col), 2), c3, yt + rh, { size: 14.5, mono: true, weight: 700, color: C.amber, align: 'right' });
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 4. the loss is a bowl */
+  (function () {
+    var B = 0.9, TRIED = [0.5, 1.2, 3];
+    function L(w) { return mse(w, B); } function G(w) { return grad(w, B)[0]; }
+    function dirText(g) { return Math.abs(g) < 0.4 ? 'at the bottom' : g < 0 ? 'increase w' : 'decrease w'; }
+    VZ.stage('#v-bowl', {
+      title: 'The loss is a bowl', height: function (w) { return w < 620 ? 480 : 340; }, state: { w: 0.5 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { w: 0.5 }, say: function (st) { return 'Hold b at 0.9 and try <b>w = 0.5</b>. The line on the left is too flat. Its MSE is ' + n2(L(st.w)) + '. On the right, this try becomes <b>one point</b>: w across, MSE up.'; } },
+          { set: { w: 1.2 }, say: function (st) { return 'Try <b>w = 1.2</b>. The line is closer to the dots, and the MSE is smaller: ' + n2(L(st.w)) + '. A second point.'; } },
+          { set: { w: 3 }, say: function (st) { return 'Try <b>w = 3</b>. Now the line is too steep, and the MSE is large again: ' + n2(L(st.w)) + '. A third point.'; } },
+          { set: { w: 1.9 }, say: 'Try every w and join the points: the loss is a <b>bowl</b>. The best w is at the bottom, <em>w = 1.9</em>, where the MSE is 0.22.' },
+          { set: { w: 0.5 }, say: function (st) { return 'A real model has too many knobs to draw its bowl. But we can feel the <b>slope</b> where we stand. At w = 0.5 the amber line goes <u>down to the right</u>: the slope is ' + n1(G(st.w)) + '. Downhill is to the right, so <em>increase w</em>.'; } },
+          { set: { w: 3 }, say: function (st) { return 'At w = 3 the slope is <u>positive</u>: +' + n1(G(st.w)) + '. Downhill is to the left, so <em>decrease w</em>. At the bottom of the bowl the slope is 0.'; } },
+          { say: function (st) { var g = G(st.w); return '<b>Your turn.</b> Slide w across the bowl. The slope is ' + sg(g) + ', so: <em>' + dirText(g) + '</em>. Notice that the slope is large far from the bottom and small close to it.'; } }
+        ] },
+        { type: 'slider', key: 'w', label: 'Slope w', min: 0, max: 4, step: 0.05, value: 0.5, fmt: n2, from: 6 }
+      ],
+      watch: function (st) { var o = [['w', n2(st.w), 'w'], ['b', '0.9 (held still)', 'b'], ['MSE', n2(L(st.w)), 'e']]; if (st.step >= 4) o.push(['slope of the bowl', sg(G(st.w))], ['so', dirText(G(st.w)), 'o']); return o; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, A = nw ? { x: 4, y: 6, w: s.w - 8, h: 210 } : { x: 4, y: 6, w: s.w * 0.45, h: s.h - 12 }, D = nw ? { x: 4, y: 226, w: s.w - 8, h: s.h - 232 } : { x: s.w * 0.45 + 10, y: 6, w: s.w * 0.55 - 14, h: s.h - 12 };
+        var P = msgPlot(ctx, A); lineOn(ctx, P, st.w, B); msgDots(ctx, P); VZ.label(ctx, 'w = ' + n2(st.w), P.x + 10, P.y + 16, { color: C.amber, size: 12.5 });
+        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: 4, ymin: 0, ymax: 50, xlabel: 'the knob w', ylabel: 'loss (MSE)' }), lw = L(st.w), g = G(st.w);
+        if (k >= 3) VZ.fn(ctx, Q, L, { color: C.rose, width: 2.25 });
+        TRIED.forEach(function (t, i) { if (k >= 3 || i <= k) VZ.circle(ctx, Q.X(t), Q.Y(L(t)), 4.5, { fill: C.rose, alpha: k >= 3 ? 0.45 : 1 }); });
+        if (k >= 4) {
+          ctx.save(); ctx.beginPath(); ctx.rect(Q.x, Q.y, Q.w, Q.h); ctx.clip();
+          VZ.line(ctx, Q.X(st.w - 0.6), Q.Y(lw - 0.6 * g), Q.X(st.w + 0.6), Q.Y(lw + 0.6 * g), { color: C.amber, width: 2.5 }); ctx.restore();
+          if (Math.abs(g) >= 0.4) {
+            var dr = g < 0 ? 1 : -1, ax = VZ.clamp(Q.X(st.w), Q.x + 60, Q.x + Q.w - 60), ay = Q.y + Q.h - 16;
+            VZ.arrow(ctx, ax - dr * 26, ay, ax + dr * 26, ay, { color: C.green, width: 3, head: 9 });
+            VZ.text(ctx, 'downhill', ax, ay - 13, { size: 11.5, color: C.green, align: 'center', weight: 600 });
+          }
+        }
+        VZ.circle(ctx, Q.X(st.w), Q.Y(Math.min(lw, 50)), 6, { fill: C.amber, stroke: C.bg, width: 1.5 });
+      }
+    });
+  })();
+
+  /* ================================================================ 5. one message, one small nudge */
+  (function () {
+    function vals(st, dw, db) { var x = MX[st.i], y = MY[st.i], p = (st.w + dw) * x + (st.b + db), e = p - y; return { x: x, y: y, p: p, e: e, l: e * e }; }
+    var base = { i: 4, w: 1, b: 1, knob: 'w' };
+    VZ.stage('#v-nudge', {
+      title: 'One message, one small nudge', height: function (w) { return w < 620 ? 268 : 262; }, state: { i: 4, w: 1, b: 1, knob: 'w' },
+      controls: [
+        { type: 'steps', steps: [
+          { set: base, say: 'Take <b>one message</b>: message 5, with x = 5 and truth y = 11. With w = 1 and b = 1 the neuron predicts 6. The gap is e = 6 − 11 = −5, and its square is 25. We call this square <b>ℓ</b>: the loss of one message.' },
+          { set: base, say: 'Raise <b>w by 0.01</b>. The prediction is w·x + b, and w is multiplied by x = 5. So the prediction moves by 0.01 × 5 = <em>0.05</em>, and the gap moves by the same 0.05.' },
+          { set: base, say: 'How far does the square move? It goes from 25 to 24.5025: a change of <em>−0.4975</em>. The rule for squares predicts 2 × e × (change in e) = 2 × (−5) × 0.05 = −0.5. It matches.' },
+          { set: base, say: 'A change of 0.01 in w changed the loss by about −0.5. For one full unit of w that is <b>−50</b>. As a formula: slope for w = 2 × e × x = 2 × (−5) × 5 = −50. It is negative, so raising w lowers the loss.' },
+          { set: { i: 4, w: 1, b: 1, knob: 'b' }, say: 'Now nudge <b>b by 0.01</b>. b is added as it is, so the gap moves by 0.01 only. Slope for b = 2 × e × 1 = <b>−10</b>. The same reasoning, with 1 in the place of x.' },
+          { say: '<b>Your turn.</b> Choose another message, another knob, or other values of w and b. The slope by formula and the slope by nudging always agree (the small difference comes from the size of the nudge).' }
+        ] },
+        { type: 'seg', key: 'i', label: 'Message', options: [[0, '1'], [1, '2'], [2, '3'], [3, '4'], [4, '5']], from: 5 },
+        { type: 'seg', key: 'knob', label: 'Nudge', options: [['w', 'w'], ['b', 'b']], from: 5 },
+        { type: 'slider', key: 'w', label: 'w', min: 0, max: 3, step: 0.1, value: 1, fmt: n1, from: 5 },
+        { type: 'slider', key: 'b', label: 'b', min: -2, max: 4, step: 0.1, value: 1, fmt: n1, from: 5 }
+      ],
+      watch: function (st) { var v = vals(st, 0, 0); return [['x', String(v.x), 'x'], ['truth y', String(v.y), 't'], ['w', n1(st.w), 'w'], ['b', n1(st.b), 'b'], ['gap e', n2(v.e), 'e'], ['ℓ = e²', n2(v.l), 'e']]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, isW = st.knob === 'w', v0 = vals(st, 0, 0), v1 = isW ? vals(st, 0.01, 0) : vals(st, 0, 0.01), kv = isW ? st.w : st.b;
+        var gp = nw ? 10 : 30, bwid = (s.w - 28 - gp * 3) / 4, by = 16, bh = 92, sz = nw ? 12.5 : 14;
+        var T = [isW ? 'knob w' : 'knob b', nw ? 'ŷ' : 'prediction ŷ', 'gap e', 'ℓ = e²'], col = [isW ? C.amber : C.violet, C.green, C.rose, C.rose];
+        var before = [n2(kv), n2(v0.p), n2(v0.e), n2(v0.l)], after = [n2(kv + 0.01), n2(v1.p), n2(v1.e), nd(v1.l, 4)], rev = [1, 1, 1, 2];
+        var link = [isW ? '× x = ' + v0.x : '× 1', '× 1', '× 2e = ' + n1(2 * v0.e)], lrev = [1, 1, 2];
+        for (var i = 0; i < 4; i++) {
+          var bx = 14 + i * (bwid + gp);
+          VZ.rrect(ctx, bx, by, bwid, bh, 8, { fill: C.panel, stroke: col[i], width: 1.5 });
+          VZ.text(ctx, T[i], bx + bwid / 2, by + 17, { size: 11.5, color: C.dim, align: 'center' });
+          VZ.text(ctx, before[i], bx + bwid / 2, by + 43, { size: sz + 1, mono: true, weight: 700, align: 'center', color: col[i] });
+          if (k >= rev[i]) VZ.text(ctx, '→ ' + after[i], bx + bwid / 2, by + 70, { size: nw ? 11.5 : 12.5, mono: true, align: 'center', color: C.amber, alpha: VZ.prog(s.stepT, 0.4, i * 0.12) });
+          if (i < 3) {
+            VZ.arrow(ctx, bx + bwid + 2, by + 43, bx + bwid + gp - 2, by + 43, { color: C.dim, head: nw ? 5 : 7, width: 1.5 });
+            if (k >= lrev[i]) VZ.text(ctx, link[i], bx + bwid + gp / 2, by + bh + 16 + (nw ? (i % 2) * 16 : 0), { size: 11.5, color: C.amber, align: 'center', weight: 600 });
+          }
+        }
+        var y0 = by + bh + (nw ? 58 : 46), sl = 2 * v0.e * (isW ? v0.x : 1), ss = nw ? 12 : 13.5;
+        if (k >= 3) {
+          seq(ctx, [['by formula:  2 × e × ' + (isW ? 'x' : '1') + ' = ', C.dim], [n2(sl), C.amber, 700]], 16, y0, ss);
+          seq(ctx, [['by nudging:  change in ℓ ÷ 0.01 = ', C.dim], [n2((v1.l - v0.l) / 0.01), C.amber, 700]], 16, y0 + 24, ss);
+          VZ.text(ctx, sl < -0.05 ? 'negative: raise this knob to lower the loss' : sl > 0.05 ? 'positive: lower this knob to lower the loss' : 'zero: this message does not move this knob', 16, y0 + 50, { size: 12, color: C.green, weight: 600 });
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 6. the training loop, line by line */
+  (function () {
+    var LINES = ['pred = w * x + b', 'gap = pred - y', 'loss = mean(gap ** 2)', 'grad_w = 2 * mean(gap * x)', 'grad_b = 2 * mean(gap)', 'w = w - 0.02 * grad_w', 'b = b - 0.02 * grad_b'];
+    function init(st) { st.w = 1; st.b = 1; st.n = 0; st.pc = 0; st.last = -1; st.pred = null; st.gap = null; st.loss = null; st.gw = null; st.gb = null; st.oldw = 1; st.oldb = 1; st.hist = [mse(1, 1)]; }
+    function line(st) {
+      var k = st.pc;
+      if (k === 0) st.pred = MX.map(function (x) { return st.w * x + st.b; });
+      else if (k === 1) st.gap = st.pred.map(function (p, i) { return p - MY[i]; });
+      else if (k === 2) st.loss = VZ.mean(st.gap.map(function (g) { return g * g; }));
+      else if (k === 3) st.gw = 2 * VZ.mean(st.gap.map(function (g, i) { return g * MX[i]; }));
+      else if (k === 4) st.gb = 2 * VZ.mean(st.gap);
+      else if (k === 5) { st.oldw = st.w; st.w -= 0.02 * st.gw; }
+      else { st.oldb = st.b; st.b -= 0.02 * st.gb; st.n++; st.hist.push(mse(st.w, st.b)); }
+      st.last = k; st.pc = (k + 1) % 7;
+    }
+    function finish(st) { do { line(st); } while (st.pc !== 0); }
+    function say(st) {
+      switch (st.last) {
+        case 0: return '<b>Line 1: predict.</b> pred = w × x + b for all five messages at once: ' + list(st.pred, 2) + '.';
+        case 1: return '<b>Line 2: the gaps.</b> gap = pred − y: ' + list(st.gap, 2) + '.';
+        case 2: return '<b>Line 3: the loss.</b> Square each gap and take the mean: <u>' + n2(st.loss) + '</u>.';
+        case 3: return '<b>Line 4: the slope for w.</b> 2 × mean(gap × x) = ' + n2(st.gw) + '. ' + (st.gw < 0 ? 'It is negative, so w must go <em>up</em>.' : 'It is positive, so w must go <em>down</em>.');
+        case 4: return '<b>Line 5: the slope for b.</b> 2 × mean(gap) = ' + n2(st.gb) + '. ' + (st.gb < 0 ? 'Negative, so b must go <em>up</em>.' : 'Positive, so b must go <em>down</em>.');
+        case 5: return '<b>Line 6: update w.</b> ' + n3(st.oldw) + ' − 0.02 × (' + n2(st.gw) + ') = <em>' + n3(st.w) + '</em>.';
+        case 6: return '<b>Line 7: update b.</b> ' + n3(st.oldb) + ' − 0.02 × (' + n2(st.gb) + ') = <em>' + n3(st.b) + '</em>. Step ' + st.n + ' is done, and the loss is now ' + n2(mse(st.w, st.b)) + '. The loop starts again with the new w and b.';
+      }
+      return 'This is the training loop as code. <b>The amber line runs next.</b> Press <b>Next line</b> and read what it computed. We start from w = 1 and b = 1.';
+    }
+    VZ.stage('#v-code', {
+      title: 'The training loop, line by line', height: function (w) { return w < 620 ? 590 : 336; }, state: { n: 0 },
+      init: init, reset: init,
+      controls: [
+        { type: 'steps', steps: [{ say: say }] },
+        { type: 'button', label: 'Next line ▸', primary: true, testClicks: 9, onClick: function (st) { line(st); } },
+        { type: 'button', label: 'Finish this step', onClick: function (st) { finish(st); } },
+        { type: 'button', label: 'Run 10 steps', onClick: function (st) { if (st.pc !== 0) finish(st); for (var i = 0; i < 10; i++) finish(st); } },
+        { type: 'button', label: 'Run 100 steps', onClick: function (st) { if (st.pc !== 0) finish(st); for (var i = 0; i < 100; i++) finish(st); } }
+      ],
+      watch: function (st) { return [['steps done', String(st.n)], ['w', n3(st.w), 'w'], ['b', n3(st.b), 'b'], ['loss', st.loss == null ? '…' : n2(st.loss), 'e'], ['grad_w', st.gw == null ? '…' : n2(st.gw), 'w'], ['grad_b', st.gb == null ? '…' : n2(st.gb), 'b']]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, CW = nw ? s.w - 28 : Math.min(318, s.w * 0.42), cx = 14, cy = 12, rh = 25;
+        VZ.rrect(ctx, cx - 4, cy - 4, CW + 8, 8 * rh + 14, 8, { fill: C.panel });
+        VZ.text(ctx, 'for step in range(2000):', cx + 6, cy + 14, { size: 12.5, mono: true, color: C.dim });
+        LINES.forEach(function (t, i) {
+          var y = cy + 14 + (i + 1) * rh;
+          if (i === st.pc) VZ.rrect(ctx, cx, y - 11, CW, 22, 5, { fill: VZ.alpha(C.amber, 0.2), stroke: C.amber, width: 1.5 });
+          VZ.text(ctx, String(i + 1), cx + 8, y, { size: 11, color: C.faint, mono: true });
+          VZ.text(ctx, t, cx + 30, y + 0.5, { size: nw ? 12 : 12.5, mono: true, color: i === st.last ? C.green : C.ink, weight: i === st.pc ? 700 : 500 });
+        });
+        var top = nw ? cy + 8 * rh + 22 : 4, lx = nw ? 4 : CW + 26, lw = nw ? s.w - 8 : s.w - CW - 30, h1 = nw ? 200 : (s.h - 8) * 0.58;
+        var P = msgPlot(ctx, { x: lx, y: top, w: lw, h: h1 }); lineOn(ctx, P, st.w, st.b); msgDots(ctx, P);
+        var Q = VZ.plot(ctx, { x: lx, y: top + h1 + 4, w: lw, h: s.h - top - h1 - 8 }, { xmin: 0, xmax: Math.max(20, st.n), ymin: 0, ymax: 9, yticks: [0, 4, 8], ylabel: 'loss', xlabel: 'steps done' });
+        VZ.curve(ctx, Q, VZ.range(st.hist.length), st.hist, { color: C.rose, width: 2.25 });
+        VZ.circle(ctx, Q.X(st.n), Q.Y(st.hist[st.hist.length - 1]), 4, { fill: C.rose });
+      }
+    });
+  })();
+
+  /* ================================================================ 7. from a line to an S-curve */
+  var LK = [0, 1, 1, 2, 4, 3, 5, 6, 7, 8], LB = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+  (function () {
+    var mx = VZ.mean(LK), my = VZ.mean(LB), a = 0, q = 0; LK.forEach(function (x, i) { a += (x - mx) * (LB[i] - my); q += (x - mx) * (x - mx); });
+    var lf = [a / q, my - a / q * mx];
+    function wrong(st) { var n = 0; LK.forEach(function (x, i) { if ((st.w * x + st.b > 0 ? 1 : 0) !== LB[i]) n++; }); return n; }
+    VZ.stage('#v-squash', {
+      title: 'From a line to an S-curve', height: function (w) { return w < 620 ? 330 : 360; }, state: { w: 1, b: -3.5, mode: 'dots', probe: -1 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { w: 1, b: -3.5, mode: 'dots', probe: -1 }, say: 'A new question: <b>is this email spam?</b> Each dot is one email. Across: its number of links. Up: <em>1 if it is spam, 0 if it is normal</em>.' },
+          { set: { w: 1, b: -3.5, mode: 'line', probe: -1 }, say: 'Try the tool from job 1: the best straight line. For 8 links it says ' + n2(lf[0] * 8 + lf[1]) + ', and for 0 links it says ' + n2(lf[1]) + '. <u>A chance cannot be above 1 or below 0.</u> The rose ends show where the line leaves that range. A line is the wrong shape.' },
+          { set: { w: 1, b: -3.5, mode: 'sig', probe: -1 }, say: 'The fix: <b>press the line into the range from 0 to 1</b>. The sigmoid does this. A large z gives almost 1, a very negative z gives almost 0, and z = 0 gives exactly 0.5. The line became an S-curve.' },
+          { set: { w: 1, b: -3.5, mode: 'sig', probe: 5 }, say: 'Read the curve as a <b>chance</b>. For an email with 5 links, z = 1 × 5 − 3.5 = 1.5, and the curve says p = <em>0.82</em>: probably spam.' },
+          { set: { w: 3, b: -10.5, mode: 'sig', probe: -1 }, say: 'The weight <b>w sets how sharp the change is</b>. With w = 3 the curve is a steep step. The neuron is now very sure on both sides.' },
+          { set: { w: 1.5, b: -6, mode: 'sig', probe: -1 }, say: 'The bias <b>b moves the step sideways</b>. The middle, where p = 0.5, is where z = 0. Solve w·x + b = 0 and you get x = −b / w = 6 / 1.5 = <em>4 links</em>.' },
+          { say: function (st) { return '<b>Your turn.</b> Move w and b. Put the middle of the step between the normal and the spam emails. Now the middle is at ' + n1(-st.b / st.w) + ' links, and <em>' + wrong(st) + ' of 10</em> emails are on the wrong side of 0.5. Can you get below 2?'; } }
+        ] },
+        { type: 'slider', key: 'w', label: 'w (sharpness)', min: 0.2, max: 4, step: 0.1, value: 1, fmt: n1, from: 6 },
+        { type: 'slider', key: 'b', label: 'b (position)', min: -14, max: 2, step: 0.5, value: -3.5, fmt: n1, from: 6 }
+      ],
+      watch: function (st) { return st.mode === 'sig' ? [['w', n1(st.w), 'w'], ['b', n1(st.b), 'b'], ['middle = −b / w', n2(-st.b / st.w) + ' links'], ['on the wrong side', wrong(st) + ' of 10', 'e']] : []; },
+      draw: function (ctx, s, st) {
+        var k = st.step, P = VZ.plot(ctx, { x: 4, y: 6, w: s.w - 8, h: s.h - 12 }, { xmin: -1, xmax: 9.5, ymin: -0.4, ymax: 1.4, xlabel: 'number of links in the email', ylabel: '0 = normal    1 = spam', yticks: [0, 0.5, 1], xticks: [0, 2, 4, 6, 8] });
+        VZ.rrect(ctx, P.x, P.Y(1), P.w, P.Y(0) - P.Y(1), 0, { fill: VZ.alpha(C.ink, 0.05) });
+        VZ.line(ctx, P.x, P.Y(0.5), P.x + P.w, P.Y(0.5), { color: C.faint, width: 1, dash: [3, 4] });
+        if (st.mode === 'line') {
+          for (var x = -1; x < 9.5; x += 0.25) { var v = lf[0] * (x + 0.125) + lf[1]; VZ.line(ctx, P.X(x), P.Y(lf[0] * x + lf[1]), P.X(x + 0.25), P.Y(lf[0] * (x + 0.25) + lf[1]), { color: v > 1 || v < 0 ? C.rose : C.green, width: 3 }); }
+          VZ.label(ctx, 'above 1: not a chance', P.X(8.2), P.Y(1.25), { color: C.rose, align: 'right', size: 12 });
+          VZ.label(ctx, 'below 0: not a chance', P.X(0.4), P.Y(-0.22), { color: C.rose, size: 12 });
+        }
+        if (st.mode === 'sig') {
+          VZ.fn(ctx, P, function (x) { return VZ.sigmoid(st.w * x + st.b); }, { color: C.green, width: 2.75, n: 240 });
+          var mid = -st.b / st.w;
+          if (k >= 5 && mid > -1 && mid < 9.5) { VZ.line(ctx, P.X(mid), P.Y(-0.4), P.X(mid), P.Y(1.4), { color: C.violet, width: 2, dash: [5, 4] }); VZ.label(ctx, 'p = 0.5 at ' + n1(mid) + ' links', P.X(mid) + (mid > 5.5 ? -8 : 8), P.Y(1.25), { color: C.violet, size: 12, align: mid > 5.5 ? 'right' : 'left' }); }
+          if (st.probe >= 0) { var pp = VZ.sigmoid(st.w * st.probe + st.b); VZ.line(ctx, P.X(st.probe), P.Y(-0.4), P.X(st.probe), P.Y(pp), { color: C.amber, width: 2, dash: [5, 4] }); VZ.line(ctx, P.X(st.probe), P.Y(pp), P.x, P.Y(pp), { color: C.amber, width: 2, dash: [5, 4] }); VZ.circle(ctx, P.X(st.probe), P.Y(pp), 5, { fill: C.amber }); VZ.label(ctx, st.probe + ' links → p = ' + n2(pp), P.X(st.probe) + 10, P.Y(pp) + 20, { color: C.amber, size: 12 }); }
+        }
+        var seen = {};
+        LK.forEach(function (x, i) { var key = x + '_' + LB[i], n = seen[key] || 0; seen[key] = n + 1; VZ.circle(ctx, P.X(x), P.Y(LB[i]) - n * 12, 5.5, { fill: C.teal, stroke: C.bg, width: 1.5 }); });
+      }
+    });
+  })();
+
+  /* ================================================================ 8. the penalty for a chance */
+  (function () {
+    function pt(st) { return st.y ? st.p : 1 - st.p; }
+    VZ.stage('#v-penalty', {
+      title: 'The penalty for a chance', height: function (w) { return w < 620 ? 400 : 392; }, state: { y: 1, p: 0.9, show: 0 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { y: 1, p: 0.9, show: 0 }, say: 'One spam email. The neuron says: <em>90% spam</em>, 10% normal. The teal frame marks the truth: it <b>is</b> spam. So the neuron gave 0.9 to the truth. That is a good answer, and the penalty should be small.' },
+          { set: { y: 1, p: 0.1, show: 0 }, say: 'The same email, but now the neuron says only <u>10% spam</u>. It gave 0.1 to the truth. That is a bad answer, and the penalty should be large.' },
+          { set: { y: 1, p: 0.9, show: 1 }, say: 'The curve is the penalty: <b>−ln of the chance given to the truth</b>. At 0.9 it is only <em>0.105</em>.' },
+          { set: { y: 1, p: 0.1, show: 1 }, say: 'At 0.1 the penalty is <u>2.303</u>, more than twenty times larger.' },
+          { set: { y: 1, p: 0.01, show: 1 }, say: 'At 0.01 it is <u>4.605</u>. The curve keeps rising as the chance falls toward 0. <b>Being sure and wrong costs the most.</b>' },
+          { set: { y: 0, p: 0.2, show: 1 }, say: 'Now a <b>normal</b> email. The truth is “normal”, and the chance the neuron gave to normal is 1 − p. With p = 0.2 that is 0.8, so the penalty is −ln 0.8 = <em>0.223</em>.' },
+          { set: { y: 1, p: 0.7, show: 2 }, say: 'One formula covers both cases. <b>y is a switch</b>: the part multiplied by 0 disappears. Here y = 1, so only the first part is left: −ln 0.7 = <em>0.357</em>.' },
+          { say: function (st) { return '<b>Your turn.</b> Change p and switch the truth. For each truth, find the answer with the smallest penalty. Now the neuron gave <em>' + n2(pt(st)) + '</em> to the truth, and the penalty is <u>' + n3(-Math.log(pt(st))) + '</u>.'; } }
+        ] },
+        { type: 'seg', key: 'y', label: 'The email really is', options: [[1, 'Spam'], [0, 'Normal']], from: 7 },
+        { type: 'slider', key: 'p', label: 'Neuron says: chance of spam', min: 0.01, max: 0.99, step: 0.01, value: 0.9, fmt: n2, from: 7 }
+      ],
+      watch: function (st) { return [['truth y', st.y ? '1 (spam)' : '0 (normal)', 't'], ['p (chance of spam)', n2(st.p), 'o'], ['chance given to the truth', n2(pt(st))], ['penalty', n3(-Math.log(pt(st))), 'e']]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, p = st.p, t = pt(st), pen = -Math.log(t), L = 14, R = s.w - 14, bw = R - L, sx = L + bw * p, show = st.step >= 7 ? 2 : st.show;
+        VZ.text(ctx, 'the neuron’s answer for this email', L, 14, { size: 12, color: C.dim });
+        VZ.rrect(ctx, L, 26, bw, 26, 6, { fill: C.panel }); VZ.rrect(ctx, L, 26, Math.max(2, bw * p), 26, 6, { fill: VZ.alpha(C.green, 0.85) });
+        if (st.y) VZ.rrect(ctx, L - 2, 24, Math.max(8, bw * p) + 4, 30, 7, { stroke: C.teal, width: 3 }); else VZ.rrect(ctx, Math.min(sx, R - 8) - 2, 24, Math.max(8, bw * (1 - p)) + 4, 30, 7, { stroke: C.teal, width: 3 });
+        VZ.text(ctx, 'spam: ' + Math.round(p * 100) + '%', L, 68, { size: 12.5, color: C.green, weight: 700 });
+        VZ.text(ctx, 'normal: ' + Math.round((1 - p) * 100) + '%', R, 68, { size: 12.5, color: C.dim, weight: 700, align: 'right' });
+        VZ.text(ctx, 'truth: ' + (st.y ? 'spam' : 'normal'), s.w / 2, 68, { size: 12.5, color: C.teal, weight: 700, align: 'center' });
+        var P = VZ.plot(ctx, { x: 4, y: 84, w: s.w - 8, h: s.h - 84 - (show === 2 ? 62 : 8) }, { xmin: 0, xmax: 1, ymin: 0, ymax: 5, xlabel: 'chance given to the truth', ylabel: 'penalty', xticks: [0, 0.25, 0.5, 0.75, 1] });
+        if (show >= 1) VZ.fn(ctx, P, function (q) { return -Math.log(Math.max(q, 0.004)); }, { color: C.rose, width: 2.5, n: 240 });
+        var yy = show >= 1 ? P.Y(Math.min(pen, 5)) : P.Y(0);
+        if (show >= 1) VZ.line(ctx, P.X(t), P.Y(0), P.X(t), yy, { color: C.dim, width: 1, dash: [3, 3] });
+        VZ.circle(ctx, P.X(t), yy, 6, { fill: show >= 1 ? C.rose : C.teal, stroke: C.bg, width: 1.5 });
+        var tag = show >= 1 ? '−ln ' + n2(t) + ' = ' + n3(pen) : 'gave ' + n2(t) + ' to the truth', tw = VZ.measure(ctx, tag, { size: 12, weight: 600 }) + 14;
+        VZ.label(ctx, tag, VZ.clamp(t > 0.5 ? P.X(t) - 10 - tw : P.X(t) + 10, P.x + 4, P.x + P.w - tw - 4), show >= 1 ? Math.max(P.y + 14, yy - 18) : yy - 20, { color: show >= 1 ? C.rose : C.teal, size: 12 });
+        if (show === 2) {
+          var on = C.ink, off = C.faint, y1 = s.h - 42, sz = nw ? 12 : 13.5;
+          seq(ctx, [['ℓ = −[ ', C.dim], ['y·ln p', st.y ? on : off, 700], [' + ', C.dim], ['(1−y)·ln(1−p)', st.y ? off : on, 700], [' ]', C.dim]], L, y1, sz);
+          seq(ctx, [['  = −[ ', C.dim], [st.y + '·ln ' + n2(p), st.y ? on : off, 700], [' + ', C.dim], [(1 - st.y) + '·ln ' + n2(1 - p), st.y ? off : on, 700], [' ] = ', C.dim], [n3(pen), C.rose, 700]], L, y1 + 23, sz);
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 9. the chain for the classifier */
+  (function () {
+    var EX = [{ x: 2, y: 1, t: 'Spam, 2 links' }, { x: 4, y: 0, t: 'Normal, 4 links' }, { x: 7, y: 1, t: 'Spam, 7 links' }], base = { ex: 0, w: 1, b: -3.5 };
+    function cv(st) { var e = EX[st.ex], z = st.w * e.x + st.b, p = VZ.clamp(VZ.sigmoid(z), 1e-6, 1 - 1e-6); return { x: e.x, y: e.y, z: z, p: p, l: -Math.log(e.y ? p : 1 - p), s2: p * (1 - p), s3: (p - e.y) / (p * (1 - p)) }; }
+    VZ.stage('#v-chain2', {
+      title: 'The chain for the classifier', height: function (w) { return w < 620 ? 500 : 318; }, state: { ex: 0, w: 1, b: -3.5 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: base, say: 'One spam email with 2 links, and a neuron with w = 1 and b = −3.5. Follow the boxes: z = 1 × 2 − 3.5 = −1.5, then p = 0.18, then the penalty −ln 0.18 = 1.70. The neuron is wrong: it gives 18% to an email that is spam.' },
+          { set: base, say: '<b>Link 1, from w to z.</b> z = w·x + b, so one unit of w moves z by x = <em>2</em>. The same as in job 1.' },
+          { set: base, say: '<b>Link 2, from z to p.</b> This is the slope of the S-curve at z = −1.5: the amber line in the small chart. Its value is p × (1 − p) = 0.18 × 0.82 = <em>0.149</em>. In the middle of the curve it would be 0.25. At the flat ends it is almost 0.' },
+          { set: base, say: '<b>Link 3, from p to the penalty.</b> The penalty is −ln p, and its slope is −1/p = <em>−5.48</em>. It is negative: more chance for the truth means less penalty.' },
+          { set: base, say: '<b>Multiply the three links:</b> 2 × 0.149 × (−5.48) = <u>−1.64</u>. Now the short way: (p − y) × x = (0.18 − 1) × 2 = <u>−1.64</u>. The same number. The pieces p and (1 − p) cancelled.' },
+          { set: base, say: 'So the slope for w is <b>(p − y) × x</b>: the error times the input, the same shape as for the line. It is negative here, so training raises w, and p moves toward 1.' },
+          { say: function (st) { var c = cv(st), g = (c.p - c.y) * c.x; return '<b>Your turn.</b> Choose another email, or change w and b. The long way and the short way always agree. Slope for w now: <em>' + n2(g) + '</em>, so w should go ' + (g < 0 ? 'up' : 'down') + '.'; } }
+        ] },
+        { type: 'seg', key: 'ex', label: 'Email', options: EX.map(function (e, i) { return [i, e.t]; }), from: 6 },
+        { type: 'slider', key: 'w', label: 'w', min: 0.2, max: 3, step: 0.1, value: 1, fmt: n1, from: 6 },
+        { type: 'slider', key: 'b', label: 'b', min: -8, max: 2, step: 0.5, value: -3.5, fmt: n1, from: 6 }
+      ],
+      watch: function (st) { var c = cv(st); return [['x', String(c.x), 'x'], ['truth y', String(c.y), 't'], ['z', n2(c.z)], ['p', n2(c.p), 'o'], ['penalty', n2(c.l), 'e'], ['slope for w', n2((c.p - c.y) * c.x), 'w']]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, c = cv(st), LW = nw ? s.w - 28 : s.w * 0.6 - 20, gp = nw ? 10 : 20, bwid = (LW - gp * 3) / 4, by = 14, bh = 66;
+        var T = ['w', 'z', 'p', nw ? 'ℓ' : 'penalty ℓ'], V = [n2(st.w), n2(c.z), n2(c.p), n2(c.l)], col = [C.amber, C.ink, C.green, C.rose];
+        for (var i = 0; i < 4; i++) {
+          var bx = 14 + i * (bwid + gp);
+          VZ.rrect(ctx, bx, by, bwid, bh, 8, { fill: C.panel, stroke: col[i], width: 1.5 });
+          VZ.text(ctx, T[i], bx + bwid / 2, by + 18, { size: 11.5, color: C.dim, align: 'center' });
+          VZ.text(ctx, V[i], bx + bwid / 2, by + 44, { size: nw ? 13 : 15, mono: true, weight: 700, align: 'center', color: col[i] });
+          if (i < 3) VZ.arrow(ctx, bx + bwid + 2, by + bh / 2, bx + bwid + gp - 2, by + bh / 2, { color: k >= i + 1 ? C.amber : C.dim, head: nw ? 5 : 7, width: 1.5 });
+        }
+        var y0 = by + bh + 26, rh = 24, sz = nw ? 12 : 13, x0 = 16;
+        if (k >= 1) seq(ctx, [['link 1  w → z:  × x = ', C.dim], [String(c.x), C.amber, 700]], x0, y0, sz);
+        if (k >= 2) seq(ctx, [['link 2  z → p:  × p(1 − p) = ', C.dim], [n3(c.s2), C.amber, 700]], x0, y0 + rh, sz);
+        if (k >= 3) seq(ctx, [['link 3  p → ℓ:  × ', C.dim], [n2(c.s3), C.amber, 700]], x0, y0 + 2 * rh, sz);
+        if (k >= 4) {
+          VZ.line(ctx, x0, y0 + 2 * rh + 15, x0 + LW - 4, y0 + 2 * rh + 15, { color: C.axis, width: 1 });
+          seq(ctx, [['all three multiplied = ', C.dim], [n2(c.x * c.s2 * c.s3), C.rose, 700]], x0, y0 + 3 * rh + 8, sz);
+          seq(ctx, [['short way (p − y) × x = ', C.dim], [n2((c.p - c.y) * c.x), C.rose, 700]], x0, y0 + 4 * rh + 8, sz);
+        }
+        var PB = nw ? { x: 4, y: 250, w: s.w - 8, h: s.h - 256 } : { x: s.w * 0.6, y: 6, w: s.w * 0.4 - 6, h: s.h - 12 };
+        var P = VZ.plot(ctx, PB, { xmin: -7, xmax: 7, ymin: 0, ymax: 1, xlabel: 'z', ylabel: 'p = σ(z)', yticks: [0, 0.5, 1], xticks: [-6, -3, 0, 3, 6] });
+        VZ.fn(ctx, P, VZ.sigmoid, { color: C.green, width: 2.5 });
+        var zc = VZ.clamp(c.z, -7, 7);
+        if (k >= 2) { ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip(); VZ.line(ctx, P.X(zc - 2.2), P.Y(c.p - 2.2 * c.s2), P.X(zc + 2.2), P.Y(c.p + 2.2 * c.s2), { color: C.amber, width: 2.5 }); ctx.restore(); VZ.label(ctx, 'slope ' + n3(c.s2), P.x + 8, P.y + 16, { color: C.amber, size: 12 }); }
+        VZ.circle(ctx, P.X(zc), P.Y(c.p), 5.5, { fill: C.amber, stroke: C.bg, width: 1.5 });
+      }
+    });
+  })();
+
+  /* ================================================================ 10. how hard does each loss push? */
+  (function () {
+    function ce(p) { return 1 - p; } function se(p) { return 2 * (1 - p) * p * (1 - p); }
+    VZ.stage('#v-losses', {
+      title: 'How hard does each loss push?', height: function (w) { return w < 620 ? 430 : 300; }, state: { p: 0.5 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { p: 0.5 }, say: 'One spam email (truth y = 1). The neuron says p = 0.5: it is unsure. Both losses push z upward, toward “spam”. The bars show <b>how hard</b> each one pushes.' },
+          { set: { p: 0.02 }, say: 'Now the neuron is <u>sure and wrong</u>: it gives this spam email only 2%. <b>Cross-entropy</b> pushes with 0.98, close to the largest push possible. A big mistake gets a big correction.' },
+          { set: { p: 0.02 }, say: 'With <b>squared error</b> the push is 2 × 0.98 × 0.02 × 0.98 = <u>0.04</u>. The factor p(1 − p) is almost 0 on the flat end of the S-curve. The neuron is badly wrong and hardly corrected.' },
+          { say: function (st) { return '<b>Your turn.</b> Slide p from 0 to 1. Where is the squared-error push largest? Where is it almost zero although the answer is wrong? Now: cross-entropy <em>' + n2(ce(st.p)) + '</em>, squared error <u>' + n2(se(st.p)) + '</u>.'; } }
+        ] },
+        { type: 'slider', key: 'p', label: 'Neuron says: chance of spam', min: 0.01, max: 0.99, step: 0.01, value: 0.5, fmt: n2, from: 3 }
+      ],
+      watch: function (st) { return [['truth y', '1 (spam)', 't'], ['p', n2(st.p), 'o'], ['push, cross-entropy', n2(ce(st.p)), 'o'], ['push, squared error', n2(se(st.p)), 'e']]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, p = st.p, k = st.step, PB = nw ? { x: 4, y: 6, w: s.w - 8, h: 250 } : { x: 4, y: 6, w: s.w * 0.56, h: s.h - 12 };
+        var P = VZ.plot(ctx, PB, { xmin: 0, xmax: 1, ymin: 0, ymax: 1.05, xlabel: 'p: the chance the neuron gives to spam', ylabel: 'size of the push', yticks: [0, 0.5, 1], xticks: [0, 0.25, 0.5, 0.75, 1] });
+        VZ.fn(ctx, P, ce, { color: C.green, width: 2.5 }); VZ.fn(ctx, P, se, { color: C.rose, width: 2.5 });
+        VZ.line(ctx, P.X(p), P.Y(0), P.X(p), P.Y(1.05), { color: C.amber, width: 1.5, dash: [4, 4] });
+        VZ.circle(ctx, P.X(p), P.Y(ce(p)), 5.5, { fill: C.green, stroke: C.bg, width: 1.5 }); VZ.circle(ctx, P.X(p), P.Y(se(p)), 5.5, { fill: C.rose, stroke: C.bg, width: 1.5 });
+        var bx = nw ? 16 : s.w * 0.56 + 24, bwid = (nw ? s.w - 32 : s.w * 0.44 - 44), y = nw ? 286 : 50;
+        [['cross-entropy', ce(p), C.green, 1], ['squared error', se(p), C.rose, 2]].forEach(function (r, i) {
+          var yy = y + i * 64, hot = k === r[3] || k >= 3 || k === 0;
+          VZ.text(ctx, r[0], bx, yy, { size: 13, weight: 700, color: r[2], alpha: hot ? 1 : 0.4 });
+          VZ.text(ctx, n2(r[1]), bx + bwid, yy, { size: 14, weight: 700, mono: true, align: 'right', alpha: hot ? 1 : 0.4 });
+          VZ.rrect(ctx, bx, yy + 12, bwid, 18, 5, { fill: C.panel }); VZ.rrect(ctx, bx, yy + 12, Math.max(2, bwid * r[1]), 18, 5, { fill: r[2], alpha: hot ? 1 : 0.4 });
+        });
+      }
+    });
+  })();
+
+  /* ================================================================ 11. from weights to a line */
+  (function () {
+    var base = { w1: 1, w2: 2, b: -6 };
+    function tm(v, d) { return (v < 0 ? '− ' : '+ ') + VZ.fmt(Math.abs(v), d == null ? 1 : d); }
+    VZ.stage('#v-boundary', {
+      title: 'From weights to a line', height: function (w) { return w < 620 ? Math.round(170 + (w - 72) * 0.75 + 60) : Math.round((w * 0.54 - 76) * 0.75 + 64); }, state: { w1: 1, w2: 2, b: -6 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: base, say: 'Two inputs now: x₁ is the number of links and x₂ the number of exclamation marks. The neuron has w₁ = 1, w₂ = 2 and b = −6. It says “spam” when z is above 0. <b>The border is where z = 0.</b>' },
+          { set: base, say: 'Write z = 0 with the numbers: <b>1·x₁ + 2·x₂ − 6 = 0</b>.' },
+          { set: base, say: 'Keep the x₂ part on the left and move the rest to the right: <b>2·x₂ = −1·x₁ + 6</b>.' },
+          { set: base, say: 'Divide both sides by w₂ = 2: <b>x₂ = −0.5·x₁ + 3</b>. That is a straight line, with slope −w₁/w₂ and intercept −b/w₂. It now appears on the chart.' },
+          { set: base, say: 'On one side of the line z is above 0, and the neuron says <em>spam</em> (teal). On the other side z is below 0, and it says normal (orange).' },
+          { set: base, say: 'The weight vector (w₁, w₂) = (1, 2), drawn as an arrow, points <b>straight across</b> the border, toward the spam side.' },
+          { say: function (st) { return '<b>Your turn.</b> w₁ and w₂ turn the border. b slides it without turning it. Now the border is x₂ = ' + n2(-st.w1 / st.w2) + '·x₁ ' + tm(-st.b / st.w2, 2) + '.'; } }
+        ] },
+        { type: 'slider', key: 'w1', label: 'w₁', min: -3, max: 3, step: 0.5, value: 1, fmt: n1, from: 6 },
+        { type: 'slider', key: 'w2', label: 'w₂', min: 0.5, max: 3, step: 0.5, value: 2, fmt: n1, from: 6 },
+        { type: 'slider', key: 'b', label: 'b', min: -12, max: 0, step: 0.5, value: -6, fmt: n1, from: 6 }
+      ],
+      watch: function (st) { return st.step >= 3 ? [['w₁', n1(st.w1), 'w'], ['w₂', n1(st.w2), 'w'], ['b', n1(st.b), 'b'], ['slope −w₁/w₂', n2(-st.w1 / st.w2)], ['intercept −b/w₂', n2(-st.b / st.w2)]] : [['w₁', n1(st.w1), 'w'], ['w₂', n1(st.w2), 'w'], ['b', n1(st.b), 'b']]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, w1 = st.w1, w2 = st.w2, b = st.b, sl = -w1 / w2, ic = -b / w2, sz = nw ? 12.5 : 13.5, x0 = 16, y0 = 24, rh = 27;
+        seq(ctx, [['the border:  ', C.dim], ['z = 0', C.ink, 700]], x0, y0, sz);
+        if (k >= 1) seq(ctx, [[n1(w1), C.amber, 700], ['·x₁ ', C.blue], [tm(w2), C.amber, 700], ['·x₂ ', C.blue], [tm(b), C.violet, 700], [' = 0', C.dim]], x0, y0 + rh, sz);
+        if (k >= 2) seq(ctx, [[n1(w2), C.amber, 700], ['·x₂ = ', C.blue], [n1(-w1), C.amber, 700], ['·x₁ ', C.blue], [tm(-b), C.violet, 700]], x0, y0 + 2 * rh, sz);
+        if (k >= 3) { seq(ctx, [['x₂ = ', C.blue, 700], [n2(sl), C.green, 700], ['·x₁ ', C.blue, 700], [tm(ic, 2), C.green, 700]], x0, y0 + 3 * rh, sz + 1); VZ.text(ctx, 'slope = −w₁/w₂     intercept = −b/w₂', x0, y0 + 4 * rh - 2, { size: 11.5, color: C.dim }); }
+        var bw = nw ? s.w - 8 : s.w * 0.54 - 12, iw = bw - 64, PB = { x: nw ? 4 : s.w * 0.46 + 8, y: nw ? 150 : 6, w: bw, h: iw * 0.75 + 52 };
+        var P = VZ.plot(ctx, PB, { xmin: 0, xmax: 8, ymin: 0, ymax: 6, xlabel: 'x₁: links', ylabel: 'x₂: exclamation marks', xticks: [0, 2, 4, 6, 8], yticks: [0, 2, 4, 6] });
         ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
-        X.forEach(function (x, i) { var yh = sw * x + sb, py = P.Y(Y[i]), ph = P.Y(yh), side = Math.abs(ph - py); VZ.rrect(ctx, yh > Y[i] ? P.X(x) : P.X(x) - side, Math.min(py, ph), side, side, 0, { fill: VZ.alpha(C.rose, 0.22), stroke: C.rose, width: 1 }); });
-        VZ.line(ctx, P.X(0), P.Y(sb), P.X(6), P.Y(sw * 6 + sb), { color: C.green, width: 3 });
-        ctx.restore(); VZ.dots(ctx, P, X, Y, { color: C.blue, r: 5.5 });
-        var tx = narrow ? 14 : s.w * 0.6 + 24, ty = narrow ? 372 : 30, tw = s.w - tx - 14, col = [0.06, 0.28, 0.6, 0.98].map(function (f) { return tx + f * tw; });
-        ['x', 'y', 'error', 'squared'].forEach(function (t, i) { VZ.text(ctx, t, i === 0 ? tx : col[i], ty, { size: 12, color: C.dim, align: i === 0 ? 'left' : 'right' }); });
-        var tot = 0;
-        X.forEach(function (x, i) { var e = st.w * x + st.b - Y[i], yy = ty + 23 * (i + 1); tot += e * e;
-          VZ.text(ctx, x, tx, yy, { size: 13, mono: true }); VZ.text(ctx, Y[i], col[1], yy, { size: 13, mono: true, align: 'right', color: C.blue }); VZ.text(ctx, VZ.fmt(e, 2), col[2], yy, { size: 13, mono: true, align: 'right' }); VZ.text(ctx, VZ.fmt(e * e, 2), col[3], yy, { size: 13, mono: true, align: 'right', color: C.rose }); });
-        VZ.line(ctx, tx, ty + 132, tx + tw, ty + 132, { color: C.axis, width: 1 });
-        VZ.text(ctx, 'MSE', tx, ty + 150, { size: 14, weight: 700 }); VZ.text(ctx, VZ.fmt(tot / 5, 3), col[3], ty + 150, { size: 15, mono: true, align: 'right', color: C.rose, weight: 700 });
-        VZ.text(ctx, st.steps ? st.steps + ' gradient step' + (st.steps > 1 ? 's' : '') + ' (rate 0.02)' : 'set by hand', tx, ty + 174, { size: 12, color: C.dim });
+        if (k >= 4) { var nx = 16, ny = 12, cw = P.w / nx, ch = P.h / ny; for (var i = 0; i < nx; i++) for (var j = 0; j < ny; j++) { var z = w1 * (i + 0.5) / 2 + w2 * (ny - j - 0.5) / 2 + b; ctx.fillStyle = VZ.alpha(z > 0 ? C.teal : C.orange, 0.2); ctx.fillRect(Math.round(P.x + i * cw), Math.round(P.y + j * ch), Math.ceil(cw), Math.ceil(ch)); } }
+        if (k >= 3) VZ.line(ctx, P.X(-1), P.Y(sl * -1 + ic), P.X(9), P.Y(sl * 9 + ic), { color: C.white, width: 2.5 });
+        if (k >= 5) { var nn = w1 * w1 + w2 * w2, t = -(w1 * 4 + w2 * 3 + b) / nn, qx = VZ.clamp(4 + t * w1, 0.8, 7.2), qy = sl * qx + ic, nm = Math.sqrt(nn); VZ.arrow(ctx, P.X(qx), P.Y(qy), P.X(qx + w1 / nm * 1.3), P.Y(qy + w2 / nm * 1.3), { color: C.amber, width: 3, head: 10 }); }
+        ctx.restore();
+        if (k >= 4) { VZ.label(ctx, 'z > 0: spam', P.x + P.w - 8, P.y + 16, { align: 'right', color: C.teal, size: 12 }); VZ.label(ctx, 'z < 0: normal', P.x + 8, P.y + P.h - 16, { color: C.orange, size: 12 }); }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 3: sigmoid on one input */
-  (function () {
-    var X = [0, 1, 1, 2, 4, 3, 5, 6, 7, 8], Y = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1], sw = null, sb = null;
-    function l1(z, y) { return Math.log(1 + Math.exp(-Math.abs(z))) + Math.max(0, y ? -z : z); }
-    VZ.stage('#v-sigmoid', {
-      height: function (w) { return w < 620 ? 400 : 400; },
-      state: { steps: 0 },
-      controls: [
-        { type: 'slider', key: 'w', label: 'Weight w', min: -2, max: 6, step: 0.05, value: 0.3, fmt: lin(2) },
-        { type: 'slider', key: 'b', label: 'Bias b', min: -20, max: 6, step: 0.1, value: 0, fmt: lin(1) },
-        { type: 'button', label: '50 gradient steps', onClick: function (st) { for (var i = 0; i < 50; i++) { var gw = 0, gb = 0; X.forEach(function (x, j) { var e = VZ.sigmoid(st.w * x + st.b) - Y[j]; gw += e * x / 10; gb += e / 10; }); st.w -= 0.2 * gw; st.b -= 0.2 * gb; } st.steps += 50; } }
-      ],
-      onChange: function (k, v, st) { st.steps = 0; },
-      draw: function (ctx, s, st) {
-        sw = VZ.follow(sw, st.w, s, 10); sb = VZ.follow(sb, st.b, s, 10);
-        var P = VZ.plot(ctx, { x: 6, y: 58, w: s.w - 12, h: s.h - 64 }, { xmin: -0.5, xmax: 8.5, ymin: -0.12, ymax: 1.12, yticks: [0, 0.25, 0.5, 0.75, 1], xlabel: 'links in the email', ylabel: 'probability of spam' });
-        X.forEach(function (x, i) { VZ.line(ctx, P.X(x), P.Y(Y[i]), P.X(x), P.Y(VZ.sigmoid(sw * x + sb)), { color: C.rose, width: 3, alpha: 0.7 }); });
-        VZ.fn(ctx, P, function (x) { return VZ.sigmoid(sw * x + sb); }, { color: C.green, width: 3, n: 300 });
-        var cut = Math.abs(st.w) > 0.01 ? -st.b / st.w : NaN;
-        if (cut > -0.5 && cut < 8.5) VZ.line(ctx, P.X(cut), P.y, P.X(cut), P.y + P.h, { color: C.white, width: 1.5, dash: [5, 5] });
-        X.forEach(function (x, i) { VZ.circle(ctx, P.X(x), P.Y(Y[i]) + (i === 2 ? (-9) : 0), 6, { fill: Y[i] ? C.blue : C.amber }); });
-        var L = VZ.mean(X.map(function (x, i) { return l1(st.w * x + st.b, Y[i]); }));
-        VZ.text(ctx, 'average loss ' + VZ.fmt(L, 3), 14, 18, { size: 14, weight: 700, color: C.rose });
-        VZ.text(ctx, isFinite(cut) ? 'one half at ' + VZ.fmt(cut, 1) + ' links' : 'no switch point', s.w - 14, 18, { size: 13, align: 'right' });
-        VZ.legend(ctx, [{ label: 'spam (1)', color: C.blue }, { label: 'normal (0)', color: C.amber }], 14, 42);
-        VZ.text(ctx, st.steps ? st.steps + ' steps' : 'set by hand', s.w - 14, 42, { size: 12, color: C.dim, align: 'right' });
-      }
-    });
-  })();
-
-  /* ---------------------------------------------------------------- figure 4: squared error or cross-entropy */
-  VZ.stage('#v-losses', {
-    height: 460,
-    controls: [{ type: 'slider', key: 'z', label: 'Score z', min: -9, max: 9, step: 0.1, value: -5, fmt: lin() }],
-    draw: function (ctx, s, st) {
-      var z = st.z, p = VZ.sigmoid(z), sg = VZ.sigmoid, bce = function (q) { return Math.log(1 + Math.exp(-q)); }, mse = function (q) { return (1 - sg(q)) * (1 - sg(q)); };
-      var dB = function (q) { return sg(q) - 1; }, dM = function (q) { return 2 * (sg(q) - 1) * sg(q) * (1 - sg(q)); };
-      VZ.text(ctx, 'z = ' + VZ.fmt(z, 1) + ',  p = ' + (p < 0.001 ? p.toExponential(1) : VZ.fmt(p, 3)), 14, 16, { size: 14, weight: 700 });
-      VZ.legend(ctx, [{ label: 'cross-entropy', color: C.green }, { label: 'squared error', color: C.amber }], 14, 40);
-      var h = (s.h - 60) / 2, P = VZ.plot(ctx, { x: 6, y: 54, w: s.w - 12, h: h - 14 }, { xmin: -9, xmax: 9, ymin: 0, ymax: 9.5, ylabel: 'loss' });
-      VZ.fn(ctx, P, bce, { color: C.green, width: 2.5 }); VZ.fn(ctx, P, mse, { color: C.amber, width: 2.5 });
-      VZ.circle(ctx, P.X(z), P.Y(bce(z)), 6, { fill: C.green }); VZ.circle(ctx, P.X(z), P.Y(mse(z)), 6, { fill: C.amber });
-      var Q = VZ.plot(ctx, { x: 6, y: 54 + h - 8, w: s.w - 12, h: h + 8 }, { xmin: -9, xmax: 9, ymin: -1.1, ymax: 0.6, yticks: [-1, -0.5, 0], xlabel: 'score z', ylabel: 'slope' });
-      VZ.fn(ctx, Q, dB, { color: C.green, width: 2.5 }); VZ.fn(ctx, Q, dM, { color: C.amber, width: 2.5 });
-      VZ.circle(ctx, Q.X(z), Q.Y(dB(z)), 6, { fill: C.green }); VZ.circle(ctx, Q.X(z), Q.Y(dM(z)), 6, { fill: C.amber });
-      VZ.text(ctx, 'slopes: ' + VZ.fmt(dB(z), 4) + ' and ' + VZ.fmt(dM(z), 4), Q.x + 10, Q.y + 18, { size: 13, weight: 600 });
-    }
-  });
-
-  /* ---------------------------------------------------------------- figure 5: boundary in the plane */
+  /* ================================================================ 12. a neuron learns its border */
   (function () {
     var MAXN = 400, SETS = {};
     function make(seed, cs, sd, per) { var r = VZ.rng(seed), o = []; cs.forEach(function (c) { for (var i = 0; i < per; i++) o.push([c[0] + sd * r.normal(), c[1] + sd * r.normal(), c[2]]); }); return o; }
@@ -351,24 +1076,30 @@ for step in range(500):
       D.forEach(function (d) { var e = VZ.sigmoid(st.w[0] * d[0] + st.w[1] * d[1] + st.b) - d[2]; g[0] += e * d[0]; g[1] += e * d[1]; g[2] += e; });
       st.w = [st.w[0] - st.lr * g[0] / D.length, st.w[1] - st.lr * g[1] / D.length]; st.b -= st.lr * g[2] / D.length; st.n++; stats(st); st.hist.push(st.loss);
     }
+    function use(name) { return function (st, stage) { st.data = name; reset(st); stage.play(); }; }
     VZ.stage('#v-plane', {
-      height: function (w) { return w < 620 ? 570 : 410; },
-      animate: true,
+      title: 'A neuron learns its border', height: function (w) { return w < 620 ? 570 : 410; }, animate: true, state: { data: 'clouds', lr: 0.2 },
+      init: function (st) { reset(st); }, reset: function (st) { reset(st); },
       controls: [
-        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(st); } },
-        { type: 'button', label: 'Restart', onClick: function (st, stage) { reset(st); stage.play(); } },
-        { type: 'seg', key: 'data', label: 'Data', options: [['clouds', 'Two clouds'], ['over', 'Overlapping'], ['xor', 'Opposite corners']] },
-        { type: 'slider', key: 'lr', label: 'Learning rate', min: 0.02, max: 1, step: 0.02, value: 0.2, fmt: lin(2) }
+        { type: 'steps', steps: [
+          { set: use('clouds'), say: 'Two clouds that a line can separate. The neuron starts with a poor border and takes one training step after another. <b>Watch the white line turn and slide</b> until teal and orange are apart. The loss falls toward 0.' },
+          { set: use('over'), say: 'Two clouds that <b>overlap</b>. No line can separate them fully. The neuron finds the best compromise: some dots stay on the wrong side, and the loss stays well above 0.' },
+          { set: use('xor'), say: 'Four clouds in <b>opposite corners</b>. The border wanders and gives up. The loss stays near <u>0.693</u>, and about half of the dots stay wrong. The next section explains why.' },
+          { say: function (st) { return '<b>Your turn.</b> Choose the data, change the learning rate, restart, or take single steps. After ' + st.n + ' steps the loss is <u>' + n3(st.loss) + '</u> and <em>' + Math.round(st.acc * 100) + '%</em> of the dots are on the right side.'; } }
+        ] },
+        { type: 'button', label: 'One step', from: 3, onClick: function (st, stage) { stage.pause(); step(st); } },
+        { type: 'button', label: 'Restart', from: 3, onClick: function (st, stage) { reset(st); stage.play(); } },
+        { type: 'seg', key: 'data', label: 'Data', from: 3, options: [['clouds', 'Two clouds'], ['over', 'Overlapping'], ['xor', 'Opposite corners']] },
+        { type: 'slider', key: 'lr', label: 'Learning rate', from: 3, min: 0.02, max: 1, step: 0.02, value: 0.2, fmt: n2 }
       ],
-      init: function (st) { reset(st); },
       onChange: function (k, v, st, stage) { if (k === 'data') { reset(st); stage.play(); } },
       tick: function (s, st, stage) { st.clock += s.dt; while (st.clock > 0.05) { st.clock -= 0.05; step(st); } if (st.n >= MAXN) stage.pause(); },
+      watch: function (st) { return [['steps done', String(st.n)], ['w₁', n2(st.w[0]), 'w'], ['w₂', n2(st.w[1]), 'w'], ['b', n2(st.b), 'b'], ['loss', n3(st.loss), 'e'], ['on the right side', Math.round(st.acc * 100) + '%', 'o']]; },
       draw: function (ctx, s, st) {
         var narrow = s.w < 620, side = narrow ? Math.min(s.w - 76, 288) : Math.min(s.h - 68, s.w * 0.58 - 64), R = 2.9;
-        /* a square plot, so that the weight arrow looks perpendicular to the boundary, as it is */
         var A = { x: narrow ? (s.w - side - 64) / 2 : 6, y: 10, w: side + 64, h: side + 52 }, right = A.x + A.w;
         var P = VZ.plot(ctx, A, { xmin: -R, xmax: R, ymin: -R, ymax: R, xlabel: 'input x₁', ylabel: 'input x₂' }), nx = 30, ny = 30, cw = P.w / nx, ch = P.h / ny;
-        for (var i = 0; i < nx; i++) for (var j = 0; j < ny; j++) { var cx = P.x + i * cw, cy = P.y + j * ch, p = VZ.sigmoid(st.w[0] * P.invX(cx + cw / 2) + st.w[1] * P.invY(cy + ch / 2) + st.b); ctx.fillStyle = VZ.alpha(p > 0.5 ? C.blue : C.amber, Math.abs(p - 0.5) * 0.62); var rx = Math.round(cx), ry = Math.round(cy); ctx.fillRect(rx, ry, Math.round(cx + cw) - rx, Math.round(cy + ch) - ry); }
+        for (var i = 0; i < nx; i++) for (var j = 0; j < ny; j++) { var cx = P.x + i * cw, cy = P.y + j * ch, p = VZ.sigmoid(st.w[0] * P.invX(cx + cw / 2) + st.w[1] * P.invY(cy + ch / 2) + st.b); ctx.fillStyle = VZ.alpha(p > 0.5 ? C.teal : C.orange, Math.abs(p - 0.5) * 0.62); var rx = Math.round(cx), ry = Math.round(cy); ctx.fillRect(rx, ry, Math.round(cx + cw) - rx, Math.round(cy + ch) - ry); }
         ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
         var nn = VZ.dot(st.w, st.w), nm = Math.sqrt(nn);
         if (nm > 0.02) {
@@ -377,36 +1108,72 @@ for step in range(500):
           VZ.arrow(ctx, P.X(q[0]), P.Y(q[1]), P.X(q[0] + u[0]), P.Y(q[1] + u[1]), { color: C.white, width: 2 });
         }
         ctx.restore();
-        SETS[st.data].forEach(function (d) { if (Math.abs(d[0]) < R && Math.abs(d[1]) < R) VZ.circle(ctx, P.X(d[0]), P.Y(d[1]), 4.5, { fill: d[2] ? C.blue : C.amber, stroke: C.bg, width: 1.5 }); });
-        var tx = narrow ? 14 : right + 20, ty = narrow ? 370 : 26;
-        VZ.text(ctx, 'step ' + st.n + '   loss ' + VZ.fmt(st.loss, 3), tx, ty, { size: 13.5, weight: 700, color: C.rose });
-        VZ.text(ctx, 'correct: ' + Math.round(st.acc * 100) + '%', narrow ? s.w - 14 : tx, narrow ? ty : ty + 22, { size: 13, weight: 600, color: C.green, align: narrow ? 'right' : 'left' });
-        VZ.text(ctx, 'w = [' + VZ.fmt(st.w[0], 2) + ', ' + VZ.fmt(st.w[1], 2) + ']  b = ' + VZ.fmt(st.b, 2), tx, narrow ? ty + 22 : ty + 44, { size: 12.5, color: C.dim });
-        var D = narrow ? { x: 6, y: 402, w: s.w - 12, h: s.h - 408 } : { x: right, y: 92, w: s.w - right - 6, h: s.h - 98 };
-        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: MAXN, ymin: 0, ymax: 2.5, xlabel: 'step', ylabel: 'loss' });
-        VZ.line(ctx, Q.x, Q.Y(Math.LN2), Q.x + Q.w, Q.Y(Math.LN2), { color: C.faint, width: 1.5, dash: [5, 5] }); VZ.text(ctx, 'coin flip: 0.693', Q.x + Q.w - 6, Q.Y(Math.LN2) - 11, { size: 11.5, color: C.dim, align: 'right' });
+        SETS[st.data].forEach(function (d) { if (Math.abs(d[0]) < R && Math.abs(d[1]) < R) VZ.circle(ctx, P.X(d[0]), P.Y(d[1]), 4.5, { fill: d[2] ? C.teal : C.orange, stroke: C.bg, width: 1.5 }); });
+        var D = narrow ? { x: 6, y: A.y + A.h + 8, w: s.w - 12, h: s.h - A.y - A.h - 14 } : { x: right, y: 10, w: s.w - right - 6, h: s.h - 16 };
+        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: MAXN, ymin: 0, ymax: 2.5, xlabel: 'steps done', ylabel: 'loss' });
+        VZ.line(ctx, Q.x, Q.Y(Math.LN2), Q.x + Q.w, Q.Y(Math.LN2), { color: C.faint, width: 1.5, dash: [5, 5] }); VZ.text(ctx, 'always answering 0.5: 0.693', Q.x + Q.w - 6, Q.Y(Math.LN2) - 11, { size: 11.5, color: C.dim, align: 'right' });
         VZ.curve(ctx, Q, VZ.range(st.hist.length), st.hist, { color: C.rose, width: 2.25 });
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- checkpoint */
+  /* ================================================================ 13. does 90% mean 90%? */
+  (function () {
+    var BINS = [0.1, 0.3, 0.5, 0.7, 0.9], M = { good: [0.11, 0.29, 0.52, 0.69, 0.90], over: [0.24, 0.37, 0.49, 0.57, 0.62] };
+    VZ.stage('#v-calib', {
+      title: 'Does 90% mean 90%?', height: function (w) { return w < 620 ? 320 : 330; }, state: { model: 'good' },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { model: 'good' }, say: 'A <b>calibrated</b> model. Emails are grouped by what the model said. Of the emails it called “90% spam”, <em>90% really were spam</em>. Every group sits on the dashed line.' },
+          { set: { model: 'over' }, say: 'An <u>overconfident</u> model. Of the emails it called “90% spam”, only <u>62% really were spam</u>. Its high numbers cannot be trusted as chances, even when its yes-or-no answers are often right.' },
+          { say: '<b>Your turn.</b> Switch between the two models and compare the group on the right. A bar under the dashed line means: the model was more sure than it should be.' }
+        ] },
+        { type: 'seg', key: 'model', label: 'Model', options: [['good', 'Calibrated'], ['over', 'Overconfident']], from: 2 }
+      ],
+      draw: function (ctx, s, st) {
+        var P = VZ.plot(ctx, { x: 4, y: 6, w: s.w - 8, h: s.h - 12 }, { xmin: 0, xmax: 1, ymin: 0, ymax: 1.05, xlabel: 'what the model said: chance of spam', ylabel: 'share that really was spam', xticks: BINS, yticks: [0, 0.5, 1] }), A = M[st.model];
+        BINS.forEach(function (bv, i) { var ok = Math.abs(A[i] - bv) < 0.06, x1 = P.X(bv - 0.07), x2 = P.X(bv + 0.07); VZ.rrect(ctx, x1, P.Y(A[i]), x2 - x1, P.Y(0) - P.Y(A[i]), 4, { fill: ok ? C.green : C.rose }); VZ.text(ctx, Math.round(A[i] * 100) + '%', (x1 + x2) / 2, P.Y(A[i]) - 10, { size: 12, weight: 700, align: 'center', color: ok ? C.green : C.rose }); });
+        VZ.line(ctx, P.X(0), P.Y(0), P.X(1), P.Y(1), { color: C.ink, width: 1.5, dash: [5, 5] });
+        VZ.label(ctx, 'perfectly calibrated', P.X(0.34), P.Y(0.5), { color: C.dim, size: 11.5, align: 'right' });
+      }
+    });
+  })();
+
+  /* the little link marks in the inbox picture */
+  Array.prototype.forEach.call(document.querySelectorAll('.inbox .links'), function (e) { e.innerHTML = new Array(+e.dataset.n + 1).join('<i></i>'); });
+
+  /* ================================================================ recaps, check-yourself questions, checkpoint */
+  TBT.prereqs('#prereq', ['weighted-sum', 'slope', 'chain', 'surprise', 'descent']);
+
+  TBT.check('#c1', { q: 'A neuron has weights 2 and −1, bias 0.5 and no activation. Its inputs are 1 and 3. What is the output?', options: ['5.5', '−0.5', '−1', '1.5'], answer: 1,
+    why: '\\(2 \\times 1 + (-1) \\times 3 + 0.5 = -0.5\\). If you got −1, you forgot the bias. If you got 5.5, you lost the minus sign of the second weight.' });
+  TBT.check('#c2', { q: 'A line has the gaps +2, −2, +1 and −1 on four dots. What is its mean squared error?', options: ['0', '1.5', '2.5', '10'], answer: 2,
+    why: 'The squares are 4, 4, 1 and 1. Their mean is \\(10 / 4 = 2.5\\). Adding the gaps themselves gives 0, which is exactly why we do not add them.' });
+  TBT.check('#c3', { q: 'For one message the gap is \\(e = 3\\) and the input is \\(x = 2\\). What is the slope of its squared gap for \\(w\\), and what should \\(w\\) do?', options: ['12, so w should go down', '12, so w should go up', '6, so w should go down', '−12, so w should go up'], answer: 0,
+    why: 'The slope is \\(2 \\times e \\times x = 2 \\times 3 \\times 2 = 12\\). It is positive: the loss rises when \\(w\\) rises. So \\(w\\) should go down.' });
+  TBT.check('#c4', { q: 'A sigmoid neuron has \\(w = 2\\) and \\(b = -6\\). At how many links is its chance of spam exactly 0.5?', options: ['2', '3', '6', '12'], answer: 1,
+    why: 'The chance is 0.5 where \\(z = 0\\). Solve \\(2x - 6 = 0\\): \\(x = -b/w = 6/2 = 3\\) links.' });
+  TBT.check('#c5', { q: 'An email is normal (\\(y = 0\\)). The neuron says \\(p = 0.9\\) for spam. Which penalty does it get?', options: ['−ln 0.9 = 0.105', '−ln 0.1 = 2.303', '0.9', '0.81'], answer: 1,
+    why: 'The truth is “normal”, and the chance given to normal is \\(1 - p = 0.1\\). The penalty is \\(-\\ln 0.1 = 2.303\\): the neuron was sure and wrong.' });
+  TBT.check('#c6', { q: 'You double both weights and the bias of a neuron with two inputs. What happens to its border?', options: ['It moves away from the middle', 'It turns', 'It stays in place, and the chances become more extreme', 'It disappears'], answer: 2,
+    why: '\\(2(w_1x_1 + w_2x_2 + b) = 0\\) has the same solutions as before, so the border stays. But every \\(z\\) is doubled, so every chance moves closer to 0 or to 1.' });
+
   TBT.quiz('#quiz', [
-    { q: 'A neuron has weights [2, −1] and bias 0.5, with no activation. The input is [1, 3]. What is the output?',
-      options: ['5.5', '−0.5', '−1', '1.5'],
-      answer: 1, why: '\\(2 \\cdot 1 + (-1) \\cdot 3 + 0.5 = -0.5\\). Forgetting the bias gives −1, and losing the minus sign gives 5.5. See “The artificial neuron”.' },
-    { q: 'A sigmoid neuron trained with cross-entropy outputs \\(p = 0.8\\) for an example with \\(y = 1\\) and input \\(x = 3\\). What is the gradient of the loss with respect to its weight, and which way does the weight move?',
+    { q: 'A neuron for reading time has \\(w = 2\\) and \\(b = 1\\), and no activation. What does it predict for a message of 40 words (\\(x = 4\\))?',
+      options: ['6 seconds', '8 seconds', '9 seconds', '12 seconds'],
+      answer: 2, why: '\\(\\hat y = w x + b = 2 \\times 4 + 1 = 9\\). The value 8 forgets the bias. See “Job 1: predict a number”.' },
+    { q: 'Why is “add up the gaps” a bad score for a line?',
+      options: ['The gaps can be very large', 'Positive and negative gaps cancel, so a bad line can score 0', 'It takes too long to compute', 'It only works for five dots'],
+      answer: 1, why: 'A flat line through the middle of the dots has gaps that sum to exactly 0, although it fits badly. Squaring makes every gap count. See “How wrong is a line?”.' },
+    { q: 'A sigmoid neuron trained with cross-entropy gives \\(p = 0.8\\) to an example with \\(y = 1\\) and input \\(x = 3\\). What is the slope of the loss for its weight, and which way does the weight move?',
       options: ['−0.6, so the weight goes up', '0.6, so the weight goes down', '2.4, so the weight goes down', '−0.2, so the weight goes up'],
-      answer: 0, why: 'The gradient is \\((p - y)\\,x = (0.8 - 1) \\cdot 3 = -0.6\\). Descent subtracts it, so the weight rises and \\(p\\) moves closer to 1. The value −0.2 is the gradient for the bias. See “The gradient, and why squared error fails here”.' },
-    { q: 'Why is squared error a poor loss for a sigmoid output?',
-      options: ['It can be negative', 'It is undefined when the probability is 0.5', 'It costs more to compute than cross-entropy', 'When the neuron is confidently wrong its gradient is almost zero, so learning stalls'],
-      answer: 3, why: 'The gradient contains the factor \\(p(1-p)\\), which vanishes when \\(p\\) is close to 0 or 1, even if the answer is wrong. Cross-entropy cancels that factor. See “What if we had used squared error?”.' },
-    { q: 'You double all the weights and the bias of a sigmoid neuron with two inputs. What changes?',
-      options: ['The boundary moves away from the origin, and the probabilities stay the same', 'Nothing at all', 'The boundary stays where it was, and the probabilities become more extreme', 'The boundary rotates'],
-      answer: 2, why: '\\(2(\\mathbf{w}\\cdot\\mathbf{x} + b) = 0\\) has the same solutions as before, so the line stays. Every \\(z\\) doubles, so probabilities move towards 0 or 1. See “Decision boundaries”.' },
-    { q: 'A single neuron trained on two classes stops at a loss of 0.693, and it predicts about 0.5 for every point. Which explanation fits best?',
-      options: ['The learning rate is too large', 'The classes sit in opposite corners, so no straight boundary separates them and hedging gives the lowest loss', 'The loss function is wrong for classification', 'The classes are perfectly separable and training has finished'],
-      answer: 1, why: '0.693 is \\(\\ln 2\\), the loss of answering 0.5 every time. A single neuron has a straight boundary, and for opposite corners the lowest cross-entropy it can reach comes from answering one half everywhere. Separable data would drive the loss towards 0. See “The pattern one neuron cannot learn”.' }
+      answer: 0, why: 'The slope is \\((p - y)\\,x = (0.8 - 1) \\times 3 = -0.6\\). The update subtracts it, so the weight rises and \\(p\\) moves closer to 1. The value −0.2 is the slope for the bias. See “Which way should the knobs turn, again?”.' },
+    { q: 'Why is squared error a poor loss for a neuron that outputs a chance?',
+      options: ['It can be negative', 'It is not defined when the chance is 0.5', 'It costs more to compute than cross-entropy', 'When the neuron is sure and wrong, its slope is almost zero, so learning stalls'],
+      answer: 3, why: 'Its slope keeps the factor \\(p(1-p)\\), which is almost 0 when \\(p\\) is close to 0 or 1, even if the answer is wrong. Cross-entropy cancels that factor. See “What if we had used squared error?”.' },
+    { q: 'A single neuron trained on two classes stops at a loss of 0.693 and gives about 0.5 to every point. Which explanation fits best?',
+      options: ['The learning rate is too large', 'The classes sit in opposite corners, so no straight border separates them', 'The loss function is wrong for classification', 'The classes are easy to separate, and training has finished'],
+      answer: 1, why: '0.693 is \\(\\ln 2\\), the loss of answering 0.5 every time. One neuron has a straight border, and for opposite corners the best it can do is to answer one half everywhere. See “What one neuron cannot learn”.' }
   ]);
 })();
 </script>

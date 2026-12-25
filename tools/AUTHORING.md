@@ -6,6 +6,10 @@ reference week end to end before writing anything:
 - `lessons/w17-self-attention.html` (the lesson page, including the script at the bottom)
 - `notebooks_src/w17/lesson.py` and `notebooks_src/w17/practice.py`
 
+**Version 2.** Lessons are being moved to a new format, described in section 9. Its reference is week 7:
+`lessons/w07-neuron.html`, `notebooks_src/w07/lesson.py` and `notebooks_src/w07/practice.py`. A new or reworked
+lesson follows section 9. Where sections 2 to 6 disagree with section 9, section 9 wins.
+
 ## 1. What one week consists of
 
 | File | What it is |
@@ -49,7 +53,7 @@ nothing else. So:
   example, say so ("say a model costs 3 dollars per million tokens"). Avoid claims that date quickly; describe model
   names and product details generically unless the history itself is the point. If you are not sure a fact is right,
   leave it out.
-- Length: 1,800 to 3,000 words of prose per lesson page.
+- Length: 1,800 to 3,000 words of prose per lesson page. (Version 2 has no word target: see section 9.)
 
 ## 4. The lesson page
 
@@ -229,7 +233,7 @@ Hard constraints (the build fails otherwise):
   each other. Then go one step further than the page: a small experiment, or training something tiny to watch the
   idea work.
 - Tell the learner what to notice in each output. End with a recap and a pointer to the practice notebook.
-- 20 to 40 cells.
+- 20 to 40 cells. (Version 2 has no cell limit: see section 9.)
 
 ### `practice.py`
 
@@ -292,3 +296,125 @@ The checker cannot see text that overlaps other text or shapes. For a last look,
 (`python3 -m http.server`) and open `tools/qa.html`: it loads every lesson in a real browser at desktop, tablet and
 phone widths and reports errors, slow figures and sideways scrolling. Then look at each figure yourself at about
 340, 650 and 900 px wide, and reread the prose once as the learner: is any term used before it is defined?
+
+## 9. Version 2 lesson format
+
+Week 7 is the reference. The format comes from a learner's review of the first version. Their main points: the page
+was plain, the language was hard on a first read, formulas arrived before pictures, and the figures did not say what
+to do. Each rule below answers one of those points.
+
+### The ten rules
+
+1. **Write for a first skim by a non-native reader.** At most 20 words per sentence, one idea per sentence, at most
+   three sentences per paragraph. No idioms. Say a symbol in words before you use it ("the gap, written e").
+2. **One story, shown at the top.** After "Before you start", a short plan (`ol.storymap`) lists the stops of the
+   week. Every numbered section opens with a "Why now" line that ties it to the section before. Never change
+   subject without that bridge.
+3. **Every section has the same shape:** why now, then a picture or simulator, then a few points, then the formula,
+   then one line to keep, then one question. The formula is the summary of what the learner just saw. It never
+   comes first.
+4. **Show the problem before the math.** Each problem and each dataset gets a picture: first as things (emails in an
+   inbox), then as dots on a chart. Each idea that has a shape gets its own picture (`figure.scene`, inline SVG).
+5. **Build each formula from a failure.** Try the simplest idea, show with numbers why it fails, then repair it.
+   (Add the gaps: they cancel. Drop the signs: better. Square them: big misses now cost more.) For a derivative,
+   nudge a number and watch the result first; write the rule afterwards. Every symbol in a formula must already
+   have appeared in a picture.
+6. **Simulators are guided.** A simulator has a title, a step rail, one line of narration per step and Next, Back
+   and Reset. The narration says what to look at and why. A control appears only at the step that introduces it,
+   and that step says what the control does. The last step is "Your turn". No control is ever unexplained.
+7. **Points and color instead of dense text.** Use `ul.points` for parallel facts and `ol.walk` for steps in order.
+   Mark at most one phrase per paragraph with `<mark>`. Color always means the same thing, in text, formulas and
+   boards: input blue, weight amber, bias violet, output green, error rose, truth teal.
+8. **Earlier ideas are one click away.** "Before you start" is a flow of the earlier ideas the lesson needs. Each
+   opens a one-minute recap in a side panel, so the reader keeps their place. Every mention of an earlier week in
+   the text is a recap link, not a plain reference.
+9. **Check after each idea.** One `TBT.check` question follows each main simulator. It asks for a number or a
+   prediction, never for a phrase from the page.
+10. **Code is read one line at a time.** Before a code block, a simulator or a table says what each line does with
+    real values. In notebooks, code to read and code that only draws are in separate, labeled cells.
+
+### Page pieces
+
+```html
+<article class="lesson v2">
+  <section id="before"><h2>Before you start</h2> <p>…</p> <ol id="prereq"></ol></section>
+  <section id="where"><h2>The plan for this week</h2>
+    <ol class="storymap"><li><b>Meet the neuron</b><span>Inputs, weights, a bias, one output.</span></li> …</ol>
+    <ul class="objectives">…</ul></section>
+  <section id="neuron" class="step" data-min="15"><h2>Meet the neuron</h2>
+    <p class="why"><b>Why now</b> …</p>
+    <ul class="points"><li class="x">…</li><li class="w">…</li></ul>
+    <figure class="viz" id="v-neuron"><div class="viz-stage"></div><figcaption>…</figcaption></figure>
+    <ol class="walk"><li><b>Name the pieces.</b> …</li> …</ol>
+    <p class="keep"><b>Keep this</b> …</p>
+    <div id="c1"></div>
+  </section>
+  …
+</article>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
+```
+
+- `section.step` is numbered automatically. `data-min` is your honest estimate of the minutes it takes.
+- Role words in text: `<span class="k k-x">input</span>` with `k-x k-w k-b k-o k-e k-t`. In TeX: `\kx{x}`, `\kw{w}`,
+  `\kb{b}`, `\ko{\hat{y}}`, `\ke{e}`, `\kt{y}`. List items take the same letters as classes (`<li class="w">`).
+- Pictures that do not move: `<figure class="scene">` with an inline SVG and a `figcaption`; put several side by
+  side in `<div class="scenes">`. Use `currentColor` and the CSS variables so that both themes work.
+- "Common confusions", the two lenses, the recap and the checkpoint stay. The recap becomes "the page to keep": one
+  table that puts the week's formulas side by side, then the takeaways.
+- A confusion is corrected with numbers or a small picture, not with a second sentence that only says "no".
+- `TBT.check('#c1', { q, options, answer, why })` adds a "Check yourself" box. Vary the position of the answer.
+- `TBT.prereqs('#prereq', ['weighted-sum', 'slope', …])` draws the flow. `<a data-recap="slope" href="w04-calculus.html#slope">`
+  opens a recap from the text; the `href` is the fallback without scripts.
+- Recaps live in `assets/js/recaps.js`, a shared file: one entry per idea, with three points, one small figure
+  (`testWidths: [300, 380]`) and the section it links to. Reuse an existing recap before adding one. Each must fit
+  on one small screen.
+
+### Guided simulators
+
+```js
+VZ.stage('#v-neuron', {
+  title: 'Inside one neuron',                       // shows the header "Simulator · Inside one neuron"
+  controls: [
+    { type: 'steps', steps: [                       // the guide: one entry per step
+      { say: 'A neuron is a small machine. Press <b>Next</b>.', set: { w1: 2, w2: 1 } },
+      { say: function (st) { return 'Now z is <em>' + z(st) + '</em>.'; } },          // narration may read the state
+      { say: '<b>Your turn.</b> Move the sliders. Try both weights at 0.' }
+    ] },                                            // add play: 1800 for a Play button (milliseconds per step)
+    { type: 'slider', key: 'w1', label: 'w₁', min: -3, max: 3, step: 0.5, value: 2, from: 2 },   // hidden before step index 2
+    { type: 'seg', key: 'act', label: 'Activation', options: [['none', 'None'], ['sig', 'Squash']], at: [1, 2] }
+  ],
+  watch: function (st) { return [['w₁', '2.0', 'w'], ['z', '9.0'], ['output', '9.0', 'o']]; },   // the strip under the board
+  reset: function (st, stage) {},                   // extra work for the Reset button, if state holds arrays or objects
+  draw: function (ctx, s, st) { /* draw only what step st.step has reached */ }
+});
+```
+
+- `set` puts controls in a known state when the step is entered, so Back and Reset always show the same thing.
+- Each step changes one thing on the board. If a step needs two sentences to say what changed, split it.
+- Write the narration last, with the board in front of you: every number it names must be on the board.
+- Narration takes HTML: `<b>` for the action, `<em>` for the value to look at. Keys n, b and r work when the
+  simulator has focus.
+- A simulator with one step and no guide is still allowed for a small sandbox, but it needs a `title`, and the
+  caption must say what each control does.
+
+### Notebooks
+
+- The first line of every code cell says what it is: `# CORE:` (read every line), `# PICTURE:` (only draws: look at
+  the figure) or `# DRAWING TOOLS` (one cell near the top with all plotting helpers). The in-browser reader labels
+  them and folds the tools cell. Picture cells are then one-line calls such as `draw_gaps(x, y, w=1.0, b=1.0)`.
+- A core cell has at most about eight lines and one new idea. After it, a small table explains it line by line,
+  or one sentence says what to notice in the output.
+- Every problem and dataset is drawn before it is used. Follow the page's order, numbers and colors.
+- Same language rules as the page. There is no cell limit: many short cells are better than few long ones (week 7
+  has 114). The 60-second limit still holds.
+- Practice: each exercise states the task, shows one worked input and output, and has a hint. Readers are weak in
+  code: ask for three to six lines, not a whole program.
+
+### Before you say a version 2 lesson is done
+
+Run the two commands of section 8, then read the page top to bottom as the learner and ask of every section: Do I
+know why I am here? Did I see it before I read it? Is every control explained? Could I answer the check?
+

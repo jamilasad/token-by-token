@@ -109,7 +109,7 @@
     return mathLoading.then(function () {
       var d = [{ left: '$$', right: '$$', display: true }, { left: '\\[', right: '\\]', display: true }, { left: '\\(', right: '\\)', display: false }];
       if (dollars) d.push({ left: '$', right: '$', display: false });
-      window.renderMathInElement(root, { delimiters: d, throwOnError: false, ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'option', 'canvas'] });
+      window.renderMathInElement(root, { delimiters: d, throwOnError: false, trust: true, strict: false, macros: { '\\kx': '\\htmlClass{m-x}{#1}', '\\kw': '\\htmlClass{m-w}{#1}', '\\kb': '\\htmlClass{m-b}{#1}', '\\ko': '\\htmlClass{m-o}{#1}', '\\ke': '\\htmlClass{m-e}{#1}', '\\kt': '\\htmlClass{m-t}{#1}' }, ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'option', 'canvas'] });
       TBT.mathState = 'ok';
       Array.prototype.forEach.call(root.querySelectorAll('.katex-error'), function (e) { report('TeX error: ' + (e.getAttribute('title') || '') + ' in "' + e.textContent.slice(0, 80) + '"'); });
     }, function () { TBT.mathState = 'offline'; });
@@ -151,6 +151,84 @@
       root.appendChild(probe); TBT.math(probe);
     }
   };
+
+  /* -------------------------------------------------------- check yourself */
+  /* One question right after a section, answered with one click: TBT.check('#c1', { q, options, answer, why }) */
+  var checkN = 0;
+  TBT.check = function (target, Q) {
+    var root = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!root) { report('check: target not found ' + target); return; }
+    if (!Q || !Q.q || !Array.isArray(Q.options) || !(Q.answer >= 0 && Q.answer < Q.options.length) || !Q.why) report('check: question is malformed (' + target + ')');
+    checkN++; root.classList.add('check'); root.innerHTML = '';
+    root.appendChild(h('p', { class: 'check-h' }, 'Check yourself <span>' + checkN + '</span>'));
+    root.appendChild(h('p', { class: 'check-q' }, Q.q));
+    var opts = h('div', { class: 'check-opts' }), why = h('p', { class: 'check-why', 'aria-live': 'polite', hidden: true });
+    (Q.options || []).forEach(function (o, i) {
+      var b = h('button', { type: 'button', class: 'check-opt' }, o);
+      b.addEventListener('click', function () {
+        Array.prototype.forEach.call(opts.children, function (x, j) { x.classList.remove('is-right', 'is-wrong'); if (j === Q.answer) x.classList.add('is-right'); });
+        if (i !== Q.answer) b.classList.add('is-wrong');
+        why.hidden = false; why.innerHTML = '<strong>' + (i === Q.answer ? 'Yes. ' : 'Not quite. ') + '</strong>' + Q.why; TBT.math(why);
+      });
+      opts.appendChild(b);
+    });
+    root.appendChild(opts); root.appendChild(why); TBT.math(root);
+    if (selftest) { var probe = h('div', { hidden: true }, '<p>' + (Q.why || '') + '</p>'); root.appendChild(probe); TBT.math(probe); }
+  };
+
+  /* ------------------------------------------------------------ recap panel */
+  /* Quick recaps of earlier weeks open beside the lesson, so the reader keeps their place.
+     Content comes from assets/js/recaps.js (window.RECAPS). Any link with data-recap="id" opens one;
+     TBT.prereqs('#prereq', ['id', ...]) draws the "before you start" flow of recap buttons. */
+  var recapPanel = null, recapNodes = {}, recapBack = null;
+  TBT.recapIds = [];
+  function buildRecapPanel() {
+    recapPanel = h('aside', { class: 'recap-panel', id: 'recap-panel', 'aria-label': 'Quick recap', hidden: true });
+    recapPanel.innerHTML = '<div class="recap-head"><span class="recap-kind">Quick recap</span><button class="head-btn recap-close" type="button">Close</button></div><div class="recap-body"></div>';
+    document.body.appendChild(recapPanel);
+    recapPanel.querySelector('.recap-close').addEventListener('click', TBT.recapClose);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && recapPanel && !recapPanel.hidden) TBT.recapClose(); });
+  }
+  TBT.recap = function (id) {
+    var R = (window.RECAPS || {})[id]; if (!R) { report('recap: unknown id ' + id); return; }
+    if (!recapPanel) buildRecapPanel();
+    var w = CO.byId[R.week], bodyEl = recapPanel.querySelector('.recap-body');
+    if (!recapNodes[id]) {
+      var n = h('div', { class: 'recap-card' });
+      n.innerHTML = '<p class="recap-from">' + (w ? CO.label(w) + ' · ' + esc(w.short) : '') + '</p><h2 tabindex="-1">' + esc(R.title) + '</h2>' +
+        '<ul class="recap-points">' + (R.points || []).map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>' +
+        (R.fig ? '<figure class="viz mini" id="recap-fig-' + id + '"><div class="viz-stage"></div><figcaption>' + (R.caption || '') + '</figcaption></figure>' : '') +
+        (w ? '<p><a class="btn" href="' + lessonHref(w) + (R.hash ? '#' + R.hash : '') + '">Open this part of ' + CO.label(w).toLowerCase() + '</a></p>' : '');
+      recapNodes[id] = n; bodyEl.appendChild(n);
+      recapPanel.hidden = false;   /* the figure needs a size before it is drawn */
+      if (R.fig && window.VZ) { try { R.fig(n.querySelector('figure')); } catch (e) { report('recap ' + id + ': ' + e); } }
+      TBT.math(n);
+    }
+    Object.keys(recapNodes).forEach(function (k) { recapNodes[k].hidden = k !== id; });
+    if (recapPanel.hidden || !document.body.classList.contains('recap-open')) recapBack = document.activeElement;
+    recapPanel.hidden = false; document.body.classList.add('recap-open');
+    var hd = recapNodes[id].querySelector('h2'); if (hd && !selftest) hd.focus({ preventScroll: true });
+    window.dispatchEvent(new Event('resize'));
+  };
+  TBT.recapClose = function () {
+    if (!recapPanel) return; recapPanel.hidden = true; document.body.classList.remove('recap-open');
+    if (recapBack && recapBack.focus) recapBack.focus({ preventScroll: true }); window.dispatchEvent(new Event('resize'));
+  };
+  TBT.prereqs = function (target, ids) {
+    var root = typeof target === 'string' ? document.querySelector(target) : target; if (!root) { report('prereqs: target not found ' + target); return; }
+    root.classList.add('prereq'); root.innerHTML = '';
+    ids.forEach(function (id) {
+      var R = (window.RECAPS || {})[id]; if (!R) { report('prereqs: unknown recap ' + id); return; }
+      var w = CO.byId[R.week]; TBT.recapIds.push(id);
+      var li = h('li'), b = h('button', { type: 'button', class: 'prereq-node' }, '<small>' + (w ? CO.label(w) : '') + '</small><strong>' + esc(R.short || R.title) + '</strong>');
+      b.addEventListener('click', function () { TBT.recap(id); }); li.appendChild(b); root.appendChild(li);
+    });
+  };
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[data-recap]') : null;
+    if (a && (window.RECAPS || {})[a.dataset.recap]) { e.preventDefault(); TBT.recap(a.dataset.recap); }
+  });
+  if (window.VZ) window.VZ.onSay = function (node) { TBT.math(node); };
 
   /* ----------------------------------------------------------------- lesson */
   function buildLesson() {
@@ -240,6 +318,8 @@
         heads.forEach(function (x) { io.observe(x.parentNode); });
       }
     }
+    /* the time estimate of a story section is shown beside its heading */
+    Array.prototype.forEach.call(art.querySelectorAll('section.step[data-min] > h2'), function (x) { x.dataset.min = x.parentNode.dataset.min; });
     /* wide tables scroll in their own box */
     Array.prototype.forEach.call(art.querySelectorAll('table'), function (t) { if (!t.parentNode.classList.contains('table-scroll')) { var d = h('div', { class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': 'Table' }); t.parentNode.insertBefore(d, t); d.appendChild(t); } });
   }
@@ -343,7 +423,10 @@
         if (!document.querySelector('.quiz fieldset')) errs.push('no checkpoint quiz was rendered');
         if (document.querySelectorAll('figure.viz').length < 2) errs.push('fewer than two interactive figures');
       }
+      Array.prototype.forEach.call(document.querySelectorAll('a[data-recap]'), function (a) { if (TBT.recapIds.indexOf(a.dataset.recap) < 0) TBT.recapIds.push(a.dataset.recap); });
+      TBT.recapIds.forEach(function (rid) { TBT.recap(rid); });
       if (window.VZ) window.VZ.selfTest();
+      if (TBT.recapIds.length) TBT.recapClose();
     } catch (e) { errs.push('selftest: ' + e); }
     var de = document.documentElement;
     de.dataset.stages = window.VZ ? window.VZ.stages.length : 0; de.dataset.math = TBT.mathState;

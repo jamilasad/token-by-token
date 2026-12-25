@@ -71,7 +71,12 @@
     (nbj.cells || []).forEach(function (c) {
       var src = Array.isArray(c.source) ? c.source.join('') : (c.source || '');
       if (c.cell_type === 'markdown') { html += '<div class="nb-cell nb-md">' + md(src) + '</div>'; return; }
-      html += '<div class="nb-cell nb-code"><div class="gut" aria-hidden="true">' + (c.execution_count ? '[' + c.execution_count + ']' : '[ ]') + '</div><pre><code class="language-python">' + esc(src) + '</code></pre>';
+      /* a cell may say what it is on its first line: code to read, code that only draws, or drawing helpers */
+      var kind = /^# CORE\b/.test(src) ? 'core' : /^# PICTURE\b/.test(src) ? 'picture' : /^# DRAWING TOOLS\b/.test(src) ? 'tools' : '';
+      var tag = { core: 'Read this code', picture: 'Picture only', tools: 'Drawing tools' }[kind];
+      var pre = '<pre><code class="language-python">' + esc(src) + '</code></pre>';
+      html += '<div class="nb-cell nb-code' + (kind ? ' is-' + kind : '') + '"><div class="gut" aria-hidden="true">' + (c.execution_count ? '[' + c.execution_count + ']' : '[ ]') + '</div><div class="nb-src">' + (tag ? '<span class="nb-kind">' + tag + '</span>' : '') +
+        (kind === 'tools' ? '<details><summary>Helper code for the pictures. Run it once. You do not need to read it.</summary>' + pre + '</details>' : pre) + '</div>';
       (c.outputs || []).forEach(function (o) {
         if (o.output_type === 'stream') html += '<div class="nb-out">' + esc(Array.isArray(o.text) ? o.text.join('') : o.text) + '</div>';
         else if (o.output_type === 'error') html += '<div class="nb-out err">' + esc((o.traceback || []).join('\n').replace(/\u001b\[[0-9;]*m/g, '')) + '</div>';
