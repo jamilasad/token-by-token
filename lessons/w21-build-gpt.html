@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 21 · Build a GPT from scratch · Token by Token</title>
+<meta name="description" content="Write a complete decoder-only transformer, train it on a small text on your own machine, read the loss curves, and generate text from it.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w21">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Build a GPT from scratch</h1>
+  <p class="lede">No new theory this week. You take the parts you have built since week 12, put them in one file of about a hundred lines, press run, and watch a program that knows nothing learn to write recognizable sentences in under a minute.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>A <span class="term">GPT</span> is a decoder-only transformer trained to predict the next token. The letters stand for generative pretrained transformer: it generates, and it is trained on plain text before anyone teaches it a task. You already own every part. Next-token prediction and its loss come from week 12, batches and splits from week 15, attention and masks from weeks 17 and 18, positions from week 19, and the block from week 20.</p>
+  <p>What remains is to join them correctly. Most of what can go wrong is in the joints: a target that is off by one, a tensor flattened the wrong way, a prompt that grew too long. So this page follows the data. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Turn a text into batches of inputs and shifted targets, and say how many predictions one batch contains.</li>
+    <li>Write the whole model class from memory and give the shape after every line.</li>
+    <li>Predict the loss of an untrained model, and use two quick tests to find bugs before a long run.</li>
+    <li>Read a pair of loss curves and tell learning from memorizing.</li>
+    <li>Write the generation loop, including the step that people forget.</li>
+  </ul>
+</section>
+
+<section id="data">
+  <h2>Data: the text is its own answer key</h2>
+  <p>Our corpus is small: about 20,000 characters, written and generated for this course. A few paragraphs describe a harbor town, and the rest are simple sentences such as “the baker finds a glass float near the lighthouse.” We use one token per character, which gives a vocabulary of only 27: the letters that occur, the space, the comma, the full stop and the line break. The last tenth of the text is set aside as <span class="term">validation</span> text. The model never trains on it.</p>
+  <p>A training example is a window of text cut out at a random place. Its length is the <span class="term">block size</span>, also called context length. The <span class="term">targets</span> are the same window moved one character to the right. That single shift is the entire supervision. Nobody labels anything.</p>
+
+  <figure class="viz" id="v-batch">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From text to x and y.</strong> The amber frame is a window on the corpus. Row x is the window, row y is the same text one step later. Choose a position in the window to read off the prediction problem it stands for. Then switch the shift off to see the classic mistake, where the model is asked to predict the character it has been given.</figcaption>
+  </figure>
+
+  <p>With a block size of 8 there are 8 prediction problems in one window, from “given 1 character” to “given 8 characters”. This has a useful side effect: the model learns to work with every context length up to the block size, so it can start writing from a prompt of a single character.</p>
+  <p>Several windows are stacked into a batch. In the notebook the batch size is 24 and the block size 48, so <code>x</code> and <code>y</code> both have shape (24, 48), and one step of training learns from \(24 \times 48 = 1{,}152\) predictions.</p>
+<pre><code class="language-python">def get_batch(source):
+    starts = torch.randint(0, len(source) - block_size, (batch_size,))
+    x = torch.stack([source[s     : s + block_size]     for s in starts])
+    y = torch.stack([source[s + 1 : s + block_size + 1] for s in starts])
+    return x, y                       # both (batch, block_size)</code></pre>
+</section>
+
+<section id="model">
+  <h2>The model class</h2>
+  <p>The class has four parts: two embedding tables, a stack of blocks, a final layer norm, and a linear layer that turns each vector into one score per vocabulary entry. That last layer is called the <span class="term">language-model head</span>, and its scores are the <span class="term">logits</span>. The <code>Block</code> is the pre-norm block of week 20 with causal attention.</p>
+<pre><code class="language-python">class GPT(nn.Module):
+    def __init__(self, vocab_size, block_size, d=64, layers=3, h=4):
+        super().__init__()
+        self.tok = nn.Embedding(vocab_size, d)
+        self.pos = nn.Embedding(block_size, d)
+        self.blocks = nn.Sequential(*[Block(d, h) for _ in range(layers)])
+        self.norm = nn.LayerNorm(d)
+        self.head = nn.Linear(d, vocab_size, bias=False)
+
+    def forward(self, ids, targets=None):             # ids: (B, T)
+        B, T = ids.shape
+        x = self.tok(ids) + self.pos(torch.arange(T)) # (B, T, d)
+        x = self.norm(self.blocks(x))                 # (B, T, d)
+        logits = self.head(x)                         # (B, T, vocab)
+        if targets is None:
+            return logits, None
+        loss = F.cross_entropy(logits.view(B * T, -1), targets.view(B * T))
+        return logits, loss</code></pre>
+
+  <figure class="viz" id="v-shapes">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One batch on its way through the model.</strong> Each box is a tensor, drawn with its batch, token and feature axes (edge lengths follow a logarithmic scale). Switch between the notebook’s model and the published shape of the smallest GPT-2, here with a batch of 8 full windows, to see the same steps at a different size.</figcaption>
+  </figure>
+
+  <p>Look at the blocks: the shape going in is the shape coming out, which is why they can be stacked. And look at the last step. PyTorch’s cross-entropy expects a list of score vectors and a list of right answers. The position of a prediction, which sentence and which token, no longer matters at that point, so the first two axes are flattened into one long list of \(B \cdot T\) predictions, and the loss is their average.</p>
+</section>
+
+<section id="checks">
+  <h2>Two checks before you train</h2>
+  <p>A model with a bug often still trains. It is only worse than it should be, and you may not notice for days. Two tests take seconds and catch most problems.</p>
+  <h3>Check the starting loss</h3>
+  <p>Before training, a sensible model has no opinion and gives each of the 27 characters a probability of about \(1/27\). Its loss should be close to</p>
+  <div class="math-block">\[ -\ln \tfrac{1}{27} = \ln 27 \approx 3.296 \]</div>
+  <p>The notebook measures 3.307. If you see 15, the initial weights are too large and the model is confidently wrong. If you see 1, the answer is leaking into the input.</p>
+  <h3>Memorize one batch</h3>
+  <p>Train on the same four windows again and again. A correct model with enough parameters can learn them by heart, so the loss should head for zero. In the notebook it goes from 3.32 to 0.01 in 80 steps. If yours stops at 2, do not start a long run. Look for the bug.</p>
+</section>
+
+<section id="train">
+  <h2>The training loop</h2>
+  <p>The loop is the one from week 10: draw a batch, compute the loss, clear old gradients, go backward, take an AdamW step. The new part is measuring properly. The loss of one batch jumps around, because some windows are harder than others. So every 50 steps we compute the loss on a fixed set of windows, once from the training text and once from the validation text, with gradients off.</p>
+<pre><code class="language-python">optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3)
+for step in range(700):
+    if step % 50 == 0:
+        print(step, estimate_loss())          # train and validation, fixed windows
+    x, y = get_batch(train_data)
+    _, loss = model(x, y)
+    optimizer.zero_grad(set_to_none=True)
+    loss.backward()
+    optimizer.step()</code></pre>
+  <p>The figure replays a real run. Drag the slider from left to right and read the text, not only the curve.</p>
+
+  <figure class="viz" id="v-progress">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From noise to sentences.</strong> The losses and the samples are the recorded output of this week’s lesson notebook (155,840 parameters, 700 steps), pasted into this page. Every sample continues the prompt “the ” with the same random seed and temperature 0.8. The second view shows the same model trained on only 600 characters. Your own run may differ slightly in the last digits and in the samples.</figcaption>
+  </figure>
+
+  <p>At step 0 the text is random characters. At step 50 the loss is about 1.9, close to what a table of character pairs achieves, and the text looks it: spaces in plausible places, a few “the”. At step 200 there are word shapes. At step 700 most sentences are well formed, with slips. No dictionary and no grammar went in. Spelling, spaces, word order and the habit of ending with a full stop were all learned because each of them makes the next character easier to predict.</p>
+</section>
+
+<section id="overfitting">
+  <h2>Reading the curves</h2>
+  <p>Two curves tell you more than one. Up to about step 250 they fall together: what the model learns about the training text also holds for text it has never seen. That is learning in the sense we care about. After that the training loss keeps falling, to 0.29, while the validation loss flattens out a little above 0.7. From there on, most of the improvement comes from memorizing. The gap between the curves is a measure of <span class="term">overfitting</span> (week 9).</p>
+  <p>Now switch the figure to the 600-character run. With so little text the model soon knows it by heart. The validation loss falls until about step 100, turns, and climbs, while the training loss approaches zero. A rising validation loss means the model is becoming more confident about patterns that exist only in its training text.</p>
+  <table>
+    <thead><tr><th>You see</th><th>It means</th><th>Try first</th></tr></thead>
+    <tbody>
+      <tr><td>both losses high, close together</td><td>underfitting: the model has not learned enough yet</td><td>train longer, then a larger model</td></tr>
+      <tr><td>training low, validation clearly higher</td><td>overfitting: it is memorizing</td><td>more text, early stopping, dropout</td></tr>
+      <tr><td>training loss near zero on varied text</td><td>probably a leak</td><td>check the mask and the shift</td></tr>
+      <tr><td>loss jumps to a large value or <code>nan</code></td><td>unstable training</td><td>lower the learning rate, clip gradients</td></tr>
+    </tbody>
+  </table>
+  <p>Stopping at the lowest validation loss is called <span class="term">early stopping</span>. For large language models, though, the first remedy is always more text. They are trained on so much of it that most is seen only once, and the gap stays small. Where that text comes from is the topic of week 23.</p>
+</section>
+
+<section id="generate">
+  <h2>Generating text</h2>
+  <p>Training is over and the weights are fixed. To write, the model needs a loop around it, with four moves:</p>
+  <ol>
+    <li><strong>Crop.</strong> Keep only the last <code>block_size</code> tokens. The position table has no rows beyond that.</li>
+    <li><strong>Predict.</strong> Run the model and take the logits at the <em>last</em> position. The other positions predict tokens we already have.</li>
+    <li><strong>Sample.</strong> Turn the logits into probabilities and draw one token.</li>
+    <li><strong>Append.</strong> Add it to the text, and start again.</li>
+  </ol>
+<pre><code class="language-python">@torch.no_grad()
+def generate(model, ids, length):                     # ids: (B, T)
+    for _ in range(length):
+        context = ids[:, -model.block_size:]          # crop
+        logits, _ = model(context)                    # (B, T, vocab)
+        probs = F.softmax(logits[:, -1], dim=-1)      # last position only
+        new = torch.multinomial(probs, 1)             # draw one token
+        ids = torch.cat([ids, new], dim=1)            # append
+    return ids</code></pre>
+
+  <figure class="viz" id="v-generate">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The generation loop, running.</strong> To keep it light, a small count-based model stands in for the transformer: it was built in this page from about 1,100 characters of the corpus and looks at no more than the last 3 characters of the context. The loop around it is exactly the one above, with a block size of 16. Pause it, or use “One move” to go through it by hand.</figcaption>
+  </figure>
+
+  <p>Watch the frame once the text is longer than 16 characters. It slides, and whatever falls out on the left no longer exists for the model. This is what a context window is. A chat model that seems to forget the start of a long conversation has met the same limit, at a much larger size.</p>
+  <p>Notice also how wasteful the loop is. To add one character, the whole context goes through the model again, although all of it except one token was processed a moment ago. Next week removes that waste, and looks closely at the third move: how to choose the next token.</p>
+</section>
+
+<section id="scale">
+  <h2>What separates this from the real thing</h2>
+  <p>The class you wrote has the same parts as GPT-2. What changes is size, and what size demands: subword tokens (week 13) in place of characters, billions of tokens in place of twenty thousand characters, hundreds of dimensions and dozens of layers, many GPUs, and careful engineering to keep it all stable and fast. You take that step in week 24, when you rebuild GPT-2 in detail.</p>
+  <p>It is worth being clear about what our small model has <em>not</em> learned. It knows which characters tend to follow which in a tiny world of bakers and lighthouses. It has no idea what a lighthouse is. In the notebook, a stretch of 91 characters in one of its longer outputs turns out to be copied word for word from the training text. Always make that check before you admire a small model’s prose.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“One window is one training example.”</strong> One window holds as many predictions as it has tokens. A batch of 24 windows of 48 characters contains 1,152 of them.</li>
+    <li><strong>“The model predicts the next token only at the end.”</strong> It predicts at every position. During training all of those predictions are used. During generation only the last one is, because the others are about tokens we already know.</li>
+    <li><strong>“The block size is the length of text it can write.”</strong> It is how far back the model can look. The output can be as long as you like, because the window slides.</li>
+    <li><strong>“A lower training loss means a better model.”</strong> Only if the validation loss falls too. The 600-character run has the lowest training loss on this page and is the worst model.</li>
+    <li><strong>“Training and generating run the same loop.”</strong> Training sees the whole window at once and checks all positions in parallel. Generation is sequential, one token at a time, because each token depends on the one drawn before it.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>A model that trains in a minute is a laboratory. You can change one thing, repeat the run with three random seeds, and know by lunch whether the effect is real. Many published findings were first seen in models of this size. The habit to build now is to write down your prediction before each run, because a result you did not predict is the only kind that teaches you something.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>You will rarely train a model from nothing at work. You will often be asked why a fine-tuning run went wrong, and the answers are on this page: targets not shifted, a validation set that overlaps the training set, a run that went on past the lowest validation loss, inputs silently cut at the context length. Check these four first.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Targets are the inputs shifted by one, so a window of \(T\) tokens gives \(T\) predictions.</li>
+    <li>The model is token and position embeddings, a stack of blocks, a final norm, and a linear head that returns logits of shape (batch, tokens, vocabulary).</li>
+    <li>An untrained model should score about \(\ln V\), and a correct model can memorize one batch.</li>
+    <li>When the validation loss stops falling while the training loss continues, the model is memorizing.</li>
+    <li>Generation repeats four moves: crop to the block size, predict, sample, append.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>These are the questions to ask yourself while debugging. Answer before you look.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  /* a slice of the notebook's corpus, used by figures 1 and 4 */
+  var TEXT = 'the baker finds a glass float near the lighthouse. in the morning the captain opens the door. the gull counts the boats. when the wind comes, a young girl waits under the bridge. the teacher asks the old man about the rain. ' +
+    'the harbor town of marrow bay wakes before the sun. the first boat leaves while the lamps are still lit, and the gulls follow it out past the stone wall. on the pier an old man counts the ropes, because his father counted them, and because a missing rope is a small thing that becomes a large thing in a storm. ' +
+    'in the winter the water is gray and the nets come up heavy. the baker opens early for the crews. she keeps a tin of coins by the door, and nobody has ever been seen to take one, though the tin is never quite as full as it was the night before. ' +
+    'the keeper gives a letter to the captain. in the morning the old man looks at the sea. the gray cat sits on the wall. when the fog comes, the keeper waits near the lighthouse. the captain gives the long net to the teacher. the old man finds a rope on the beach. the teacher asks a young girl about the storm. ';
+  function vis(c) { return c === ' ' ? '␣' : c === '\n' ? '¶' : c; }
+
+  /* ---------------------------------------------------------------- figure 1: batch builder */
+  (function () {
+    function cells(ctx, chars, x, y, cw, fill, hi) {
+      chars.forEach(function (c, i) {
+        var f = fill(i); VZ.rrect(ctx, x + i * cw + 1, y, cw - 2, 28, 5, { fill: f, stroke: hi === i ? C.white : null, width: 2 });
+        if (c === ' ') VZ.line(ctx, x + i * cw + cw * 0.32, y + 20, x + i * cw + cw * 0.68, y + 20, { color: C.faint, width: 1.5 }); else VZ.text(ctx, c, x + i * cw + cw / 2, y + 14.5, { size: Math.min(15, cw * 0.62), mono: true, weight: 600, align: 'center', color: VZ.on(f) });
+      });
+    }
+    VZ.stage('#v-batch', {
+      height: function (w) { return w < 620 ? 400 : 350; },
+      state: { n: 8, start: 4, t: 3, shift: true },
+      controls: [
+        { type: 'slider', key: 'n', label: 'Block size', min: 2, max: 12, step: 1, value: 8, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 't', label: 'Position in the window', min: 0, max: 11, step: 1, value: 3, fmt: function (v) { return String(v); } },
+        { type: 'button', label: 'Random window', onClick: function (st) { st.start = Math.floor(Math.random() * 200); } },
+        { type: 'toggle', key: 'shift', label: 'Shift targets by one', value: true }
+      ],
+      onChange: function (k, v, st, stage) { if (st.t > st.n - 1) stage.set({ t: st.n - 1 }); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, t = Math.min(st.t, st.n - 1), show = nar ? 20 : 40, cw0 = (s.w - 28) / show, lead = Math.min(st.start, nar ? 3 : 10), from = st.start - lead;
+        VZ.text(ctx, 'The corpus, starting at character ' + from, 14, 18, { size: 12.5, color: C.dim });
+        TEXT.slice(from, from + show).split('').forEach(function (c, i) { var inW = i >= lead && i < lead + st.n; if (c !== ' ') VZ.text(ctx, c, 14 + (i + 0.5) * cw0, 46, { size: nar ? 14 : 16, mono: true, align: 'center', color: inW ? C.ink : C.faint, weight: inW ? 700 : 500 }); });
+        VZ.rrect(ctx, 14 + lead * cw0 - 1, 31, st.n * cw0 + 2, 30, 6, { stroke: C.amber, width: 2 });
+        var x = TEXT.substr(st.start, st.n).split(''), y = TEXT.substr(st.start + (st.shift ? 1 : 0), st.n).split(''), lx = 34, cw = Math.min(nar ? 25 : 46, (s.w - lx - 16) / 12), X0 = lx + 6;
+        VZ.text(ctx, 'x', 16, 100, { size: 16, mono: true, weight: 700, color: C.blue }); VZ.text(ctx, 'y', 16, 156, { size: 16, mono: true, weight: 700, color: C.green });
+        cells(ctx, x, X0, 86, cw, function (i) { return i <= t ? VZ.mix(C.panel, C.blue, 0.75) : C.panel; }, null);
+        cells(ctx, y, X0, 142, cw, function (i) { return i === t ? C.green : C.panel; }, null);
+        VZ.arrow(ctx, X0 + (t + 0.5) * cw, 116, X0 + (t + 0.5) * cw, 140, { color: C.amber, width: 2, head: 7 });
+        x.forEach(function (_, i) { VZ.text(ctx, String(i), X0 + (i + 0.5) * cw, 181, { size: 11, mono: true, align: 'center', color: i === t ? C.amber : C.faint }); });
+        var given = x.slice(0, t + 1).map(vis).join(''), py = 214;
+        VZ.text(ctx, 'Problem at position ' + t, 14, py, { size: 13.5, weight: 600 });
+        VZ.text(ctx, 'given', 14, py + 28, { size: 13, color: C.dim }); VZ.text(ctx, given, 74, py + 28, { size: 15, mono: true, weight: 600, color: C.blue });
+        VZ.text(ctx, 'predict', 14, py + 52, { size: 13, color: C.dim }); VZ.text(ctx, vis(y[t]), 74, py + 52, { size: 15, mono: true, weight: 600, color: C.green });
+        VZ.text(ctx, '(␣ is a space)', nar ? 110 : 120, py + 52, { size: 11.5, color: C.faint });
+        VZ.wrap(ctx, st.shift ? st.n + ' predictions in this window. A batch of 24 such windows holds ' + (24 * st.n) + '.' : 'Without the shift, the answer is the character the model has just read. It learns to copy, the loss goes to zero, and it cannot write.', 14, py + 78, s.w - 28, { size: 13, color: st.shift ? C.amber : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: shapes of the forward pass */
+  (function () {
+    var CFG = { nb: { B: 24, T: 48, d: 64, V: 27, L: 3 }, g2: { B: 8, T: 1024, d: 768, V: 50257, L: 12 } };
+    function group(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+    var CODE = ['ids', 'self.tok(ids)', '+ self.pos(torch.arange(T))', 'self.blocks(x)', 'self.norm(x)', 'self.head(x)', 'logits.view(B * T, -1)', 'F.cross_entropy(…)'];
+    function ax(i, c) { return [[c.B, c.T], [c.B, c.T, c.d], [c.B, c.T, c.d], [c.B, c.T, c.d], [c.B, c.T, c.d], [c.B, c.T, c.V], [c.B * c.T, c.V], [1]][i]; }
+    VZ.stage('#v-shapes', {
+      height: function (w) { return w < 620 ? 430 : 400; },
+      state: { step: 0, cfg: 'nb' },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The batch arrives as integers: one row per window, one token id per entry.',
+          'Each id is replaced by its row of the token table. A third axis appears: the features.',
+          'The position table is added. Its rows are shared by all windows, so the shape does not change.',
+          'The blocks: attention mixes along the token axis, the MLP works along the feature axis. The shape stays the same through every block.',
+          'A final layer norm rescales each vector, because pre-norm blocks leave the stream unnormalized.',
+          'The head turns every feature vector into one score per vocabulary entry. The feature axis becomes the vocabulary axis.',
+          'Flatten batch and tokens into one long list of predictions, each with a full set of scores.',
+          'Compare each prediction with its target and average. Everything ends in one number, and backpropagation starts from it.'] },
+        { type: 'seg', key: 'cfg', label: 'Model', options: [['nb', 'This notebook'], ['g2', 'Smallest GPT-2']] }
+      ],
+      draw: function (ctx, s, st) {
+        var c = CFG[st.cfg], a = ax(st.step, c), nar = s.w < 620, foot = 92, H = s.h - foot, k = VZ.prog(s.stepT, 0.5, 0.05), scale = nar ? 0.72 : 1, L = function (n) { return (18 + 15.5 * Math.log2(n + 1)) * scale; };
+        var titles = ['Token ids', 'Token embeddings', 'Plus positions', 'After ' + c.L + ' blocks', 'After the final norm', 'Logits', 'Logits as a list', 'Loss'], col = [C.blue, C.blue, C.teal, C.amber, C.amber, C.green, C.green, C.rose][st.step];
+        VZ.text(ctx, titles[st.step], s.w / 2, 20, { size: 14, weight: 600, align: 'center' });
+        var cx = s.w / 2, cy = 34 + (H - 34) / 2 + 6;
+        if (a.length === 1) { VZ.circle(ctx, cx, cy, 34 * k, { fill: col }); VZ.text(ctx, 'loss', cx, cy, { size: 14, weight: 700, align: 'center', color: C.bg, alpha: k }); }
+        else {
+          var B = a.length === 3 ? a[0] : 1, T = a.length === 3 ? a[1] : a[0], F = a.length === 3 ? a[2] : a[1], w = Math.min(L(F), s.w * 0.5), h = Math.min(L(T), H - 130), z = a.length === 3 ? L(B) * 0.42 : 0, x0 = cx - (w + z) / 2, y0 = cy - (h - z) / 2 + 4;
+          ctx.save(); ctx.globalAlpha = 0.35 + 0.65 * k;
+          if (z) { VZ.poly(ctx, [[x0, y0], [x0 + z, y0 - z], [x0 + z + w, y0 - z], [x0 + w, y0]], { fill: VZ.mix(C.panel, col, 0.75), stroke: C.bg }); VZ.poly(ctx, [[x0 + w, y0], [x0 + w + z, y0 - z], [x0 + w + z, y0 - z + h], [x0 + w, y0 + h]], { fill: VZ.mix(C.panel, col, 0.38), stroke: C.bg }); }
+          VZ.poly(ctx, [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]], { fill: VZ.mix(C.panel, col, 0.55), stroke: C.bg });
+          for (var i = 1; i < 8; i++) VZ.line(ctx, x0, y0 + h * i / 8, x0 + w, y0 + h * i / 8, { color: C.bg, width: 1, alpha: 0.5 });
+          for (i = 1; i < 8; i++) VZ.line(ctx, x0 + w * i / 8, y0, x0 + w * i / 8, y0 + h, { color: C.bg, width: 1, alpha: 0.5 });
+          ctx.restore();
+          var fn = st.step === 0 ? 'tokens' : st.step >= 5 ? 'vocabulary' : 'features', tn = st.step === 6 ? 'predictions' : st.step === 0 ? 'batch' : 'tokens';
+          VZ.text(ctx, fn + ' ' + group(F), x0 + w / 2, y0 + h + 17, { size: 12.5, align: 'center', color: C.ink, weight: 600 });
+          VZ.text(ctx, tn, x0 - 10, y0 + h / 2 - 8, { size: 12.5, align: 'right', color: C.ink, weight: 600 }); VZ.text(ctx, group(T), x0 - 10, y0 + h / 2 + 9, { size: 12.5, align: 'right', color: C.ink, weight: 600 });
+          if (z) VZ.text(ctx, 'batch ' + B, x0 + z / 2 - 10, y0 - z / 2 - 9, { size: 12.5, align: 'right', color: C.ink, weight: 600 });
+        }
+        VZ.rrect(ctx, 10, H, s.w - 20, foot - 10, 8, { fill: C.panel });
+        VZ.text(ctx, CODE[st.step], 22, H + 18, { size: nar ? 12 : 13.5, mono: true });
+        VZ.text(ctx, a.length === 1 ? '()  a single number' : '(' + a.map(String).join(', ') + ')', 22, H + 42, { size: 15, mono: true, weight: 600, color: C.amber });
+        var cnt = a.reduce(function (p, q) { return p * q; }, 1), gb = cnt * 4 / 1e9;
+        VZ.text(ctx, a.length === 1 ? 'average of ' + group(c.B * c.T) + ' predictions' : group(cnt) + (st.step === 0 ? ' integers' : ' numbers') + (st.step && gb > 0.1 ? ', ' + VZ.fmt(gb, 1) + ' GB at 4 bytes each' : ''), 22, H + 65, { size: nar ? 11.5 : 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: recorded training run */
+  (function () {
+    var HIST = [[0, 3.307, 3.307], [50, 1.918, 1.943], [100, 1.589, 1.63], [150, 1.225, 1.258], [200, 0.984, 1.032], [250, 0.826, 0.859], [300, 0.692, 0.809], [350, 0.655, 0.783], [400, 0.519, 0.752], [450, 0.503, 0.744], [500, 0.417, 0.705], [550, 0.381, 0.712], [600, 0.34, 0.728], [650, 0.305, 0.743], [700, 0.291, 0.737]];
+    var OVER = [[0, 3.313, 3.317], [50, 1.551, 2.0], [100, 0.963, 1.971], [150, 0.422, 2.06], [200, 0.247, 2.213], [250, 0.156, 2.326]];
+    var SAMP = [[0, "the \neymbad\nik \ncdaeogvpmpqygkotyb,qkcpnpf\npqyi.fwphtaskpyinfm,wm bg \nac.buhimmlidinbsq.rv,.kgn qdrwn,\n,nyvcfkrybd\nnpfbcvtmh\nvshi\n,o,chlcd,\nhbfisav,ueybge"], [50, "the wher whe ken taing per y ke y the the fin g.. thers gain g whe g mache ther tsin warrake g ther n, the cherr as bomong the gin, ke ma whe f s che te t"], [100, "the bofing ipe theaing ser yoloung the the boun.\ngirl sks, the wa theaca bacher then waitaithe ther nd the cher.\nas brache the gull thol ol. baise the gut"], [200, "the meper. in the aker the gray gives tor a gul. whend grain the gul mas, the morminghe. a coung the morning a giver finds a leton ne the beaker. in the g"], [400, "the baker. in the morning the old man sits on the wall roat the sea. in the morning the gray cat gives a tin of coins to the pier. the keeper finds a tin "], [700, "the beach. in the morning the old man sits on the whe.\nwhen the fog comes, the old man waits near the lighthouse. the baker asks the captain about the win"]];
+    VZ.stage('#v-progress', {
+      height: function (w) { return w < 640 ? 560 : 400; },
+      state: { i: 0, view: 'main' },
+      controls: [
+        { type: 'slider', key: 'i', label: 'Training step', min: 0, max: 14, step: 1, value: 0, fmt: function (v) { return String(v * 50); } },
+        { type: 'seg', key: 'view', label: 'Training text', options: [['main', '17,753 characters'], ['small', '600 characters']] }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 640, main = st.view === 'main', D = main ? HIST : OVER, step = Math.min(st.i * 50, D[D.length - 1][0]), n = D.filter(function (r) { return r[0] <= step; }).length, xs = D.map(function (r) { return r[0]; });
+        var B = nar ? { x: 2, y: 34, w: s.w - 8, h: 236 } : { x: 4, y: 34, w: s.w * 0.48, h: s.h - 44 };
+        VZ.legend(ctx, [{ label: 'training', color: C.blue }, { label: 'validation', color: C.rose }], B.x + 50, 18);
+        var P = VZ.plot(ctx, B, { xmin: 0, xmax: xs[xs.length - 1], ymin: 0, ymax: 3.5, xlabel: 'step', ylabel: 'loss' });
+        VZ.line(ctx, P.x, P.Y(Math.log(27)), P.x + P.w, P.Y(Math.log(27)), { color: C.faint, dash: [4, 4] }); VZ.text(ctx, 'uniform guessing', P.x + P.w - 6, P.Y(Math.log(27)) + 12, { size: 11.5, color: C.dim, align: 'right' });
+        [[1, C.blue], [2, C.rose]].forEach(function (q) { var ys = D.map(function (r) { return r[q[0]]; }); VZ.curve(ctx, P, xs, ys, { color: q[1], alpha: 0.18 }); VZ.curve(ctx, P, xs.slice(0, n), ys.slice(0, n), { color: q[1] }); VZ.dots(ctx, P, xs.slice(0, n), ys.slice(0, n), { color: q[1], r: 3 }); });
+        var cur = D[n - 1]; VZ.line(ctx, P.X(cur[0]), P.y, P.X(cur[0]), P.y + P.h, { color: C.amber, width: 1.5, dash: [3, 4] });
+        var R = nar ? { x: 14, y: 292, w: s.w - 28 } : { x: s.w * 0.48 + 26, y: 22, w: s.w * 0.52 - 42 };
+        VZ.text(ctx, 'step ' + cur[0], R.x, R.y, { size: 16, weight: 700, color: C.amber });
+        VZ.text(ctx, 'training ' + VZ.fmt(cur[1], 2) + '   validation ' + VZ.fmt(cur[2], 2), R.x, R.y + 24, { size: 13, mono: true });
+        if (main) {
+          var sm = SAMP[0]; SAMP.forEach(function (q) { if (q[0] <= step) sm = q; });
+          VZ.text(ctx, 'Sample taken at step ' + sm[0] + ':', R.x, R.y + 52, { size: 12.5, color: C.dim });
+          var y = R.y + 68, size = nar ? 12.5 : 13.5, cw = VZ.measure(ctx, 'm', { size: size, mono: true }), per = Math.floor(R.w / cw);
+          sm[1].split('\n').forEach(function (par) { while (par.length > per) { var cut = par.lastIndexOf(' ', per); if (cut < 1) cut = per; VZ.text(ctx, par.slice(0, cut), R.x, y + 8, { size: size, mono: true, color: C.green }); par = par.slice(cut).replace(/^ /, ''); y += size + 6; } VZ.text(ctx, par, R.x, y + 8, { size: size, mono: true, color: C.green }); y += size + 6; });
+        } else {
+          var low = OVER.reduce(function (a, b) { return b[2] < a[2] ? b : a; });
+          VZ.wrap(ctx, cur[0] <= low[0] ? 'Both losses are still falling. So far, what the model learns also helps on text it has not seen.' : 'The validation loss was lowest at step ' + low[0] + ' (' + VZ.fmt(low[2], 2) + ') and is now ' + VZ.fmt(cur[2], 2) + '. The model is learning 600 characters by heart and getting worse at everything else.', R.x, R.y + 48, R.w, { size: 13.5, color: cur[0] <= low[0] ? C.green : C.rose });
+          VZ.text(ctx, 'This run was recorded up to step 250.', R.x, R.y + (nar ? 170 : 150), { size: 12, color: C.dim });
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: generation loop */
+  (function () {
+    var BLOCK = 16, ORDER = 3, table = {}, PH = ['crop', 'predict', 'sample', 'append'], LEN = 1.0;
+    for (var o = 0; o <= ORDER; o++) for (var i = o; i < TEXT.length; i++) { var key = TEXT.slice(i - o, i), m = table[key] || (table[key] = {}); m[TEXT[i]] = (m[TEXT[i]] || 0) + 1; }
+    function predict(seen) { var k = seen.slice(-ORDER); while (!table[k]) k = k.slice(1); var m = table[k], ks = Object.keys(m), tot = VZ.sum(ks.map(function (c) { return m[c]; })); return ks.map(function (c) { return { c: c, p: m[c] / tot }; }).sort(function (a, b) { return b.p - a.p || (a.c < b.c ? -1 : 1); }); }
+    function reset(st) { st.text = 'the '; st.phase = 0; st.clock = 0; st.r = VZ.rng(st.seed); st.dist = null; st.pick = 0; }
+    function advance(st) {
+      if (st.phase === 0) { st.dist = predict(st.text.slice(-BLOCK)); st.phase = 1; }
+      else if (st.phase === 1) { st.pick = VZ.sample(st.dist.map(function (d) { return d.p; }), st.r()); st.phase = 2; }
+      else if (st.phase === 2) { st.text += st.dist[st.pick].c; st.phase = 3; }
+      else { st.phase = 0; if (st.text.length > 140) { st.seed += 1; reset(st); } }
+      st.clock = 0;
+    }
+    VZ.stage('#v-generate', {
+      height: function (w) { return w < 620 ? 470 : 390; },
+      animate: true,
+      state: { seed: 5, speed: 2 },
+      controls: [
+        { type: 'button', label: 'One move', onClick: function (st, stage) { stage.pause(); advance(st); } },
+        { type: 'button', label: 'Start again', onClick: function (st) { st.seed += 1; reset(st); } },
+        { type: 'slider', key: 'speed', label: 'Speed', min: 1, max: 8, step: 1, value: 2, fmt: function (v) { return '×' + v; } }
+      ],
+      init: function (st) { reset(st); },
+      tick: function (s, st) { st.clock += s.dt * st.speed; if (st.clock > LEN) advance(st); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, bw = (s.w - 28 - 18) / 4;
+        PH.forEach(function (p, i) { var on = i === st.phase, x = 14 + i * (bw + 6); VZ.rrect(ctx, x, 12, bw, 30, 7, { fill: on ? C.amber : C.panel }); VZ.text(ctx, (nar ? '' : (i + 1) + '. ') + p, x + bw / 2, 27.5, { size: 13, weight: 600, align: 'center', color: on ? C.bg : C.dim }); });
+        /* text so far, with the context frame */
+        var size = nar ? 15 : 17, cw = VZ.measure(ctx, 'm', { size: size, mono: true }), per = Math.floor((s.w - 28) / cw), lh = size + 12, T = st.text, from = Math.max(0, T.length - (st.phase === 3 ? 1 : 0) - BLOCK), to = T.length - (st.phase === 3 ? 1 : 0), y0 = 76;
+        for (var i = 0; i < T.length; i++) {
+          var r = Math.floor(i / per), x = 14 + (i % per) * cw, y = y0 + r * lh, inC = i >= from && i < to, fresh = st.phase === 3 && i === T.length - 1;
+          if (inC) { ctx.fillStyle = VZ.alpha(C.blue, 0.28); ctx.fillRect(x, y - lh / 2 + 2, cw + 0.5, lh - 4); }
+          if (fresh) VZ.rrect(ctx, x, y - lh / 2 + 2, cw, lh - 4, 3, { fill: C.green });
+          VZ.text(ctx, T[i], x, y, { size: size, mono: true, weight: inC || fresh ? 600 : 500, color: fresh ? C.bg : inC ? C.ink : C.faint });
+        }
+        var yb = nar ? 236 : 196, ctxLen = to - from;
+        VZ.text(ctx, T.length > BLOCK ? 'context: last ' + ctxLen + ' characters. The gray text is forgotten.' : 'context: all ' + ctxLen + ' characters (block size ' + BLOCK + ')', 14, yb - 14, { size: 12.5, color: C.blue });
+        if (st.dist && st.phase >= 1) {
+          var top = st.dist.slice(0, 6), other = 1 - VZ.sum(top.map(function (d) { return d.p; })), out = st.phase >= 2 && st.pick >= 6;
+          var lab = top.map(function (d) { return d.c === ' ' ? 'space' : d.c; }), val = top.map(function (d) { return d.p; }); if (other > 0.001) { lab.push('others'); val.push(other); }
+          VZ.text(ctx, 'Probability of the next character', 14, yb + 14, { size: 13, weight: 600 });
+          VZ.bars(ctx, val, { x: 10, y: yb + 28, w: nar ? s.w - 20 : s.w * 0.58, h: Math.min(s.h - yb - 74, val.length * 24) }, { labels: lab, labelW: 58, max: 1, color: function (j) { return st.phase >= 2 && (j === st.pick || (out && j === 6)) ? C.green : C.amber; } });
+          if (st.phase >= 2) VZ.wrap(ctx, 'drew “' + (st.dist[st.pick].c === ' ' ? 'space' : st.dist[st.pick].c) + '”' + (st.phase === 3 ? ' and added it to the text' : ''), nar ? 14 : s.w * 0.58 + 34, nar ? s.h - 27 : yb + 37, nar ? s.w - 28 : s.w * 0.42 - 48, { size: 14, weight: 600, color: C.green });
+        } else VZ.text(ctx, 'Next: run the model on the highlighted characters.', 14, yb + 14, { size: 13, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'The text is “harbor” and the block size is 5. The window starts at the first character. What is <code>y</code>?',
+      options: ['“harbo”', '“r” only', '“arbor”', '“harbor”'],
+      answer: 2, why: '<code>x</code> is “harbo” and <code>y</code> is the same window moved one step to the right, “arbor”: one target for each of the 5 positions. See “Data: the text is its own answer key”.' },
+    { q: 'You build a model with a vocabulary of 1,000 tokens. Its loss before any training is 24. What does that tell you?',
+      options: ['Nothing, the starting loss is random', 'It is far above \\(\\ln 1000 \\approx 6.9\\), so the untrained model is confidently wrong: check the initialization', 'The learning rate is too high', 'The answer is leaking into the input'],
+      answer: 1, why: 'A model without an opinion spreads its probability evenly and scores \\(\\ln V\\). A much larger loss means it starts with strong, wrong preferences, usually because the initial weights are too large. See “Two checks before you train”.' },
+    { q: 'A batch has 16 windows of 128 tokens and the vocabulary has 5,000 entries. What is the shape of the logits, and how many predictions enter the loss?',
+      options: ['(16, 128, 5000), and 2,048 predictions', '(16, 5000), and 16 predictions', '(16, 128, 5000), and 16 predictions', '(16, 128), and 2,048 predictions'],
+      answer: 0, why: 'Every position of every window predicts its next token, so there are \\(16 \\times 128 = 2{,}048\\) predictions, each with 5,000 scores. See “The model class”.' },
+    { q: 'Training loss: 0.4 and falling. Validation loss: 1.3, and it was 1.1 two hundred steps ago. What is the best next move?',
+      options: ['Keep training until the training loss reaches zero', 'Make the model larger', 'Raise the learning rate', 'Go back to the weights with the lowest validation loss, and look for more data'],
+      answer: 3, why: 'A rising validation loss with a falling training loss is overfitting. More training or more capacity would widen the gap. See “Reading the curves”.' },
+    { q: 'Your model has a block size of 48. After writing 48 characters, the generation code crashes with an index error. What was forgotten?',
+      options: ['Applying softmax to the logits', 'Cropping the context to the last 48 tokens before calling the model', 'Resetting the random seed', 'Training for longer'],
+      answer: 1, why: 'The position table has 48 rows, so a 49th token has no position vector. Keep only the last <code>block_size</code> tokens at every step. See “Generating text”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

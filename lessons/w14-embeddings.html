@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 14 · Embeddings · Token by Token</title>
+<meta name="description" content="Give every token a vector and let training arrange them: one-hot and dense vectors, the embedding table, skip-gram with negative sampling, cosine similarity and analogies.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w14">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Embeddings</h1>
+  <p class="lede">A token number says which token it is and nothing else: 4012 is not “more” than 317. This week you replace each number by a short list of numbers that training can adjust, and watch words that are used alike drift together on their own.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>Last week’s tokenizer turned text into integers. Those integers are labels, like the numbers on football shirts. You cannot add them or compare them in any useful way. A neural network, on the other hand, works by multiplying and adding. Between the two sits the first layer of every language model: a table that gives each token its own vector. That vector is called the token’s <span class="term">embedding</span>.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Show that looking up a row in a table and multiplying by a one-hot vector are the same operation.</li>
+    <li>Explain why words with similar contexts end up with similar vectors.</li>
+    <li>Write the skip-gram loss with negative sampling, and say what breaks if you leave the negatives out.</li>
+    <li>Compute cosine similarity by hand and use it to rank a word’s neighbors.</li>
+    <li>Run an analogy test, and judge when its result means something.</li>
+  </ul>
+</section>
+
+<section id="onehot">
+  <h2>One-hot vectors, and what is wrong with them</h2>
+  <p>The first idea for turning a token into a vector is to use one position per vocabulary entry. With six words, “bread”, which has number 2, becomes \([0, 0, 1, 0, 0, 0]\): a one in its own position (counting from 0) and zeros elsewhere. This is a <span class="term">one-hot vector</span>. It treats no token as larger than another, which is good. It also has two faults.</p>
+  <ul>
+    <li><strong>Size.</strong> A vocabulary of 50,000 tokens needs vectors with 50,000 entries, all zero but one.</li>
+    <li><strong>No similarity.</strong> Take the dot product (week 3) of any two different one-hot vectors. The ones never line up, so the answer is always 0. “bread” is exactly as unlike “rice” as it is unlike “bus”. Whatever a model learns about “bread”, nothing carries over to “rice”.</li>
+  </ul>
+  <p>The alternative is a <span class="term">dense vector</span>: short (a few hundred to a few thousand numbers in real models) with most entries not zero. Two dense vectors can point in nearly the same direction, in opposite directions, or anywhere in between. That gives the model a way to say “these two are alike”. We do not choose the numbers. We start with random ones and let gradient descent move them.</p>
+</section>
+
+<section id="lookup">
+  <h2>The embedding table is a lookup</h2>
+  <p>Put one dense vector per token into the rows of a matrix \(E\). With a vocabulary of \(V\) tokens and vectors of size \(d\), the matrix has shape \(V \times d\). This is the <span class="term">embedding table</span>. To embed token number \(i\), take row \(i\).</p>
+  <p>You may see the same thing described as a matrix multiplication: “multiply the one-hot vector by \(E\)”. Both descriptions are right. The product is a weighted sum of the rows of \(E\), where the weights are the entries of the one-hot vector. All weights are 0 except one, so only one row survives. Step through it with real numbers:</p>
+
+  <figure class="viz" id="v-lookup">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Lookup and matrix product give the same vector.</strong> The table has six tokens and four numbers per token, filled at random as in a model before training. Choose a token, then press Next. The first step takes the row directly. The next steps do the full one-hot multiplication, and arrive at the same four numbers.</figcaption>
+  </figure>
+
+  <p>The multiplication used 24 products to find something that was already sitting in row \(i\). That is why software does the lookup. The matrix view still matters, for one reason: it shows that the table is an ordinary weight matrix, a linear layer with one-hot input. So backpropagation (week 8) works on it with no new rules. It also tells you which numbers receive a gradient: only the rows of tokens that were in the batch. In PyTorch:</p>
+<pre><code class="language-python">import torch, torch.nn as nn, torch.nn.functional as F
+
+emb = nn.Embedding(num_embeddings=6, embedding_dim=4)   # the table E, shape (6, 4)
+ids = torch.tensor([2, 0, 2])
+a = emb(ids)                                            # rows 2, 0, 2: shape (3, 4)
+b = F.one_hot(ids, 6).float() @ emb.weight              # the slow way
+print(torch.allclose(a, b))                             # True</code></pre>
+</section>
+
+<section id="context">
+  <h2>Where meaning comes from: context</h2>
+  <p>Suppose you read: “She cooked the <em>tavik</em> in butter and the kitchen smelled wonderful.” You have never seen the word <em>tavik</em> (it is made up), and you already know a good deal about it. You can eat it. Its neighbors gave it away. Linguists noticed this in the 1950s, and it is called the <span class="term">distributional hypothesis</span>: words that occur in similar contexts tend to have similar meanings.</p>
+  <p>This gives us a training signal that needs no human labels. Set up a task in which each word’s vector has to predict the words around it. “bread” and “rice” have similar neighbors, so they need to make similar predictions, so gradient descent pushes their vectors to similar places. The similarity is a side effect of getting good at the task.</p>
+</section>
+
+<section id="skipgram">
+  <h2>Skip-gram with negative sampling</h2>
+  <p>The best-known version of this task was published in 2013 by Mikolov and colleagues at Google under the name <span class="term">word2vec</span>. In its <span class="term">skip-gram</span> form, you slide over the text and treat each word in turn as the <span class="term">center word</span>. The words within a small window around it are its <span class="term">context words</span>. For “rain falls softly now” and a window of 1, the center word “falls” gives two training pairs: (falls, rain) and (falls, softly).</p>
+  <p>Every word gets two vectors: \(v_c\) for when it is the center, and \(u_o\) for when it is a context word. The dot product \(v_c \cdot u_o\) is the score of the pair. A full model would turn the scores of all \(V\) possible context words into probabilities with softmax. That costs \(V\) dot products for every single pair, which was far too slow for a large vocabulary.</p>
+  <p>Negative sampling replaces that question by a cheaper one. Do not ask “which of 50,000 words is next to this one?” Ask “is this a real pair, or one I made up?” For each real pair, draw \(k\) random words from the vocabulary and treat them as fake context words, the <span class="term">negatives</span>. Now each pair is a yes-or-no question, and the sigmoid \(\sigma(z) = 1/(1 + e^{-z})\) from week 7 turns its score into a probability of “real”. The loss for one real pair and its negatives is:</p>
+  <div class="math-block">\[ L \;=\; -\log \sigma(v_c \cdot u_o) \;-\; \sum_{i=1}^{k} \log \sigma(-\,v_c \cdot u_{n_i}) \]</div>
+  <p>The first term is small when the real pair has a high score. The second is small when the made-up pairs have low scores, since \(\sigma(-z) = 1 - \sigma(z)\). A worked example: let \(v_c \cdot u_o = 2\) and take one negative with score \(-1\). Then \(\sigma(2) \approx 0.881\) and \(\sigma(1) \approx 0.731\), so \(L \approx 0.127 + 0.313 = 0.440\).</p>
+  <h3>What the negatives are for</h3>
+  <p>Try deleting the second term. Every remaining term says “make this score larger”, and nothing ever says “make this one smaller”. The easy way to win is to give all words the same long vector. Every pair then scores high, the loss goes to zero, and the vectors say nothing. The negatives push back. A word can only score low with random words, and high with its own contexts, if its vector is different from others. You can watch both cases here.</p>
+
+  <figure class="viz" id="v-train">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Skip-gram learning in your browser.</strong> Each dot is the vector of one of thirteen words, with two numbers per word so that it can be drawn. The corpus is 900 three-word lines made from templates, such as “sleeps cat barn”; the middle word is the center and the outer two are its contexts. One line in ten has some neighbors swapped for random ones. No group names are given to the model: the colors were added for you. The first random start was picked because it separates the groups well: with only two numbers per word, some starts leave two groups side by side. Set the negatives to 0 to see what they prevent.</figcaption>
+  </figure>
+
+  <p>At the start all dots sit in a small random cloud near the origin. After a few thousand pairs, three arms appear, one for each group. Look for “chicken”. In the corpus it appears half the time with animal neighbors and half the time with food neighbors, so it settles between those two arms. One vector has to serve both uses. Remember this compromise: it is the problem that week 17 opens with.</p>
+  <p>Now set the negatives to 0. The loss falls faster and further than before, and the arms fold together into one side of the plane. The two similarity numbers in the figure tell the story: the similarity between different groups climbs from below zero to about 0.7, so knowing that two words are “similar” tells you little. A low loss on a task that is too easy is worth nothing.</p>
+  <p>Our corpus leaves out words like “the”. They occur next to everything, so they carry little information and would take up most of a two-dimensional space. The original word2vec dealt with the same problem by randomly skipping very frequent words. It also drew the negatives in proportion to word frequency raised to the power 0.75, which gives rare words a slightly better chance of being drawn. This figure does the same.</p>
+<pre><code class="language-python">def sgns_loss(center, context, negatives, V, U):
+    v = V(center)                                   # (batch, d)
+    pos = (v * U(context)).sum(-1)                  # (batch,)      real pairs
+    neg = (U(negatives) @ v.unsqueeze(-1)).squeeze(-1)   # (batch, k)  made-up pairs
+    return -(F.logsigmoid(pos) + F.logsigmoid(-neg).sum(-1)).mean()</code></pre>
+</section>
+
+<section id="cosine">
+  <h2>Cosine similarity and nearest neighbors</h2>
+  <p>To compare two vectors we could use the dot product. But it mixes two things: direction and length. In trained embeddings, the length depends partly on how often a word occurs, which is not what we want to compare. <span class="term">Cosine similarity</span> divides the lengths out and keeps only the direction:</p>
+  <div class="math-block">\[ \cos(a, b) = \frac{a \cdot b}{\lVert a \rVert \, \lVert b \rVert} \]</div>
+  <p>Take \(a = [3, 4]\) and \(b = [4, 3]\). The dot product is \(12 + 12 = 24\), both lengths are 5, so the cosine is \(24/25 = 0.96\). Now make \(b\) twice as long, \([8, 6]\). The dot product doubles to 48, but the cosine is still \(48/50 = 0.96\). The value runs from 1 (same direction) through 0 (at right angles) to −1 (opposite). The words with the highest cosine to a given word are its <span class="term">nearest neighbors</span>.</p>
+
+  <figure class="viz" id="v-neigh">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Who are this word’s neighbors?</strong> Choose a word. The bars rank all the others by cosine similarity, and the map shows the same vectors as arrows: a small angle means a high cosine. The vectors come from the same training run as the figure above, carried through to the end. Switch to “Before training” to see that random vectors have neighbors too, and that these mean nothing.</figcaption>
+  </figure>
+
+  <p>Choose “bread”, then “chicken”. The first has a clear group of close neighbors followed by a drop. The second has no drop: animals and food words both come out fairly high. In two dimensions there is not much room, so unrelated groups can have moderate cosines by accident. With hundreds of dimensions, there is enough room for thousands of groups to be nearly at right angles to each other.</p>
+</section>
+
+<section id="analogy">
+  <h2>Analogies, and their limits</h2>
+  <p>In 2013 word vectors became famous for arithmetic. Take the vector of “king”, subtract “man”, add “woman”, and the nearest word is often “queen”. Why would that work? Suppose training places words so that one direction stands for royal against ordinary, and another for male against female. Then the step from “man” to “king” is the same step as from “woman” to “queen”. The four words are the corners of a <span class="term">parallelogram</span>.</p>
+
+  <figure class="viz" id="v-analogy">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A parallelogram that training found, and how to break it.</strong> Two-dimensional skip-gram vectors trained in this page on a corpus built for the purpose: each of the four words appears with one neighbor that marks “he” or “she” and one that marks “palace” or “street”. The white cross is king − man + woman. The slider makes “queen” ambiguous by letting a share of its lines be about a road called Queen Street, with neighbors such as “market”. It works this well because the corpus contains exactly two independent differences and the vectors have exactly two dimensions.</figcaption>
+  </figure>
+
+  <p>With the slider at 0 the cross lands close to “queen”, and a new random start does not change that. Now raise it. “queen” is pulled toward the street words by its other use, and the arithmetic misses by more and more. At 60% the miss is about as large as the step from “man” to “king” itself. Real corpora are full of this. Three honest cautions about analogies:</p>
+  <ul>
+    <li>The usual test skips the three question words when it searches for the nearest word. Without that rule, the answer to king − man + woman is very often “king” itself.</li>
+    <li>It works best for differences that are regular and frequent, such as country and capital, or singular and plural. For many other relations it fails.</li>
+    <li>With only four words on the board, as here, “nearest” is no test at all, since only “queen” is left. That is why the figure reports the distance.</li>
+  </ul>
+</section>
+
+<section id="llm">
+  <h2>Embeddings inside a language model</h2>
+  <p>Large language models do not use word2vec vectors. They start with a random table and train it together with all the other layers, on the single task of predicting the next token. The principle is the same: tokens that need to be treated alike get similar rows. The table is large. With an example vocabulary of 50,000 tokens and \(d = 768\), it holds \(50{,}000 \times 768 = 38.4\) million numbers.</p>
+  <p>At the other end of the model sits a matrix of the same size, which turns the final vector into one score per token. Each score is a dot product between that final vector and one vector per token. That looks a lot like \(v_c \cdot u_o\). Many models use one and the same matrix for both jobs. This is called <span class="term">weight tying</span>, and it saves those 38.4 million parameters.</p>
+  <h3>What the space encodes</h3>
+  <p>An embedding space records how tokens are <em>used</em> in the training text, and that is not the same as what they mean.</p>
+  <ul>
+    <li><strong>Opposites are close.</strong> “hot” and “cold” fit in the same sentences, so they get similar vectors.</li>
+    <li><strong>Frequency leaves a mark.</strong> Very common and very rare tokens often end up in different regions, whatever they mean.</li>
+    <li><strong>Prejudice is recorded.</strong> If the text mentions some jobs mostly with “he”, the vectors carry that association, and any system built on them inherits it.</li>
+    <li><strong>Single coordinates rarely mean anything.</strong> Directions carry the information, and most of them do not line up with one coordinate.</li>
+  </ul>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“An embedding layer is a special kind of layer.”</strong> It is a linear layer without bias whose input happens to be one-hot. The lookup is a shortcut for the multiplication.</li>
+    <li><strong>“Similar vectors mean similar meaning.”</strong> They mean similar use. Antonyms are the standard counterexample.</li>
+    <li><strong>“Negative samples are words with the opposite meaning.”</strong> They are random words. Occasionally a negative is even a true neighbor, and with a large vocabulary this happens too rarely to matter.</li>
+    <li><strong>“Dimension 17 stands for something, such as size.”</strong> Nothing in the loss favors particular coordinates. Rotate all vectors in the same way and every dot product stays the same.</li>
+    <li><strong>“The embedding is the meaning of the word in this sentence.”</strong> The table gives the same vector in every sentence. Adapting it to the sentence is the job of the layers that follow.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Skip-gram with negative sampling looks like a neural trick, and it has a classical reading. Levy and Goldberg showed in 2014 that, with enough dimensions, its optimum makes \(v_c \cdot u_o\) equal to a measure of how much more often two words occur together than chance would predict, minus \(\log k\). Prediction and counting arrive at the same place. The idea that a concept corresponds to a <em>direction</em> in a vector space also starts here, and it returns in the interpretability weeks.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Products rarely compare single words. They use models that give one vector to a whole sentence or document, and search by cosine similarity: that is semantic search, in week 37. The cautions carry over. Vectors from two different models cannot be compared, similarity scores have no universal threshold, and “similar” may mean “same topic, opposite claim”.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>One-hot vectors are long and all equally far apart; dense vectors are short and can express similarity.</li>
+    <li>An embedding table is a weight matrix, and taking row \(i\) equals multiplying by a one-hot vector.</li>
+    <li>Words used in similar contexts get similar vectors, because they have to make similar predictions.</li>
+    <li>Skip-gram scores real pairs high and random pairs low; without the random pairs all vectors collapse together.</li>
+    <li>Cosine similarity compares directions and ignores lengths.</li>
+    <li>Inside an LLM the table is trained with everything else, and is often shared with the output layer.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Two of these need a line of arithmetic. Do it on paper before you look at the options.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ------------------------------------------- skip-gram with negative sampling on [context, center, context] lines */
+  function SkipGram(lines, seed, k) {
+    var id = {}, words = [], pairs = [], cnt = [];
+    function idx(w) { if (id[w] == null) { id[w] = words.length; words.push(w); cnt.push(0); } return id[w]; }
+    lines.forEach(function (l) { var c = idx(l[1]); [l[0], l[2]].forEach(function (w) { var o = idx(w); cnt[o]++; pairs.push([c, o]); }); });
+    var p = cnt.map(function (c) { return Math.pow(c, 0.75); }), tot = VZ.sum(p), table = [];
+    p.forEach(function (v, i) { for (var q = 0; q < Math.round(v / tot * 2000); q++) table.push(i); });
+    var r = VZ.rng(seed), V = words.map(function () { return [r.normal() * 0.15, r.normal() * 0.15]; }), U = words.map(function () { return [0, 0]; });
+    var m = { id: id, words: words, V: V, seen: 0, loss: null, k: k };
+    m.vec = function (w) { return V[id[w]]; };
+    m.step = function (n, lr) {
+      var L = 0;
+      for (var t = 0; t < n; t++) {
+        var pr = pairs[r.int(pairs.length)], v = V[pr[0]], g0 = 0, g1 = 0;
+        for (var i = 0; i <= k; i++) {
+          var u = U[i ? table[r.int(table.length)] : pr[1]], y = i ? 0 : 1, q = VZ.sigmoid(v[0] * u[0] + v[1] * u[1]), e = q - y;
+          L -= Math.log(Math.max(1e-9, y ? q : 1 - q));
+          g0 += e * u[0]; g1 += e * u[1]; u[0] -= lr * e * v[0]; u[1] -= lr * e * v[1];
+        }
+        v[0] -= lr * g0; v[1] -= lr * g1;
+      }
+      m.seen += n; m.loss = m.loss == null ? L / n : m.loss + (L / n - m.loss) * Math.min(1, n / 2000);
+    };
+    return m;
+  }
+  var GROUPS = [
+    { name: 'animals', c: C.blue, w: ['cat', 'dog', 'horse', 'cow'], ctx: ['sleeps', 'runs', 'eats', 'barn'] },
+    { name: 'food', c: C.amber, w: ['bread', 'rice', 'soup', 'apple'], ctx: ['cooks', 'smells', 'tastes', 'kitchen'] },
+    { name: 'vehicles', c: C.green, w: ['car', 'bus', 'train', 'truck'], ctx: ['stops', 'drives', 'brakes', 'road'] }
+  ], NOUNS = [], colorOf = { chicken: C.ink }, groupOf = {};
+  GROUPS.forEach(function (g, gi) { g.w.forEach(function (w) { NOUNS.push(w); colorOf[w] = g.c; groupOf[w] = gi; }); }); NOUNS.push('chicken');
+  var LINES = (function () {
+    var r = VZ.rng(1), out = [];
+    for (var i = 0; i < 900; i++) {
+      var w = NOUNS[r.int(NOUNS.length)], g = w === 'chicken' ? r.int(2) : groupOf[w];
+      var c = function () { return r.pick(GROUPS[r() < 0.07 ? r.int(3) : g].ctx); };
+      out.push([c(), w, c()]);
+    }
+    return out;
+  })();
+  var TOTAL = 60000;
+  function lrAt(n) { return 0.06 * (1 - 0.85 * Math.min(1, n / TOTAL)); }
+  function advance(m, n) { while (n > 0 && m.seen < TOTAL) { var b = Math.min(n, 200); m.step(b, lrAt(m.seen)); n -= b; } }
+  function sims(m) {
+    var a = 0, na = 0, b = 0, nb = 0;
+    NOUNS.forEach(function (x, i) { NOUNS.forEach(function (y, j) { if (j <= i || x === 'chicken' || y === 'chicken') return; var s = VZ.cosine(m.vec(x), m.vec(y)); if (groupOf[x] === groupOf[y]) { a += s; na++; } else { b += s; nb++; } }); });
+    return { within: a / na, across: b / nb };
+  }
+
+  /* ---------------------------------------------------------------- figure 1: lookup = one-hot product */
+  (function () {
+    var toks = ['cat', 'dog', 'bread', 'rice', 'car', 'bus'], r = VZ.rng(5);
+    var E = toks.map(function () { return VZ.range(4).map(function () { return Math.round(r.normal() * 9) / 10; }); });
+    VZ.stage('#v-lookup', {
+      height: function (w) { return w < 640 ? 640 : 340; },
+      state: { step: 0, tok: 2 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The lookup: go to the row with the token’s number and copy it out. One memory read, no arithmetic.',
+          'Now the long way. Write the token as a one-hot vector: a 1 at its own position and 0 everywhere else.',
+          'Multiply every row of the table by its entry of the one-hot vector. Five rows become zero and one stays as it is.',
+          'Add up the columns. The zeros contribute nothing, so the sum is the row we looked up in step 1.'] },
+        { type: 'seg', key: 'tok', label: 'Token', options: toks.map(function (t, i) { return [i, t]; }) }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 640, i = st.tok, k = VZ.prog(s.stepT, 0.5, 0.05), hot = toks.map(function (_, j) { return j === i ? 1 : 0; });
+        var cw = narrow ? Math.min(52, (s.w - 28 - 74 - 50) / 4) : 52, ch = narrow ? 36 : 38, y0 = 56, xl = narrow ? 14 : Math.max(14, s.w / 2 - 400), tx = xl + 74 + 50;
+        VZ.text(ctx, 'Embedding table E  (6 × 4)', tx, 18, { size: 13, weight: 700 });
+        VZ.heatmap(ctx, E, { x: tx, y: y0 - 22, w: cw * 4, h: ch * 6 + 22 }, { scale: 'div', colLabels: ['d0', 'd1', 'd2', 'd3'], fmt: function (v) { return VZ.fmt(v, 1); }, hiRow: st.step === 0 ? i : null });
+        toks.forEach(function (t, j) { VZ.text(ctx, j + ' ' + t, xl, y0 + ch * (j + 0.5), { size: 12.5, mono: true, color: j === i ? C.ink : C.dim, weight: j === i ? 700 : 500 }); });
+        if (st.step >= 1) {
+          var a = st.step === 1 ? k : 1;
+          VZ.text(ctx, 'one-hot', xl + 74 + 20, y0 - 12, { size: 12, color: C.amber, align: 'center', alpha: a });
+          hot.forEach(function (h, j) { VZ.rrect(ctx, xl + 77, y0 + j * ch + 2, 34, ch - 4, 5, { fill: h ? C.amber : C.panel, alpha: a }); VZ.text(ctx, String(h), xl + 94, y0 + (j + 0.5) * ch, { size: 13, mono: true, align: 'center', color: h ? '#0E1320' : C.dim, alpha: a }); });
+        }
+        var px = narrow ? tx : tx + cw * 4 + 90, py = narrow ? y0 + ch * 6 + 48 : y0, out = E[i];
+        if (st.step >= 2) {
+          VZ.text(ctx, 'Each row × its one-hot entry', px, py - (narrow ? 20 : 38), { size: 13, weight: 700, alpha: st.step === 2 ? k : 1 });
+          var M = E.map(function (row, j) { return row.map(function (v) { return v * hot[j]; }); }), ph = narrow ? 28 : 34;
+          VZ.heatmap(ctx, M, { x: px, y: py, w: cw * 4, h: ph * 6 }, { scale: 'div', fmt: function (v) { return v === 0 ? '0' : VZ.fmt(v, 1); }, alpha: function () { return st.step === 2 ? k : 1; } });
+          if (st.step === 3) {
+            var sy = py + ph * 6 + 12;
+            VZ.line(ctx, px, sy - 6, px + cw * 4, sy - 6, { color: C.axis, width: 1.5, alpha: k });
+            VZ.text(ctx, 'sum', px - 10, sy + 17, { size: 12.5, color: C.green, align: 'right', alpha: k });
+            VZ.heatmap(ctx, [out], { x: px, y: sy, w: cw * 4, h: 34 }, { scale: 'div', fmt: function (v) { return VZ.fmt(v, 1); }, alpha: function () { return k; } });
+            VZ.rrect(ctx, px, sy, cw * 4, 34, 6, { stroke: C.green, width: 2, alpha: k });
+          }
+        } else if (st.step === 0) {
+          VZ.text(ctx, 'E[' + i + '], the vector for “' + toks[i] + '”', px, py - (narrow ? 20 : 38), { size: 13, weight: 700, color: C.green });
+          var ry = narrow ? py : VZ.lerp(y0 + i * ch, y0 + i * ch, k);
+          VZ.arrow(ctx, narrow ? px + cw * 2 : tx + cw * 4 + 10, narrow ? y0 + ch * 6 + 4 : ry + 18, narrow ? px + cw * 2 : px - 10, narrow ? py - 32 : ry + 18, { color: C.green, width: 2 });
+          VZ.heatmap(ctx, [out], { x: px, y: ry, w: cw * 4, h: 36 }, { scale: 'div', fmt: function (v) { return VZ.fmt(v, 1); } });
+          VZ.rrect(ctx, px, ry, cw * 4, 36, 6, { stroke: C.green, width: 2 });
+        } else VZ.wrap(ctx, 'The one-hot vector has as many entries as the table has rows: here 6, in a real model tens of thousands.', px, py, narrow ? cw * 4 : Math.min(260, s.w - px - 14), { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* a square-ish map of 2-D vectors, axes of equal scale, centered on the origin */
+  function mapPlot(ctx, box, lim) { var lx = lim, ly = lim, r = (box.w - 50) / (box.h - 34); if (r > 1) lx = lim * r; else ly = lim / r; return VZ.plot(ctx, box, { xmin: -lx, xmax: lx, ymin: -ly, ymax: ly }); }
+
+  /* ---------------------------------------------------------------- figure 2: training live */
+  (function () {
+    var m, lim = 0.6, hist, sm;
+    function reset(st) { m = SkipGram(LINES, st.seed, st.k); hist = []; lim = 0.6; sm = sims(m); }
+    function run(n) { advance(m, n); if (m.seen < TOTAL || !hist.length || hist[hist.length - 1][0] < TOTAL) hist.push([m.seen, m.loss]); sm = sims(m); }
+    VZ.stage('#v-train', {
+      height: function (w) { return w < 640 ? 640 : 430; },
+      animate: true, state: { k: 1, seed: 9 },
+      controls: [
+        { type: 'slider', key: 'k', label: 'Negatives per pair', min: 0, max: 8, step: 1, value: 1 },
+        { type: 'button', label: 'Restart', onClick: function (st, stage) { reset(st); if (!VZ.reduced) stage.play(); } },
+        { type: 'button', label: 'New random start', onClick: function (st, stage) { st.seed = st.seed % 10 + 1; reset(st); if (!VZ.reduced) stage.play(); } },
+        { type: 'button', label: 'Train 5,000 pairs', onClick: function () { run(5000); } }
+      ],
+      init: function (st) { reset(st); },
+      onChange: function (k, v, st, stage) { if (k === 'k') { reset(st); if (!VZ.reduced) stage.play(); } },
+      tick: function () { if (m.seen < TOTAL) run(m.seen < 6000 ? 40 : 120); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 640, box = narrow ? { x: 0, y: 44, w: s.w, h: 330 } : { x: 0, y: 30, w: s.w * 0.62, h: s.h - 34 };
+        var need = VZ.max(NOUNS.map(function (w) { var v = m.vec(w); return Math.max(Math.abs(v[0]), Math.abs(v[1])); })) * 1.25;
+        lim = Math.max(VZ.follow(lim, Math.max(0.6, need), s, 4), need * 0.85);   /* zoom out smoothly, but never leave a word outside the map */
+        var P = mapPlot(ctx, box, lim);
+        VZ.legend(ctx, GROUPS.map(function (g) { return { label: g.name, color: g.c }; }), 14, 16);
+        NOUNS.forEach(function (w) {
+          var v = m.vec(w), x = P.X(v[0]), y = P.Y(v[1]);
+          VZ.line(ctx, P.X(0), P.Y(0), x, y, { color: colorOf[w], width: 1, alpha: 0.35 });
+          VZ.circle(ctx, x, y, w === 'chicken' ? 6 : 5, { fill: colorOf[w], stroke: C.bg, width: 1 });
+        });
+        var cv = m.vec('chicken'), cx = P.X(cv[0]), cy = P.Y(cv[1]), fl = cx > P.x + P.w * 0.6;
+        VZ.label(ctx, 'chicken', cx + (fl ? -10 : 10), cy + (cy > P.y + P.h - 30 ? -16 : 16), { align: fl ? 'right' : 'left', size: 12 });
+        var px = narrow ? 14 : box.w + 14, pw = s.w - px - 14, py = narrow ? 394 : 30;
+        VZ.text(ctx, m.seen.toLocaleString('en-US') + ' of ' + TOTAL.toLocaleString('en-US') + ' pairs seen', px, py, { size: 13, weight: 700 });
+        VZ.text(ctx, 'Average cosine similarity', px, py + 30, { size: 12.5, color: C.dim });
+        [['same group', sm.within, C.green], ['different groups', sm.across, C.rose]].forEach(function (q, i) {
+          var y = py + 54 + i * 24; VZ.text(ctx, q[0], px, y, { size: 12.5, color: q[2] }); VZ.text(ctx, VZ.fmt(q[1], 2), px + 128, y, { size: 13, mono: true, weight: 700 });
+        });
+        VZ.text(ctx, 'Loss per pair (running average)', px, py + 112, { size: 12.5, color: C.dim });
+        var L = VZ.plot(ctx, { x: px - 10, y: py + 120, w: pw + 14, h: narrow ? 122 : s.h - py - 126 }, { xmin: 0, xmax: TOTAL, ymin: 0, ymax: Math.max(0.8, (st.k + 1) * 0.75), xticks: [0, TOTAL], xfmt: function (v) { return v ? '60k' : '0'; } });
+        if (hist.length) VZ.curve(ctx, L, hist.map(function (h) { return h[0]; }), hist.map(function (h) { return h[1]; }), { color: C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: neighbours */
+  (function () {
+    var before = SkipGram(LINES, 9, 1), after = SkipGram(LINES, 9, 1); advance(after, TOTAL);
+    VZ.stage('#v-neigh', {
+      height: function (w) { return w < 640 ? 630 : 400; },
+      state: { w: 'bread', when: 'after' },
+      controls: [
+        { type: 'select', key: 'w', label: 'Word', options: ['bread', 'chicken', 'cat', 'dog', 'horse', 'cow', 'rice', 'soup', 'apple', 'car', 'bus', 'train', 'truck'] },
+        { type: 'seg', key: 'when', label: 'Vectors', options: [['after', 'After training'], ['before', 'Before training']] }
+      ],
+      draw: function (ctx, s, st) {
+        var m = st.when === 'after' ? after : before, narrow = s.w < 640, a = m.vec(st.w);
+        var list = NOUNS.filter(function (w) { return w !== st.w; }).map(function (w) { return [w, VZ.cosine(a, m.vec(w))]; }).sort(function (x, y) { return y[1] - x[1]; });
+        var bw = narrow ? s.w - 28 : s.w * 0.45, by = 34, rh = narrow ? 21 : 29, lw = 66, vw = 46, half = (bw - lw - vw) / 2, zx = 14 + lw + half;
+        VZ.text(ctx, 'Cosine similarity to “' + st.w + '”', 14, 16, { size: 13, weight: 700 });
+        VZ.line(ctx, zx, by - 4, zx, by + rh * list.length, { color: C.axis, width: 1 });
+        list.forEach(function (q, i) {
+          var y = by + i * rh, L = Math.abs(q[1]) * half;
+          VZ.text(ctx, q[0], 14 + lw - 8, y + rh / 2, { size: 12, mono: true, align: 'right', color: colorOf[q[0]] });
+          VZ.rrect(ctx, q[1] >= 0 ? zx : zx - L, y + 3, Math.max(1.5, L), rh - 6, 3, { fill: colorOf[q[0]], alpha: 0.85 });
+          VZ.text(ctx, VZ.fmt(q[1], 2), 14 + bw, y + rh / 2, { size: 12, mono: true, align: 'right', color: C.dim });
+        });
+        var box = narrow ? { x: 0, y: 318, w: s.w, h: s.h - 322 } : { x: bw + 24, y: 30, w: s.w - bw - 28, h: s.h - 34 };
+        VZ.legend(ctx, GROUPS.map(function (g) { return { label: g.name, color: g.c }; }), narrow ? 14 : box.x + 38, box.y - (narrow ? 4 : 14));
+        var lim = VZ.max(NOUNS.map(function (w) { return Math.max(Math.abs(m.vec(w)[0]), Math.abs(m.vec(w)[1])); })) * 1.2, P = mapPlot(ctx, box, lim);
+        NOUNS.forEach(function (w) { if (w === st.w) return; var v = m.vec(w); VZ.arrow(ctx, P.X(0), P.Y(0), P.X(v[0]), P.Y(v[1]), { color: colorOf[w], width: 1.5, head: 7, alpha: 0.75 }); });
+        VZ.arrow(ctx, P.X(0), P.Y(0), P.X(a[0]), P.Y(a[1]), { color: C.white, width: 3, head: 11 });
+        var right = P.X(a[0]) > P.x + P.w * 0.6, ay = P.Y(a[1]);
+        VZ.label(ctx, st.w, P.X(a[0]) + (right ? -8 : 8), VZ.clamp(ay + (a[1] > 0 ? -14 : 14), P.y + 14, P.y + P.h - 14), { size: 12.5, align: right ? 'right' : 'left' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: analogy */
+  (function () {
+    var Q = { king: ['he', 'palace'], queen: ['she', 'palace'], man: ['he', 'street'], woman: ['she', 'street'] }, X = { he: ['he', 'his'], she: ['she', 'her'], palace: ['crown', 'throne'], street: ['street', 'market'] }, W = ['king', 'queen', 'man', 'woman'], m, show = null;
+    function train(st) {
+      var r = VZ.rng(2), ks = Object.keys(X), lines = [];
+      for (var i = 0; i < 1000; i++) {
+        var w = r.pick(W), street = w === 'queen' && r() < st.amb, c = function (k) { return r.pick(X[r() < 0.2 ? r.pick(ks) : k]); };
+        lines.push(street ? [c('street'), w, c('street')] : [c(Q[w][0]), w, c(Q[w][1])]);
+      }
+      m = SkipGram(lines, st.seed, 1); for (i = 0; i < 80; i++) m.step(500, 0.04 * (1 - i / 90));
+    }
+    VZ.stage('#v-analogy', {
+      height: function (w) { return w < 620 ? 480 : 420; },
+      state: { amb: 0, seed: 1 },
+      controls: [
+        { type: 'slider', key: 'amb', label: 'Lines about “Queen Street”', min: 0, max: 0.9, step: 0.1, value: 0, fmt: function (v) { return Math.round(v * 100) + '%'; } },
+        { type: 'button', label: 'New random start', onClick: function (st) { st.seed = st.seed % 6 + 1; train(st); } }
+      ],
+      init: function (st) { train(st); },
+      onChange: function (k, v, st) { train(st); },
+      draw: function (ctx, s) {
+        var narrow = s.w < 620, tgt = {}; W.forEach(function (w) { tgt[w] = m.vec(w); });
+        if (!show) { show = {}; W.forEach(function (w) { show[w] = tgt[w].slice(); }); }
+        W.forEach(function (w) { show[w][0] = VZ.follow(show[w][0], tgt[w][0], s, 7); show[w][1] = VZ.follow(show[w][1], tgt[w][1], s, 7); });
+        var g = show, t = VZ.add(VZ.sub(g.king, g.man), g.woman), all = W.map(function (w) { return g[w]; }).concat([t]);
+        var lim = VZ.max(all.map(function (v) { return Math.max(Math.abs(v[0]), Math.abs(v[1])); })) * (narrow ? 1.65 : 1.3), top = narrow ? 66 : 44, P = mapPlot(ctx, { x: 0, y: top, w: s.w, h: s.h - top - 4 }, lim);
+        var px = function (v) { return P.X(v[0]); }, py = function (v) { return P.Y(v[1]); };
+        VZ.arrow(ctx, px(g.man), py(g.man), px(g.king), py(g.king), { color: C.amber, width: 2.5 });
+        VZ.arrow(ctx, px(g.woman), py(g.woman), px(t), py(t), { color: C.amber, width: 2.5, dash: [6, 5] });
+        VZ.line(ctx, px(g.man), py(g.man), px(g.woman), py(g.woman), { color: C.faint, width: 1.5 });
+        VZ.line(ctx, px(t), py(t), px(g.queen), py(g.queen), { color: C.rose, width: 2, dash: [3, 4] });
+        var tx = px(t), ty = py(t); VZ.line(ctx, tx - 7, ty - 7, tx + 7, ty + 7, { color: C.white, width: 3 }); VZ.line(ctx, tx - 7, ty + 7, tx + 7, ty - 7, { color: C.white, width: 3 });
+        var cx = VZ.mean(W.map(function (w) { return g[w][0]; })), cy = VZ.mean(W.map(function (w) { return g[w][1]; }));
+        W.forEach(function (w) {
+          var x = px(g[w]), y = py(g[w]), dx = x - P.X(cx), dy = y - P.Y(cy), n = Math.hypot(dx, dy) || 1, col = w === 'queen' ? C.green : C.blue;
+          VZ.circle(ctx, x, y, 7, { fill: col }); if (w === 'queen' && Math.hypot(x - px(g.woman), y - py(g.woman)) < 60) { dx = 0; n = 1; dy = y > py(t) ? 1.2 : -1.2; }
+          VZ.label(ctx, w, VZ.clamp(x + dx / n * 46, P.x + 34, P.x + P.w - 34), VZ.clamp(y + dy / n * 24, P.y + 14, P.y + P.h - 14), { align: 'center', size: 13, color: col });
+        });
+        var T = VZ.add(VZ.sub(tgt.king, tgt.man), tgt.woman), miss = VZ.norm(VZ.sub(T, tgt.queen)), side = VZ.norm(VZ.sub(tgt.king, tgt.man));
+        VZ.text(ctx, 'king − man + woman misses “queen” by ' + VZ.fmt(miss, 2), 14, 16, { size: narrow ? 12.5 : 13, weight: 700 });
+        VZ.text(ctx, 'for scale, the step man → king has length ' + VZ.fmt(side, 2), narrow ? 14 : 330, narrow ? 38 : 16, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A model has a vocabulary of 1,000 tokens and embeddings of size 64. A batch contains 32 token numbers. What is the shape of the table, and what comes out of the lookup?',
+      options: ['Table 64 × 1,000, output 32 × 1,000', 'Table 1,000 × 64, output 1,000 × 64', 'Table 1,000 × 64, output 32 × 64', 'Table 32 × 64, output 32 × 64'],
+      answer: 2, why: 'There is one row per token in the vocabulary and one column per embedding dimension. The lookup takes one row for each of the 32 token numbers. See “The embedding table is a lookup”.' },
+    { q: 'What is the cosine similarity of \\([1, 0]\\) and \\([5, 5]\\)?',
+      options: ['About 0.71', '5', '1', '0'],
+      answer: 0, why: 'The dot product is 5 and the lengths are 1 and \\(\\sqrt{50} \\approx 7.07\\), so the cosine is \\(5 / 7.07 \\approx 0.71\\), the cosine of 45 degrees. The length of the second vector does not matter. See “Cosine similarity and nearest neighbors”.' },
+    { q: 'You train skip-gram with zero negatives. The loss drops almost to 0. What have you got?',
+      options: ['Excellent vectors, since the loss is low', 'Vectors that mostly point the same way, because nothing ever pushed any pair apart', 'One-hot vectors', 'Random vectors, because nothing was updated'],
+      answer: 1, why: 'With only real pairs in the loss, every update raises a score. Making all vectors long and similar satisfies that completely. The negatives supply the opposing push. See “What the negatives are for”.' },
+    { q: 'In a well-trained embedding, “love” and “hate” turn out to be near neighbors. What is the best explanation?',
+      options: ['The training failed', 'The vectors have too few dimensions', 'Cosine similarity ignores the sign', 'They appear in similar contexts, and the vectors record usage'],
+      answer: 3, why: 'You can swap the two words in most sentences and the sentence remains normal. Similar contexts give similar vectors, even for opposites. See “What the space encodes”.' },
+    { q: 'During one training step, the batch contains only tokens 3 and 8. The table is used only for input. Which rows of the embedding table get a gradient that is not zero?',
+      options: ['All rows, since the table is one matrix', 'Rows 3 and 8 only', 'Every row except 3 and 8', 'None, because a lookup cannot be differentiated'],
+      answer: 1, why: 'Seen as a one-hot product, every other row is multiplied by 0, so it has no effect on the loss. That is why rare tokens are learned slowly. See “The embedding table is a lookup”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 48 · Frontiers and choosing a problem · Token by Token</title>
+<meta name="description" content="Open problems in language models stated plainly, from continual learning to long-horizon agents, and a practical method for choosing a question small enough to answer in four weeks.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r48">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Frontiers and choosing a problem</h1>
+  <p class="lede">You now know enough to see where the known part of the map ends. This week looks over that edge, and then turns to a skill that is rarely taught: picking one question small enough to answer and good enough to be worth it.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>For most of the year somebody had already solved the problem you were working on. The notebooks had solutions. The capstone, weeks 49 to 52, does not. This week prepares you for it in two halves. The first describes seven problems that are open as far as this course knows, without predicting when or whether they will be solved. The second is a method for getting from “this interests me” to a one-page plan.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Demonstrate catastrophic forgetting, and explain why replay helps and what it costs.</li>
+    <li>State seven open problems, each with the reason why it is hard.</li>
+    <li>Compare learners by the number of examples they need, and count what a head start had already seen.</li>
+    <li>Judge a project idea by importance, tractability, neglectedness and personal fit.</li>
+    <li>Cut a question down to four weeks, with rules for stopping written in advance.</li>
+    <li>Write a one-page proposal that a critical reader can disagree with.</li>
+  </ul>
+</section>
+
+<section id="continual">
+  <h2>Continual learning and memory</h2>
+  <p>People learn all the time. A language model learns during training, and then its weights are frozen. Whatever it picks up in a conversation is gone when the context ends. Why not keep training it on whatever comes along? Week 28 gave the short answer: training on new material damages the old. This is <span class="term">catastrophic forgetting</span>, and you can watch it happen.</p>
+
+  <figure class="viz" id="v-forget">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Learning B, losing A.</strong> A small network with 24 hidden units is trained live in this page: 150 steps on task A (the points on the left), then 150 steps on task B (the points on the right). The two rules are exact opposites, chosen to make the interference strong. The background shows the network’s current answers; the plot tracks accuracy on the points of both tasks. With replay on, each step on B also includes a few stored points from A, drawn with white rings.</figcaption>
+  </figure>
+
+  <p>Without replay, the curve for A drops soon after the switch. Nothing in the training signal for B says “keep what you know”, and the weights that held A are used for B. Look at the left half of the picture: the colors there change although no point on the left is being trained. Now switch replay on. A dozen stored points are enough to keep most of the left side in place.</p>
+  <p>This is <span class="term">replay</span>: mix some old examples into the new training. It is simple and hard to beat. Why is the problem still open, then? Because at the scale of a language model you may no longer have the old data, or may not be allowed to keep it, or cannot afford to replay enough to cover everything the model knows. The main alternatives each give something up. A penalty for moving away from the old weights protects the old task by making the new one harder to learn. Adding fresh weights for each task (week 30) avoids interference, and leaves you with the question of which to use when.</p>
+  <h3>Memory outside the weights</h3>
+  <p>A second route leaves the weights alone and stores new facts in a searchable <span class="term">external memory</span>, as in weeks 37 to 39. Nothing is forgotten, entries can be corrected or deleted, and you can see what was used. But looking a fact up is not the same as having learned from it. A person who works with a topic for a month changes how they think about it, and a database entry does not do that. What to store, when to consult it, when to discard it and what deserves to be turned into weights are open questions.</p>
+</section>
+
+<section id="efficiency">
+  <h2>Learning from less</h2>
+  <p>A child hears far fewer words by the age of ten than a large language model is trained on, by a factor of a thousand or more on common estimates. The comparison is not quite fair: children also see, touch and act, and evolution has done some work in advance. Still, it suggests that far better <span class="term">sample efficiency</span>, meaning less data for the same skill, is possible.</p>
+  <p>What makes a learner efficient is mostly what it already assumes or knows. In the figure, a classifier has to discover which of its inputs matter. A second one is told.</p>
+
+  <figure class="viz" id="v-samples">
+    <div class="viz-stage"></div>
+    <figcaption><strong>What prior knowledge is worth.</strong> Test accuracy of a linear classifier against the number of training examples, fitted live and averaged over 30 random draws. The label depends on two inputs and some noise. One learner sees those two hidden among irrelevant inputs, the other sees only the two that matter. Change the number of irrelevant inputs and the target accuracy, and read the horizontal gap.</figcaption>
+  </figure>
+
+  <p>Read the gap <em>horizontally</em>: how many examples does each learner need for the same accuracy? With 30 irrelevant inputs, the uninformed learner needs many times as many. With enough data they meet. Knowledge and data can replace each other, and pretraining is a way of buying the knowledge in advance. In the notebook, a network that has practiced on six related tasks reaches 75 percent with about 70 examples, where a fresh one needs about 370. An honest comparison must also mention the 24,000 labels used for that practice.</p>
+  <p>The open question is how to go further: which built-in structure, which choice of data, or which way of generating practice material lets a model get more from each example.</p>
+</section>
+
+<section id="open">
+  <h2>Five more open problems</h2>
+  <h3>Reliable agents over long horizons</h3>
+  <p>Week 39 showed the arithmetic. If each step succeeds with probability 0.95, then 50 steps in a row succeed with probability \(0.95^{50} \approx 0.08\). Making each step better helps. So does noticing mistakes: in the notebook, an agent that catches 80 percent of its errors and retries does about as well at 95 percent per step as a careless one at 99 percent. How to notice an error reliably, when the only judge available is a model much like the one that made it, is unsolved. So is training for tasks where feedback arrives after hours of work, the credit assignment problem of week 45 at its worst.</p>
+  <h3>Evaluation that keeps up</h3>
+  <p>Benchmarks wear out. Their questions leak into training data, scores reach the ceiling, and the number stops meaning what it once meant (week 27). For open-ended work there is often no answer key at all, and the graders are other models with their own biases. How do you measure a skill that the evaluator does not have?</p>
+  <h3>Interpretability at scale</h3>
+  <p>Research weeks 42 and 43 explained small mechanisms completely. A large model contains an unknown number of them, interacting. It is unclear how far explanations of parts add up to an explanation of the whole, and even how to score one explanation against another.</p>
+  <h3>Efficiency</h3>
+  <p>Attention still compares every pair of tokens unless you approximate (week 35). Much of the energy goes into moving numbers, and less into computing with them. A model spends similar effort on “the” and on the hardest token of a proof, unless it is taught to do otherwise. Each of these has partial answers, and each answer has a price.</p>
+  <h3>Knowing what it does not know</h3>
+  <p>A model can state a false claim as fluently as a true one. Getting its expressed confidence to match its real accuracy, on questions unlike those it was tuned on, remains difficult. It connects to everything above: an agent that knew when it was unsure could stop and ask.</p>
+  <div class="callout warn">
+    <span class="callout-title">Reading about the frontier</span>
+    <p>This list will age. When you read that one of these problems has been solved, ask what research week 41 taught you: compared with which baseline, on which data, with how many seeds, and does it hold when somebody else tries?</p>
+  </div>
+</section>
+
+<section id="choosing">
+  <h2>How to choose</h2>
+  <p>An open problem from a list is not yet a project. “Solve continual learning” cannot be started on a Monday morning. Four questions help you compare ideas.</p>
+  <table>
+    <thead><tr><th>Question</th><th>What to ask</th><th>Warning sign</th></tr></thead>
+    <tbody>
+      <tr><td>Importance</td><td>If I knew the answer, who would do something differently?</td><td>You can only say that it would be interesting</td></tr>
+      <tr><td>Tractability</td><td>Can I describe the first experiment, and run it this week?</td><td>Step one is “collect a large dataset” or “train a large model”</td></tr>
+      <tr><td>Neglectedness</td><td>Who else is working on it, and what can I do that they are not doing?</td><td>Three well-funded groups published on it last month</td></tr>
+      <tr><td>Personal fit</td><td>Do I have the skill, the patience and the curiosity for this one?</td><td>You are choosing it because it sounds impressive</td></tr>
+    </tbody>
+  </table>
+  <p>No idea scores full marks. For a first project, give tractability the largest weight: a finished answer to a small question teaches you more than half of an answer to a big one. Neglected corners are easy to find near well-known results. Take a famous finding and ask whether it survives in a different setting, how small a model still shows it, or whether the simplest baseline was tuned as carefully as the new method.</p>
+  <h3>Cutting it down</h3>
+  <p>Take an idea and shrink it until the first result fits in three days. “How do language models forget?” becomes “When a 2-million-parameter model trained on stories is fine-tuned on recipes, how much of its loss on stories can be recovered by replaying 1 percent of the stories?” Every cut names something: <strong>one</strong> model size, <strong>one</strong> dataset pair, <strong>one</strong> intervention, <strong>one</strong> number. The large question is still there as the motivation, and your answer is a small and solid piece of it.</p>
+  <p>Then make it <span class="term">falsifiable</span>: write it so that a possible result would prove you wrong. “Replay helps” is hard to refute. “Replaying 1 percent recovers at least half of the lost accuracy” can fail, and that is what makes it worth testing.</p>
+
+  <figure class="viz" id="v-scope">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A scoping aid.</strong> This is a heuristic and no more. The size of a project is the larger of two loads: work weeks times 1.5 (plans are optimistic) divided by the 4 available, and compute hours divided by 200 (say, what one machine can give you). Its worth is the chance of success plus, for the remaining chance, the share you would still learn from failure. Move the sliders for an idea of your own.</figcaption>
+  </figure>
+
+  <p>Lower the chance of success to 30 percent and then raise “learned if it fails”. A risky project is fine when a negative result would also tell people something. If you would learn nothing unless it works, look for another version of the question.</p>
+</section>
+
+<section id="plan">
+  <h2>Four weeks, and when to stop</h2>
+  <p>Plans fail in a predictable way: the main experiment grows, and the controls and the writing are squeezed into the last weekend. Fix the shares in advance.</p>
+
+  <figure class="viz" id="v-plan">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Plan builder.</strong> Set your weekly hours and how the total is divided; whatever is left becomes slack. The bars are laid end to end over four weeks, diamonds mark what must exist at that point, and the red flags mark decisions fixed in advance. The messages below point out plans that usually go wrong. They are rules of thumb.</figcaption>
+  </figure>
+
+  <p>Set the main experiment to 60 percent and see what happens to the rest. Then look at the two flags. A <span class="term">stop rule</span> is a decision made while you are still calm: “If the baseline does not reproduce by the end of week 1, I switch to the smaller dataset.” “If the effect is smaller than the spread between seeds by the middle of week 3, I stop looking for it and write up a negative result.” Without such rules you will be tempted to try one more thing, every day, until the time is gone.</p>
+</section>
+
+<section id="proposal">
+  <h2>The one-page proposal</h2>
+  <p>A proposal makes your thinking visible early enough for others to correct it. One page is enough for this list:</p>
+  <ol>
+    <li><strong>Question.</strong> One sentence with a question mark. Could the answer be no?</li>
+    <li><strong>Why now, and why it matters.</strong> What has been done, what is missing, and who cares about the answer.</li>
+    <li><strong>Method.</strong> The smallest experiment that could prove you wrong.</li>
+    <li><strong>Baseline.</strong> The simple approach you have to beat, tuned with the same care as yours.</li>
+    <li><strong>Evaluation.</strong> The metric, the test data, the number of seeds and the rule by which you will decide.</li>
+    <li><strong>Risks.</strong> The two likeliest ways this fails, with a response to each, and your stop rules.</li>
+    <li><strong>Timeline.</strong> One deliverable per week.</li>
+    <li><strong>Compute.</strong> Configurations times seeds times hours per run, times 1.5 for the runs you will repeat.</li>
+  </ol>
+  <p>Work the last one out now. Six configurations, three seeds and two hours each make 36 hours, or 54 with the allowance. Six configurations, five seeds and <em>twelve</em> hours make 540. Most projects that die in week 3 could have been saved by this multiplication.</p>
+  <h3>Getting feedback</h3>
+  <p>Show the page to someone before you write any code. Do not ask “what do you think?”. Ask for something specific: “What result would you find unconvincing?”, “Which baseline am I missing?”, “What would you cut?”. If you know no one in the field, explain the plan to a friend outside it. The places where you get vague are the weak points.</p>
+  <h3>A basic ethics check</h3>
+  <p>Before you start, answer four questions in writing. Whose data is this, and did they agree to this use? Who could be harmed by the result, or by its misuse? Will people take part, as raters or test subjects, and does your institution require a review? What will you not release, and why? For most small projects this takes ten minutes. For a few it changes the project, and it is far better to find that out now.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Forgetting means that the network is too small.”</strong> The network in the figure can hold both tasks, as the replay run shows. It forgets because nothing in the new training protects the old skill.</li>
+    <li><strong>“A long context window solves continual learning.”</strong> It lets a model consult more text at once. When the context ends nothing has been learned, and the cost is paid again each time.</li>
+    <li><strong>“Good researchers work on the biggest problems.”</strong> They work on parts of big problems that can be finished. The size of the motivation and the size of the experiment are separate choices.</li>
+    <li><strong>“A negative result is a failed project.”</strong> A fair test of a plausible idea, reported with its conditions, saves others the time. A project fails when the experiment could not have told you anything either way.</li>
+    <li><strong>“A stop rule means giving up early.”</strong> It moves the decision to a time when you can judge it better. You may still continue, but you have to say why.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Taste, the sense for which questions are worth asking, is trained like any other skill: by making predictions and checking them. Keep a list of ideas. For each one, note how likely you think it is to work and why. When you read a paper, guess the result before you reach the table. After a year your guesses will be better, and you will know in which areas they are not.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The same page works for product experiments. “Importance” becomes the size of the problem for users, and “learned if it fails” becomes the value of the option you can rule out. The part most often missing in companies is the stop rule. Agree with your manager, before the project starts, on the result that will end it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Networks forget old tasks when nothing in the new training protects them; replay helps, and its limits at scale keep the problem open.</li>
+    <li>Sample efficiency is the horizontal distance between learning curves, and it comes mostly from what a learner already knows.</li>
+    <li>Long tasks need both fewer errors and better detection of the errors that happen.</li>
+    <li>Choose by importance, tractability, neglectedness and fit, and give tractability extra weight the first time.</li>
+    <li>Shrink the question until the first result fits in three days, and phrase it so that it could turn out false.</li>
+    <li>Write down the baseline, the decision rule and the stop rules before you see any results.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>After this one, open the practice notebook and take one vague idea all the way to a verdict. The capstone starts next week.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: catastrophic forgetting, trained live */
+  (function () {
+    var H = 24, NP = 60, PER = 150, G = 36, KEEP = 12, sim, tasks = [[], []], X0 = -2.4, X1 = 2.4, Y0 = -1.3, Y1 = 1.3;
+    (function () { var r = VZ.rng(3); for (var t = 0; t < 2; t++) for (var i = 0; i < NP; i++) { var y = (r() * 2 - 1) * 1.05; if (Math.abs(y) < 0.12) y = y < 0 ? -0.12 : 0.12; tasks[t].push({ x: [(t ? 1.25 : -1.25) + (r() * 2 - 1) * 0.85, y], y: (y > 0) === (t === 0) ? 1 : 0 }); } })();
+    var h = new Float64Array(H);
+    function fwd(p, x) { var z = p[4 * H]; for (var j = 0; j < H; j++) { h[j] = Math.tanh(p[3 * j] * x[0] + p[3 * j + 1] * x[1] + p[3 * j + 2]); z += p[3 * H + j] * h[j]; } return z; }
+    function acc(p, t) { var k = 0; tasks[t].forEach(function (q) { if ((fwd(p, q.x) > 0 ? 1 : 0) === q.y) k++; }); return k / NP; }
+    function paintMap() { sim.map = []; for (var a = 0; a < G; a++) for (var b = 0; b < G / 2; b++) { var q = VZ.sigmoid(fwd(sim.p, [X0 + (X1 - X0) * (a + 0.5) / G, Y0 + (Y1 - Y0) * (b + 0.5) / (G / 2)])); sim.map.push(q > 0.5 ? VZ.mix(C.bg, C.amber, 0.05 + 0.5 * (q - 0.5)) : VZ.mix(C.bg, C.blue, 0.05 + 0.5 * (0.5 - q))); } }
+    function reset() { var r = VZ.rng(17), n = 4 * H + 1, p = new Float64Array(n), j; for (j = 0; j < H; j++) { p[3 * j] = 1.2 * r.normal(); p[3 * j + 1] = 1.2 * r.normal(); p[3 * j + 2] = r.normal(); p[3 * H + j] = 0.2 * r.normal(); } sim = { p: p, m: new Float64Array(n), v: new Float64Array(n), s: 0, a: [acc(p, 0)], b: [acc(p, 1)], clock: 0 }; paintMap(); }
+    function step(st) {
+      if (sim.s >= 2 * PER) return; var second = sim.s >= PER, p = sim.p, g = new Float64Array(p.length), set = second ? tasks[1] : tasks[0];
+      function add(q, w) { var e = (VZ.sigmoid(fwd(p, q.x)) - q.y) * w; g[4 * H] += e; for (var j = 0; j < H; j++) { g[3 * H + j] += e * h[j]; var b = e * p[3 * H + j] * (1 - h[j] * h[j]); g[3 * j] += b * q.x[0]; g[3 * j + 1] += b * q.x[1]; g[3 * j + 2] += b; } }
+      set.forEach(function (q) { add(q, 1 / NP); }); if (second && st.replay) tasks[0].slice(0, KEEP).forEach(function (q) { add(q, 1 / KEEP); });
+      sim.s++; for (var j = 0; j < p.length; j++) { sim.m[j] = 0.9 * sim.m[j] + 0.1 * g[j]; sim.v[j] = 0.999 * sim.v[j] + 0.001 * g[j] * g[j]; p[j] -= 0.04 * (sim.m[j] / (1 - Math.pow(0.9, sim.s))) / (Math.sqrt(sim.v[j] / (1 - Math.pow(0.999, sim.s))) + 1e-8); }
+      sim.a.push(acc(p, 0)); sim.b.push(acc(p, 1));
+    }
+    VZ.stage('#v-forget', {
+      height: function (w) { return w < 620 ? 470 : 390; },
+      state: { replay: false }, animate: true,
+      controls: [
+        { type: 'toggle', key: 'replay', label: 'Replay ' + KEEP + ' stored points of A' },
+        { type: 'button', label: 'Restart', onClick: function (st, stage) { reset(); stage.play(); } },
+        { type: 'button', label: 'Skip to the end', onClick: function (st) { while (sim.s < 2 * PER) step(st); paintMap(); } }
+      ],
+      init: reset,
+      onChange: function (k, v, st, stage) { reset(); stage.play(); },
+      tick: function (s, st) { sim.clock += s.dt * 40; var k = 0; while (sim.clock >= 1 && k < 4) { step(st); sim.clock -= 1; k++; } if (sim.clock > 4) sim.clock = 0; if (k) paintMap(); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, bw = narrow ? s.w - 20 : s.w * 0.52, box = { x: 10, y: 34, w: bw, h: narrow ? 180 : 290 }, second = sim.s >= PER, done = sim.s >= 2 * PER;
+        VZ.text(ctx, done ? 'Finished: 150 steps on A, then 150 on B' : 'Step ' + sim.s + ': training on task ' + (second ? 'B' : 'A') + (second && st.replay ? ' with replay' : ''), 10, 16, { size: 13, weight: 600, color: C.ink });
+        var P = VZ.plot(ctx, box, { xmin: X0, xmax: X1, ymin: Y0, ymax: Y1, bare: true }), cw = box.w / G, ch = box.h / (G / 2);
+        for (var a = 0; a < G; a++) for (var b = 0; b < G / 2; b++) { ctx.fillStyle = sim.map[a * G / 2 + b]; ctx.fillRect(box.x + a * cw, box.y + box.h - (b + 1) * ch, cw + 0.6, ch + 0.6); }
+        VZ.line(ctx, P.X(0), box.y, P.X(0), box.y + box.h, { color: C.axis, dash: [4, 4] });
+        tasks.forEach(function (set, t) { var act = done || (t === 1) === second; set.forEach(function (q, i) { var kept = t === 0 && second && st.replay && i < KEEP; VZ.circle(ctx, P.X(q.x[0]), P.Y(q.x[1]), kept ? 5 : 3.5, { fill: q.y ? C.amber : C.blue, stroke: kept ? C.white : null, width: 2, alpha: act || kept ? 1 : 0.4 }); }); });
+        VZ.text(ctx, 'task A', P.X(-1.2), box.y + box.h + 14, { size: 12, color: C.green, align: 'center', weight: 600 }); VZ.text(ctx, 'task B', P.X(1.2), box.y + box.h + 14, { size: 12, color: C.violet, align: 'center', weight: 600 });
+        var R = narrow ? { x: 4, y: 254, w: s.w - 10, h: s.h - 258 } : { x: s.w * 0.55, y: 54, w: s.w * 0.45 - 8, h: s.h - 62 }, n = sim.a.length;
+        VZ.text(ctx, 'A ' + Math.round(100 * sim.a[n - 1]) + '%', R.x + 54, R.y - 10, { size: 13, weight: 700, color: C.green }); VZ.text(ctx, 'B ' + Math.round(100 * sim.b[n - 1]) + '%', R.x + 124, R.y - 10, { size: 13, weight: 700, color: C.violet });
+        var Q = VZ.plot(ctx, R, { xmin: 0, xmax: 2 * PER, ymin: 0, ymax: 1.05, xlabel: 'training step', ylabel: 'accuracy', xticks: [0, 75, 150, 225, 300], yticks: [0, 0.5, 1] }), xs = VZ.range(n);
+        VZ.line(ctx, Q.X(PER), Q.y, Q.X(PER), Q.y + Q.h, { color: C.dim, dash: [5, 4] });
+        VZ.curve(ctx, Q, xs, sim.b, { color: C.violet, width: 2.5 }); VZ.curve(ctx, Q, xs, sim.a, { color: C.green, width: 2.5 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: sample efficiency */
+  (function () {
+    var NS = [4, 8, 16, 32, 64, 128, 256, 512], R = 30, FL = 0.1, res = null, lg = function (v) { return Math.log(v) / Math.LN2; };
+    function solve(A, b) { var n = b.length, L = VZ.zeros(n, n), i, j, k, s; for (i = 0; i < n; i++) for (j = 0; j <= i; j++) { s = A[i][j]; for (k = 0; k < j; k++) s -= L[i][k] * L[j][k]; if (i === j) L[i][i] = Math.sqrt(Math.max(s, 1e-12)); else L[i][j] = s / L[j][j]; } var y = [], x = new Array(n); for (i = 0; i < n; i++) { s = b[i]; for (k = 0; k < i; k++) s -= L[i][k] * y[k]; y.push(s / L[i][i]); } for (i = n - 1; i >= 0; i--) { s = y[i]; for (k = i + 1; k < n; k++) s -= L[k][i] * x[k]; x[i] = s / L[i][i]; } return x; }
+    /* label = sign(x1 + x2), flipped with probability 0.1. For a linear rule w and inputs with unit spread the exact
+       share of points on the right side is 1 - angle / pi, so test accuracy needs no test set. */
+    function accOf(w) { var c = (w[0] + w[1]) / (Math.SQRT2 * (VZ.norm(w) || 1)), right = 1 - Math.acos(VZ.clamp(c, -1, 1)) / Math.PI; return right * (1 - FL) + (1 - right) * FL; }
+    function run(st) {
+      var d = 2 + st.extra, top = NS[NS.length - 1], all = NS.map(function () { return 0; }), few = all.slice();
+      for (var t = 0; t < R; t++) {
+        var r = VZ.rng(1000 + t), Gm = VZ.zeros(d, d), v = VZ.range(d).map(function () { return 0; }), k = 0;
+        for (var i = 1; i <= top; i++) {
+          var x = [], a, b; for (a = 0; a < 62; a++) { var z = r.normal(); if (a < d) x.push(z); } var y = (x[0] + x[1] > 0 ? 1 : -1) * (r() < FL ? -1 : 1);
+          for (a = 0; a < d; a++) { v[a] += x[a] * y; for (b = 0; b <= a; b++) Gm[a][b] += x[a] * x[b]; }
+          if (i === NS[k]) { var M = Gm.map(function (row, p) { return row.map(function (q, c) { return q + (p === c ? 1 : 0); }); }); all[k] += accOf(solve(M, v)) / R; few[k] += accOf(solve([[M[0][0]], [M[1][0], M[1][1]]], [v[0], v[1]])) / R; k++; }
+        }
+      }
+      res = { all: all, few: few };
+    }
+    function need(c, t) { for (var i = 0; i < c.length; i++) if (c[i] >= t) { if (!i) return NS[0]; return Math.pow(2, lg(NS[i - 1]) + (t - c[i - 1]) / (c[i] - c[i - 1])); } return Infinity; }
+    VZ.stage('#v-samples', {
+      height: function (w) { return w < 620 ? 420 : 410; },
+      state: { extra: 30, target: 0.8 },
+      controls: [
+        { type: 'slider', key: 'extra', label: 'Irrelevant inputs', min: 0, max: 60, step: 5, value: 30 },
+        { type: 'slider', key: 'target', label: 'Target accuracy', min: 0.7, max: 0.88, step: 0.01, value: 0.8, fmt: function (v) { return Math.round(100 * v) + '%'; } }
+      ],
+      init: run, onChange: function (k, v, st) { if (k === 'extra') run(st); },
+      draw: function (ctx, s, st) {
+        var a = need(res.all, st.target), f = need(res.few, st.target), nm = function (v) { return v === Infinity ? 'more than 512' : v <= 4 ? '4 or fewer' : 'about ' + Math.round(v); };
+        var tx = s.w < 620 ? 14 : 56; VZ.text(ctx, 'Must find the useful 2: ' + nm(a) + ' examples', tx, 16, { size: 12.5, weight: 600, color: C.rose });
+        VZ.text(ctx, 'Told which 2 matter: ' + nm(f) + ' examples', tx, 38, { size: 12.5, weight: 600, color: C.green });
+        var P = VZ.plot(ctx, { x: 4, y: 52, w: s.w - 10, h: s.h - 58 }, { xmin: 2, xmax: 9, ymin: 0.5, ymax: 0.95, xlabel: 'training examples (doubling scale)', ylabel: 'test accuracy', xticks: [2, 3, 4, 5, 6, 7, 8, 9], xfmt: function (v) { return String(Math.pow(2, v)); }, yticks: [0.5, 0.6, 0.7, 0.8, 0.9], zero: false }), xs = NS.map(lg);
+        VZ.line(ctx, P.x, P.Y(0.9), P.x + P.w, P.Y(0.9), { color: C.dim, dash: [3, 4] }); VZ.text(ctx, 'best possible: 10% of labels are wrong', P.x + 8, P.Y(0.9) - 10, { size: 11.5, color: C.dim });
+        VZ.line(ctx, P.x, P.Y(st.target), P.x + P.w, P.Y(st.target), { color: C.amber, width: 1.5 });
+        [[res.all, C.rose, a], [res.few, C.green, f]].forEach(function (q) { VZ.curve(ctx, P, xs, q[0], { color: q[1], width: 2.75 }); VZ.dots(ctx, P, xs, q[0], { color: q[1], r: 4 }); if (q[2] < Infinity && q[2] > 4) VZ.line(ctx, P.X(lg(q[2])), P.Y(st.target), P.X(lg(q[2])), P.y + P.h, { color: q[1], dash: [4, 4], width: 1.5 }); });
+        if (a < Infinity && a > f * 1.05) VZ.arrow(ctx, P.X(lg(f)), P.Y(st.target), P.X(lg(a)), P.Y(st.target), { color: C.amber, width: 3 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: scoping aid */
+  (function () {
+    VZ.stage('#v-scope', {
+      height: function (w) { return w < 620 ? 520 : 400; },
+      state: { p: 0.6, w: 2.5, c: 50, f: 0.4 },
+      controls: [
+        { type: 'slider', key: 'p', label: 'Chance of success', min: 0.05, max: 0.95, step: 0.05, value: 0.6, fmt: function (v) { return Math.round(100 * v) + '%'; } },
+        { type: 'slider', key: 'w', label: 'Weeks of work', min: 0.5, max: 8, step: 0.5, value: 2.5, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'c', label: 'Compute hours', min: 0, max: 600, step: 10, value: 50 },
+        { type: 'slider', key: 'f', label: 'Learned if it fails', min: 0, max: 1, step: 0.05, value: 0.4, fmt: function (v) { return Math.round(100 * v) + '%'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var lw = st.w * 1.5 / 4, lc = st.c / 200, size = Math.max(lw, lc), worth = st.p + (1 - st.p) * st.f, narrow = s.w < 620;
+        var verdict = size > 1 ? 'Too big: cut something' : size < 0.4 ? 'Too small: ask a sharper question' : 'About the right size', col = size > 1 ? C.rose : size < 0.4 ? C.amber : C.green;
+        var x = narrow ? 14 : Math.min(s.w * 0.6 + 6, s.w - 300);
+        var box = narrow ? { x: 4, y: 40, w: s.w - 10, h: 280 } : { x: 6, y: 40, w: Math.min(s.w * 0.56, x - 20), h: s.h - 48 };
+        VZ.text(ctx, verdict, 56, 20, { size: 15, weight: 700, color: col });
+        var P = VZ.plot(ctx, box, { xmin: 0, xmax: 3, ymin: 0, ymax: 1, xlabel: 'size (1 = fills the four weeks)', ylabel: 'worth', xticks: [0, 1, 2, 3], yticks: [0, 0.5, 1] });
+        VZ.rrect(ctx, P.X(0), P.y, P.X(0.4) - P.X(0), P.h, 0, { fill: VZ.alpha(C.amber, 0.13) }); VZ.rrect(ctx, P.X(0.4), P.y, P.X(1) - P.X(0.4), P.h, 0, { fill: VZ.alpha(C.green, 0.16) }); VZ.rrect(ctx, P.X(1), P.y, P.X(3) - P.X(1), P.h, 0, { fill: VZ.alpha(C.rose, 0.1) });
+        VZ.text(ctx, 'right', P.X(0.7), P.y + P.h - 12, { size: 11.5, color: C.green, align: 'center' }); VZ.text(ctx, 'too big', P.X(2), P.y + P.h - 12, { size: 11.5, color: C.rose, align: 'center' }); VZ.text(ctx, 'small', P.X(0.2), P.y + P.h - 12, { size: 11.5, color: C.amber, align: 'center' });
+        VZ.line(ctx, P.X(0), P.Y(worth), P.X(size), P.Y(worth), { color: col, dash: [3, 4] }); VZ.line(ctx, P.X(size), P.Y(0), P.X(size), P.Y(worth), { color: col, dash: [3, 4] });
+        VZ.circle(ctx, P.X(size), P.Y(worth), 9, { fill: col, stroke: C.white, width: 2 });
+        var y = narrow ? 346 : 64, w = s.w - x - 14, dy = narrow ? 21 : 27, f2 = function (v) { return VZ.fmt(v, 2); };
+        [['work load', f2(st.w).replace(/0$/, '') + ' × 1.5 / 4 = ' + f2(lw), lw >= lc], ['compute load', st.c + ' / 200 = ' + f2(lc), lc > lw], ['size', 'the larger one = ' + f2(size), false], ['worth', f2(st.p) + ' + ' + f2(1 - st.p) + ' × ' + f2(st.f) + ' = ' + f2(worth), false]].forEach(function (r, i) {
+          VZ.text(ctx, r[0], x, y + i * dy, { size: 12.5, color: r[2] ? C.ink : C.dim, weight: 600 }); VZ.text(ctx, r[1], x + 100, y + i * dy, { size: 12.5, mono: true, color: r[2] ? C.amber : C.ink });
+        });
+        var tip = size > 1 ? (lc > lw ? 'Compute is the limit: use a smaller model, fewer configurations or shorter runs.' : 'Your time is the limit: drop a dataset, reuse code, or answer half of the question.') : worth < 0.5 ? 'It fits, but a failure would teach you little. Reword the question so that a “no” is informative.' : size < 0.4 ? 'There is room for a control, more seeds or a second setting.' : 'It fits, and you learn something either way. Write the proposal.';
+        VZ.wrap(ctx, tip, x, y + 4 * dy + 2, w, { size: 13, color: col });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: plan builder */
+  (function () {
+    VZ.stage('#v-plan', {
+      height: function (w) { return w < 620 ? 500 : 430; },
+      state: { hours: 9, base: 20, main: 30, ctrl: 20, write: 20 },
+      controls: [
+        { type: 'slider', key: 'hours', label: 'Hours per week', min: 3, max: 25, step: 1, value: 9 },
+        { type: 'slider', key: 'base', label: 'Setup and baseline', min: 0, max: 60, step: 5, value: 20, fmt: function (v) { return v + '%'; } },
+        { type: 'slider', key: 'main', label: 'Main experiment', min: 0, max: 80, step: 5, value: 30, fmt: function (v) { return v + '%'; } },
+        { type: 'slider', key: 'ctrl', label: 'Controls and seeds', min: 0, max: 60, step: 5, value: 20, fmt: function (v) { return v + '%'; } },
+        { type: 'slider', key: 'write', label: 'Writing and figures', min: 0, max: 60, step: 5, value: 20, fmt: function (v) { return v + '%'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var total = st.hours * 4, used = st.base + st.main + st.ctrl + st.write, slack = 100 - used, narrow = s.w < 620, max = Math.max(100, used);
+        var x0 = 14, W = s.w - 28, X = function (pc) { return x0 + W * pc / max; }, top = 62, rh = narrow ? 42 : 40;
+        VZ.text(ctx, total + ' hours in four weeks' + (slack >= 0 ? ', ' + Math.round(total * slack / 100) + ' of them slack' : ', and the plan needs ' + Math.round(total * used / 100)), x0, 18, { size: 13, weight: 600, color: slack < 0 ? C.rose : C.ink });
+        for (var k = 0; k < 4; k++) { VZ.rrect(ctx, X(k * 25) + 1, 38, X(25) - X(0) - 2, 5 * rh + 40, 4, { fill: k % 2 ? VZ.alpha(C.panel, 0.45) : VZ.alpha(C.panel, 0.9) }); VZ.text(ctx, narrow ? 'wk ' + (k + 1) : 'week ' + (k + 1), (X(k * 25) + X(k * 25 + 25)) / 2, 50, { size: 11.5, color: C.dim, align: 'center' }); }
+        var rows = [['Setup and baseline', st.base, C.blue, 'baseline runs'], ['Main experiment', st.main, C.amber, 'first result'], ['Controls and seeds', st.ctrl, C.violet, 'final numbers'], ['Writing and figures', st.write, C.green, 'report'], ['Slack', Math.max(0, slack), C.faint, '']], at = 0, ends = [];
+        var sum = 0, labs = rows.map(function (r, i) { var t = r[0] + '  ' + Math.round(total * r[1] / 100) + ' h', w = VZ.measure(ctx, t, { size: 12, weight: 600 }), a = X(sum); sum += r[1]; return { t: t, w: w, x: Math.min(a, s.w - 14 - w), y: top + 11 + i * rh }; });
+        var fy = top + 5 * rh + 8; [[25, narrow ? 'baseline?' : 'baseline works?'], [62.5, narrow ? 'effect > noise?' : 'effect larger than noise?']].forEach(function (f) { var x = X(f[0]), from = 58;
+          function seg(to) { if (to > from) VZ.line(ctx, x, from, x, to, { color: C.rose, width: 1.5, dash: [4, 4] }); }
+          labs.forEach(function (l) { if (x > l.x - 5 && x < l.x + l.w + 5) { seg(l.y - 9); from = l.y + 9; } }); /* leave a gap where the line would cross a bar label */
+          seg(fy + 6);
+          VZ.poly(ctx, [[x, fy], [x + 13, fy + 6], [x, fy + 12]], { fill: C.rose }); VZ.text(ctx, f[1], x + 17, fy + 6, { size: 11.5, color: C.rose }); });
+        rows.forEach(function (r, i) {
+          var y = top + 4 + i * rh, a = X(at), b = X(at + r[1]), lab = labs[i];
+          VZ.rrect(ctx, a, y + 16, Math.max(2, b - a), 14, 4, { fill: r[2] });
+          VZ.text(ctx, lab.t, lab.x, lab.y, { size: 12, weight: 600, color: r[1] ? C.ink : C.faint });
+          at += r[1]; ends.push(at);
+          if (r[3] && r[1]) VZ.poly(ctx, [[b, y + 15], [b + 8, y + 23], [b, y + 31], [b - 8, y + 23]], { fill: C.white });
+        });
+        var msgs = [];
+        if (slack < 0) msgs.push('The shares add up to ' + used + '%. Something has to go.');
+        else if (slack < 10) msgs.push('Less than 10% slack: one bug or one ill day breaks this plan.');
+        if (st.base < 15) msgs.push('Little time for the baseline. Without it, the main result has no meaning.');
+        if (ends[0] > 25 && slack >= 0) msgs.push('The baseline ends after the first check, so the first decision comes too late.');
+        if (st.ctrl < 15) msgs.push('Few controls: you will not know whether the effect is real.');
+        if (st.write < 15) msgs.push('Writing always takes longer than this.');
+        if (ends[1] > 62.5 && slack >= 0) msgs.push('The main experiment runs past the second check.');
+        var good = !msgs.length; if (good) msgs.push('A balanced plan. Now write down what you will do at each red flag.');
+        var my = fy + 34, shown = 0; msgs.slice(0, 3).forEach(function (m) { my += VZ.wrap(ctx, (good ? '' : '• ') + m, x0, my, W, { size: narrow ? 12.5 : 13, color: good ? C.green : C.amber }) + 4; shown++; });
+        if (msgs.length > shown) VZ.text(ctx, 'and ' + (msgs.length - shown) + ' more', x0, my + 7, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A model trained on task A is then trained on task B only, and accuracy on A collapses. Replaying a few examples of A prevents most of the loss, with the same network. What does the replay run show?',
+      options: ['That the network has enough capacity for both tasks, so the loss came from the training signal', 'That the two tasks are secretly the same', 'That the learning rate was too low', 'That forgetting never happens in larger networks'],
+      answer: 0, why: 'The same weights can hold both skills when something in the loss asks for it. Naive training on B gives no reason to keep A.' },
+    { q: 'Learner X reaches 80 percent accuracy with 50 labeled examples, learner Y with 400. X was first trained on 100,000 labels from related tasks. Which claim is fair?',
+      options: ['X is eight times more sample-efficient, full stop', 'The comparison is worthless', 'On this task X needs an eighth of the new labels, after using 100,000 related ones', 'Y would overtake X with better tuning'],
+      answer: 2, why: 'The horizontal comparison at a fixed target is the right one, and the head start has to be counted and named. Whether it was worth it depends on whether those labels were available anyway.' },
+    { q: 'Which of these is a falsifiable hypothesis?',
+      options: ['Better data may lead to better models', 'Understanding forgetting is important for future systems', 'We will explore replay methods for small transformers', 'With a 5 percent buffer, accuracy on the old task falls by less than half as much as without one, averaged over three seeds'],
+      answer: 3, why: 'It names the change, the comparison, the measure and a size, so a possible result would contradict it. The others describe a topic or a hope.' },
+    { q: 'Your plan has 8 configurations, 5 seeds and 6 hours per run. You have one machine for about 200 hours. Using the allowance of 1.5 for repeated runs, what do you do?',
+      options: ['Start now: 48 hours are enough', 'Cut the design first: it needs 360 hours', 'Drop the seeds to one and keep all configurations', 'Start and see how far you get'],
+      answer: 1, why: '\\(8 \\times 5 \\times 6 \\times 1.5 = 360\\) hours. Shorter runs or fewer configurations bring it down. Dropping to one seed would leave you unable to tell an effect from luck.' },
+    { q: 'Why write the stop rule before the project starts?',
+      options: ['Because reviewers require it', 'To make sure that the project ends early', 'Because after weeks of effort you will be tempted to explain a missing effect away and try one more thing', 'Because negative results cannot be published'],
+      answer: 2, why: 'The rule moves the decision to a moment when you have no stake in a particular answer. A clean negative result is a legitimate outcome of a four-week project.' }
+  ]);
+})();
+</script>
+</body>
+</html>

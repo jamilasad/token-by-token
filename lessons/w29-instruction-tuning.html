@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 29 · Instruction tuning and chat formats · Token by Token</title>
+<meta name="description" content="Turn a text continuer into an assistant: chat templates, special tokens, loss masking, padding, stopping, and what makes an instruction dataset good.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w29">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Instruction tuning and chat formats</h1>
+  <p class="lede">Ask a freshly pretrained model a question and it may reply with three more questions. It is not being difficult. It continues documents, and lists of questions are documents. This week you teach it to answer, to know whose turn it is, and to stop.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>Last week you fine-tuned a model by replacing its head, and got a label. This week the head stays. The model keeps producing text one token at a time, and we change <em>which</em> text it finds likely. A model fresh from pretraining is called a <span class="term">base model</span>. The assistants you have chatted with are base models that went through the step you learn now, and usually through the steps of the next two weeks too.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain what a base model does with a question, and what fine-tuning on examples changes.</li>
+    <li>Write a conversation as the exact token sequence a chat model expects.</li>
+    <li>Build the labels for a training example so that only the assistant's words are scored.</li>
+    <li>Pad and collate conversations of different lengths into one batch.</li>
+    <li>Diagnose the usual failures: a mismatched template, a model that never stops, a dataset that is too narrow.</li>
+  </ul>
+</section>
+
+<section id="continue">
+  <h2>Continuing is not answering</h2>
+  <p>In the lesson notebook a tiny GPT is pretrained on two kinds of document. Statements such as “c a f backwards is f a c .” contain skills. Lists such as “reverse d b ? say a c twice ?” contain questions with nothing after them but more questions. Give the trained model the start of a statement, “c a f backwards is”, and it writes “f a c”. It can reverse letters. Give it “reverse c a f”, and it writes “? please flip f a around ?”. It has the skill, and it has recognized the document as a list of questions, so it continues the list.</p>
+  <p>Large base models behave in the same way. A question on the web may be followed by an answer, by an insult, by nine similar questions, or by a menu bar. All of these are plausible continuations. An assistant needs one particular kind of continuation: the helpful reply.</p>
+  <p>The remedy is direct. Collect examples of a request followed by a good response, and train on them with the same next-token loss as always. Training on examples that show the desired output is called <span class="term">supervised fine-tuning</span>, or SFT, and when the examples are instructions with responses it is called <span class="term">instruction tuning</span>. Mostly it does not add knowledge. It teaches the model that, in this kind of document, what comes next is an answer.</p>
+
+  <figure class="viz" id="v-before">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The same model before and after tuning.</strong> Real greedy outputs copied from the lesson notebook's run: a two-block model, tuned for 250 steps on 800 short conversations. Choose a request and compare. The last request uses a wording that never appeared in the tuning data.</figcaption>
+  </figure>
+
+  <p>Try the last request. The model answers in the right <em>form</em>, two letters and a stop, and gets the content wrong. On test inputs with familiar wording this model is right 96 percent of the time. On wording it was never tuned on it drops to 53 percent. Keep that gap in mind for the section on datasets.</p>
+</section>
+
+<section id="template">
+  <h2>Chat templates and special tokens</h2>
+  <p>A model reads one long row of tokens. It has no separate slots for “what the user said” and “what I said”. So the conversation has to be written down as text, with markers, in a fixed layout. That layout is the <span class="term">chat template</span>.</p>
+  <p>The earliest instruction-tuned models used plain words as markers, in a style like this:</p>
+<pre><code>### Instruction:
+Reverse the letters.
+### Input:
+c a f
+### Response:
+f a c</code></pre>
+  <p>This works for one request and one response. It has a weakness: “### Response:” is ordinary text, so a user can type it too, and it says nothing about several turns. Modern chat formats use <span class="term">special tokens</span>: entries added to the vocabulary that the tokenizer never produces from ordinary text. If a user types the characters of a marker, a carefully configured tokenizer treats them as plain characters. Each message is wrapped in markers that say who is speaking, called the <span class="term">role</span>, and where the turn ends. There are three common roles:</p>
+  <ul>
+    <li><strong>system</strong>: standing instructions from whoever built the application, placed first;</li>
+    <li><strong>user</strong>: the person's messages;</li>
+    <li><strong>assistant</strong>: the model's replies.</li>
+  </ul>
+  <p>Type into the figure and watch the row of tokens that the model would receive.</p>
+
+  <figure class="viz" id="v-chat">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Chat template builder.</strong> Amber boxes are special tokens, violet is the system message, blue is the user's text. For readability one word counts as one token here; a real tokenizer would cut words into pieces. Switch the format, and switch off the final assistant marker to see what the model is then being asked to continue. The marker names are generic: every model family has its own.</figcaption>
+  </figure>
+
+  <p>Look at the last box. When we want a reply, the row ends with the marker that opens the assistant's turn. The next token the model predicts is then the first word of its answer. Leave the marker out and the model may start by writing someone else's turn.</p>
+  <p>The template used at inference must match the one used in training, token for token. The notebook tests this with one set of weights and four ways of wrapping the same test requests:</p>
+  <table>
+    <thead><tr><th>How the request was wrapped</th><th>Right answers</th></tr></thead>
+    <tbody>
+      <tr><td>The template used in tuning</td><td>0.96</td></tr>
+      <tr><td>Assistant marker missing</td><td>0.11</td></tr>
+      <tr><td>End marker after the user missing</td><td>0.11</td></tr>
+      <tr><td>No template at all</td><td>0.02</td></tr>
+    </tbody>
+  </table>
+  <p>In all four cases the model replied and stopped, so nothing looked broken. Large models are more forgiving than this toy, which makes the mistake harder to spot: answers get a little worse and nobody knows why. The template belongs to the tokenizer's files. Use the stored one, print the rendered text once, and look at it.</p>
+  <h3>New tokens need new rows</h3>
+  <p>Adding three special tokens makes the vocabulary three entries longer, so the embedding table and the output head each need three new rows. The old rows are kept, and the new ones start at something harmless, such as the average of the old rows. Tuning teaches them what they mean.</p>
+</section>
+
+<section id="mask">
+  <h2>Masking the loss</h2>
+  <p>In pretraining every token is a target. In a conversation that is not what we want. The model should learn to write the assistant's words. The user's words are input: at inference the user supplies them.</p>
+  <p>So we keep the whole conversation as input and choose which positions count. Make a second list, the <span class="term">labels</span>, as a copy of the token ids. Then overwrite every label the assistant did not write with a special value, the <span class="term">ignore index</span>, which tells the loss to skip that position. PyTorch uses −100 by default. This is <span class="term">loss masking</span>. It is unrelated to the causal mask, which hides tokens from attention: here the model still <em>sees</em> the prompt, and it is only not <em>graded</em> on it.</p>
+
+  <figure class="viz" id="v-mask">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From conversation to labels.</strong> Step through the construction for one training example. The top row is what the model reads, and the lower row is what it is scored against. Green labels count toward the loss, and gray dots are ignored. Turn masking off to see how much of the grading would go to the user's words, and choose the longer prompt to make it worse.</figcaption>
+  </figure>
+
+  <p>At the last step, find the column where the input is the assistant marker. Its target is the first word of the answer. That is the position where the model learns to begin. The column whose target is the end marker is where it learns to finish. If you forget to include the end marker in the labels, the model never learns to stop.</p>
+<pre><code class="language-python">IGNORE = -100
+
+def make_example(question, answer):
+    prompt = [BOS, USER] + encode(question) + [END, ASSISTANT]
+    response = encode(answer) + [END]              # the END is learned too
+    ids = prompt + response
+    labels = [IGNORE] * len(prompt) + response     # grade only the response
+    return ids, labels
+
+# later, for a batch (labels already shifted by one position):
+loss = F.cross_entropy(logits.reshape(-1, vocab), labels.reshape(-1), ignore_index=IGNORE)</code></pre>
+  <p>Does it matter? In the notebook, 2,292 of the 3,125 scored tokens in the test set belong to prompts. Trained without a mask, the model spent effort on guessing which letters a user would ask about. After the same number of steps its loss on response tokens was 0.088, against 0.037 with the mask, and it answered 93 percent right against 96. That is a modest gap. It grows when prompts are long and answers short, and some teams train on prompts deliberately when both sides are well written. Know which one you are doing.</p>
+</section>
+
+<section id="batch">
+  <h2>Padding and collating</h2>
+  <p>A batch is a rectangle, and conversations are not all the same length. Building the rectangle is called <span class="term">collating</span>. Short rows are filled with a padding token, and their labels are filled with the ignore index.</p>
+
+  <figure class="viz" id="v-pad">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One batch as a rectangle.</strong> Each row is a conversation from a generated set of 48 with varied lengths. Blue cells are prompt tokens, green are response tokens, and dark outlined cells are padding: computed and then thrown away. Compare batches drawn at random with batches of similar length, and switch to the labels to see what the loss uses.</figcaption>
+  </figure>
+
+  <p>Press “Next batch” a few times in each mode. One long conversation makes every other row in its batch pay. Sorting by length and drawing neighbors together removes most of that waste, at the cost of batches that are less random. Two details to get right:</p>
+  <ul>
+    <li><strong>Which side to pad.</strong> For training, padding on the right is safe in a causal model, since real tokens come first and never see it. For generating with a batch of prompts, libraries usually pad on the <em>left</em>, so that all rows end at the same column and the next token lands in the same place. An attention mask then hides the padding, and positions are counted from the first real token.</li>
+    <li><strong>What to use as padding.</strong> Some tokenizers have no padding token, and people reuse the end token. Then masking “all padding ids” in the labels also masks the real end token, and you get a model that does not stop. Build the label mask from positions, as in the code above, and not from token ids.</li>
+  </ul>
+</section>
+
+<section id="stopping">
+  <h2>Knowing when to stop</h2>
+  <p>A model never stops by itself. Each step yields another token, forever. What stops is <em>your loop</em>, when it sees the end-of-turn token. So two things must both hold: the model has learned to emit that token after a complete answer, and the generation code watches for the same token id. If either fails, you see a good answer followed by an invented user message, an answer to that, and so on until the length limit. When you meet this bug, print the raw ids with special tokens included. You will know within a minute which half is broken.</p>
+</section>
+
+<section id="data">
+  <h2>What makes an instruction dataset good</h2>
+  <p>After pretraining on billions of tokens, a few thousand well-chosen conversations can already change how a model behaves. The model has the skills. The examples select which of them to show, and in what manner. So the examples get copied closely, their faults included. Look for four things.</p>
+  <ul>
+    <li><strong>Correct, and in the voice you want.</strong> If responses in the data are long and hedged, the model will be long and hedged. If they state things the base model does not know, you may be teaching it to state things it does not know.</li>
+    <li><strong>Varied.</strong> Many kinds of task, and many ways of asking for each. The notebook compares 800 examples with one wording per task to 800 with five wordings. Tested on all five, the first scores 0.33 and the second 0.96. Tested only on its own wording, the narrow model scores 1.00, and you would never suspect a problem.</li>
+    <li><strong>Clean.</strong> No empty answers, cut-off text or near-duplicates that count one example a hundred times.</li>
+    <li><strong>Separate from the test.</strong> Remove anything that overlaps your evaluation prompts, for the reasons you met under contamination in week 27.</li>
+  </ul>
+  <p>Where do such datasets come from? People write them, often at real expense. Companies collect them from the use of a product, with permission. Older academic datasets are rewritten as instructions with templates. And stronger models generate them, which is the topic of week 32.</p>
+  <h3>Evaluating the responses</h3>
+  <p>The loss on held-out conversations tells you whether training is going well, and little about whether answers are good, because there are many good answers to most questions. Use what you learned in week 27. For tasks with one right answer, compare exactly, as our notebook does. For open answers, compare two models side by side with human or model judges and a written rubric. Always include prompts with new wording. And read outputs yourself: twenty minutes with fifty responses shows problems that no average reveals.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Instruction tuning uses a special loss.”</strong> It is the same next-token cross-entropy as pretraining. What changes is the data, and which positions are counted.</li>
+    <li><strong>“Loss masking hides the prompt from the model.”</strong> The model attends to the whole prompt. Masking only removes the prompt's positions from the grade.</li>
+    <li><strong>“The system prompt is a separate channel with more authority.”</strong> It is tokens at the front of the same row. The model gives it weight because it was trained on examples that do, and that training can be overcome.</li>
+    <li><strong>“Any reasonable template will do at inference.”</strong> The model was tuned on one exact sequence of markers. A missing marker or an extra line break is an input it has never seen.</li>
+    <li><strong>“The model remembers our conversation.”</strong> Each reply starts from the full transcript, rendered again through the template. Nothing is stored in the weights between turns.</li>
+    <li><strong>“More examples are always better.”</strong> Ten thousand copies of one pattern teach one pattern. Coverage and correctness matter more than the count.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>How much of an assistant is already inside the base model? With enough examples of dialogue in the prompt, base models can often act like assistants with no tuning at all, which suggests that tuning mostly selects behavior. Whether it also adds new abilities, and whether tuning on facts the model does not know encourages it to make things up, are active questions with testable predictions.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Before you tune, try a good prompt on an already tuned model (week 36). Tune when you need a consistent format, a tone, a narrow task at high volume, or a smaller and cheaper model. Then version three things together: the weights, the tokenizer with its template, and the generation settings, including the stop tokens. Most “the model got worse” incidents are a mismatch among those three.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A base model continues documents, and supervised fine-tuning on request and response pairs makes “a helpful answer” the likely continuation.</li>
+    <li>A chat template writes a conversation as one row of tokens, using special tokens for roles and turn ends, and it must be identical in training and inference.</li>
+    <li>Labels of −100 remove prompts and padding from the loss, while the model still reads them.</li>
+    <li>The end-of-turn token has to be learned by the model and watched for by the generation loop.</li>
+    <li>Good instruction data is correct, varied in task and wording, clean, and separate from the test set.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function words(t) { return (t || '').trim().split(/\s+/).filter(Boolean); }
+
+  /* ---------------------------------------------------------------- figure 1: before and after (outputs copied from the executed notebook) */
+  (function () {
+    var ROWS = [
+      { q: 'reverse c a f', b: '? please flip f a around ? please count the', a: 'f a c', want: 'f a c' },
+      { q: 'what is the last letter of d b', b: '? please count the letters in h a a ?', a: 'b', want: 'b' },
+      { q: 'how many letters are in b g e', b: '? please flip h d around ? please count the', a: '3', want: '3' },
+      { q: 'say b g twice', b: '? please flip a a around ? please count the', a: 'b g b g', want: 'b g b g' },
+      { q: 'can you spell d e a backwards', b: '? please flip e a around ? please count the', a: 'e a', want: 'a e d' }];
+    VZ.stage('#v-before', {
+      height: function (w) { return w < 620 ? 390 : 290; },
+      controls: [{ type: 'select', key: 'i', label: 'Request', options: ROWS.map(function (r, i) { return [i, r.q]; }) }],
+      draw: function (ctx, s, st) {
+        var r = ROWS[st.i], nar = s.w < 620, size = nar ? 12 : 13.5, y = 16, o = { size: size, maxW: s.w - 28, h: size + 14, gap: 5 }, ok = r.a === r.want;
+        function row(title, toks, fill, note) {
+          VZ.text(ctx, title, 14, y + 4, { size: 12.5, weight: 600, color: C.dim }); y += 18;
+          var rc = VZ.chips(ctx, toks, 14, y, Object.assign({ fill: fill }, o)); y += rc.height + 8;
+          if (note) VZ.text(ctx, note.t, 14, y + 6, { size: 12, color: note.c }); y += 24;
+        }
+        row('Request', words(r.q), function () { return VZ.mix(C.panel, C.blue, 0.4); });
+        row('Base model continues', words(r.b), function () { return VZ.mix(C.panel, C.rose, 0.35); }, { t: 'cut off after 10 tokens: it never stops by itself', c: C.rose });
+        row('Tuned model answers', words(r.a).concat(['<|end|>']), function (i) { return i === words(r.a).length ? C.amber : VZ.mix(C.panel, C.green, 0.45); }, { t: ok ? 'correct, and it stopped' : 'wrong: the right answer is “' + r.want + '”', c: ok ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: template builder */
+  VZ.stage('#v-chat', {
+    height: function (w) { return w < 620 ? 520 : 330; },
+    controls: [
+      { type: 'text', key: 'sys', label: 'System', value: 'Answer in one word.', maxLength: 48 },
+      { type: 'text', key: 'usr', label: 'User', value: 'What color is a ripe lemon?', maxLength: 60 },
+      { type: 'seg', key: 'fmtk', label: 'Format', options: [['chat', 'Chat roles'], ['instr', 'Instruction / Response'], ['raw', 'No template']] },
+      { type: 'toggle', key: 'gen', label: 'End with the assistant marker', value: true }
+    ],
+    draw: function (ctx, s, st) {
+      var t = [], sys = words(st.sys), usr = words(st.usr);
+      function add(arr, k) { arr.forEach(function (w) { t.push([w, k]); }); }
+      if (st.fmtk === 'chat') {
+        add(['<bos>'], 'sp'); if (sys.length) { add(['<|system|>'], 'sp'); add(sys, 'sys'); add(['<|end|>'], 'sp'); }
+        add(['<|user|>'], 'sp'); add(usr, 'usr'); add(['<|end|>'], 'sp'); if (st.gen) add(['<|assistant|>'], 'sp');
+      } else if (st.fmtk === 'instr') { add(['<bos>'], 'sp'); add(['###', 'Instruction:'], 'pl'); add(sys, 'sys'); add(usr, 'usr'); if (st.gen) add(['###', 'Response:'], 'pl'); }
+      else { add(['<bos>'], 'sp'); add(sys, 'sys'); add(usr, 'usr'); }
+      var FILL = { sp: C.amber, sys: VZ.mix(C.panel, C.violet, 0.5), usr: VZ.mix(C.panel, C.blue, 0.45), pl: VZ.mix(C.panel, C.dim, 0.35) }, nar = s.w < 620, size = nar ? 12 : 14;
+      VZ.legend(ctx, [{ label: 'special', color: C.amber }, { label: 'system', color: C.violet }, { label: 'user', color: C.blue }].concat(st.fmtk === 'instr' ? [{ label: 'marker words', color: C.dim }] : []), 14, 18, { size: 12 });
+      var rc = VZ.chips(ctx, t.map(function (x) { return x[0]; }), 14, 40, { size: size, h: size + 14, gap: 5, maxW: s.w - 28, fill: function (i) { return FILL[t[i][1]]; } });
+      var last = rc[rc.length - 1], nx = last.x + last.w + 6, ny = last.y; if (nx + 34 > s.w - 10) { nx = 14; ny += last.h + 5; }
+      VZ.rrect(ctx, nx, ny, 30, last.h, 7, { stroke: C.green, width: 2, dash: [4, 3] }); VZ.text(ctx, '?', nx + 15, ny + last.h / 2, { size: 14, weight: 700, color: C.green, align: 'center' });
+      var msg = st.fmtk === 'raw' ? 'With no template the model sees a bare piece of text and continues it as a document. It may add another question.'
+        : !st.gen ? 'The turn has not been handed over. A tuned model may open any role here, or continue the user’s message.'
+        : st.fmtk === 'chat' ? 'The row ends with the assistant marker, so the next token is the first word of the answer.' : 'The markers are ordinary words. That works for one exchange, but a user could type them too.';
+      var by = Math.max(ny + last.h + 24, s.h - (nar ? 96 : 66));
+      VZ.text(ctx, t.length + ' tokens.  Next token goes in the green box.', 14, by, { size: 12.5, weight: 600, color: C.green });
+      VZ.wrap(ctx, msg, 14, by + 12, s.w - 28, { size: 13, color: C.dim });
+    }
+  });
+
+  /* ---------------------------------------------------------------- figure 3: building the labels */
+  (function () {
+    var EX = { short: ['reverse c a f', 'f a c'], long: ['can you tell me the letter at the end of d b h', 'h'] };
+    VZ.stage('#v-mask', {
+      height: function (w) { return w < 620 ? 560 : 340; },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Write the conversation with the template: prompt first, then the response and its end marker.',
+          'Copy the token ids to make the labels.',
+          'Overwrite the labels of the prompt with the ignore index, drawn as a dot. Only the response is left. (With masking off, this step does nothing.)',
+          'Shift by one: each position is scored on the token that comes after it. Read a column as “having seen the text up to here, predict this”.'] },
+        { type: 'toggle', key: 'on', label: 'Mask the prompt', value: true },
+        { type: 'seg', key: 'ex', label: 'Example', options: [['short', 'Short prompt'], ['long', 'Long prompt']] }
+      ],
+      draw: function (ctx, s, st) {
+        var q = words(EX[st.ex][0]), a = words(EX[st.ex][1]), ids = ['<bos>', '<|user|>'].concat(q, ['<|end|>', '<|asst|>']), np = ids.length; ids = ids.concat(a, ['<|end|>']);
+        var n = ids.length, k = VZ.prog(s.stepT, 0.6, 0.05), step = st.step, shift = step === 3, nar = s.w < 620;
+        var inp = shift ? ids.slice(0, n - 1) : ids, lab = ids.map(function (t, i) { return (st.on && i < np && step >= 2) ? null : t; }); if (shift) lab = lab.slice(1);
+        var m = inp.length, per = nar ? 4 : Math.min(m, Math.max(6, Math.floor((s.w - 28) / 70))), rows = Math.ceil(m / per), cw = (s.w - 28) / per, ch = nar ? 27 : 32, rh = ch * 2 + (nar ? 22 : 30), y0 = 40;
+        VZ.legend(ctx, [{ label: 'prompt', color: C.blue }, { label: 'marker', color: C.amber }, { label: step ? 'scored label' : 'response', color: C.green }], 14, 18);
+        for (var i = 0; i < m; i++) {
+          var x = 14 + (i % per) * cw, y = y0 + Math.floor(i / per) * rh, sp = /^</.test(inp[i]), resp = i >= np;
+          VZ.rrect(ctx, x + 2, y, cw - 4, ch, 6, { fill: sp ? VZ.mix(C.panel, C.amber, 0.75) : resp ? VZ.mix(C.panel, C.green, 0.3) : VZ.mix(C.panel, C.blue, 0.4) });
+          VZ.text(ctx, inp[i], x + cw / 2, y + ch / 2, { size: 11.5, mono: true, align: 'center', color: sp ? C.bg : C.ink });
+          if (step >= 1) {
+            var L = lab[i], al = step === 1 ? k : 1, scored = L !== null;
+            VZ.arrow(ctx, x + cw / 2, y + ch + 1, x + cw / 2, y + ch + 9, { color: C.faint, width: 1.2, head: 5, alpha: al });
+            VZ.rrect(ctx, x + 2, y + ch + 11, cw - 4, ch, 6, { fill: scored ? (step === 1 ? C.panel : VZ.mix(C.panel, C.green, 0.6)) : C.bg, stroke: scored ? null : C.grid, width: 1, alpha: al });
+            VZ.text(ctx, scored ? L : '·', x + cw / 2, y + ch * 1.5 + 11, { size: scored ? 11.5 : 16, mono: true, align: 'center', color: scored ? C.ink : C.faint, alpha: al });
+          }
+        }
+        var yb = Math.min(s.h - 44, y0 + rows * rh + 10), sc = lab.filter(function (t) { return t !== null; }).length, rs = a.length + 1;
+        if (step === 0) VZ.wrap(ctx, n + ' tokens: ' + np + ' of prompt and markers, ' + rs + ' of response (its end marker included).  <|asst|> is short for <|assistant|>.', 14, yb, s.w - 28, { size: 12.5, color: C.dim });
+        else if (step === 1) VZ.wrap(ctx, 'Top: what the model reads.  Bottom: labels, still an exact copy.', 14, yb, s.w - 28, { size: 12.5, color: C.dim });
+        else VZ.wrap(ctx, sc + ' labels are scored, and ' + rs + ' of them are the response: ' + Math.round(rs / sc * 100) + '% of the grade is about answering.', 14, yb, s.w - 28, { size: 12.5, color: rs === sc ? C.green : C.rose, weight: 600 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: collating */
+  (function () {
+    var r = VZ.rng(9), pool = VZ.range(48).map(function () { return { p: 4 + r.int(8) + (r() < 0.2 ? r.int(16) : 0), a: 2 + r.int(6) + (r() < 0.15 ? r.int(10) : 0) }; });
+    var sorted = pool.slice().sort(function (x, y) { return (x.p + x.a) - (y.p + y.a); }), B = 8;
+    function waste(list) { var pad = 0, tot = 0; for (var i = 0; i < list.length; i += B) { var b = list.slice(i, i + B), L = VZ.max(b.map(function (e) { return e.p + e.a; })); b.forEach(function (e) { tot += L; pad += L - e.p - e.a; }); } return pad / tot; }
+    var W = { rand: waste(pool), sort: waste(sorted) };
+    VZ.stage('#v-pad', {
+      height: function (w) { return w < 620 ? 350 : 360; }, state: { b: 0 },
+      controls: [
+        { type: 'seg', key: 'mode', label: 'Batches', options: [['rand', 'Random order'], ['sort', 'Similar lengths together']] },
+        { type: 'seg', key: 'view', label: 'Show', options: [['ids', 'Input tokens'], ['lab', 'Labels']] },
+        { type: 'button', label: 'Next batch', onClick: function (st) { st.b = (st.b + 1) % 6; } }
+      ],
+      draw: function (ctx, s, st) {
+        var list = (st.mode === 'rand' ? pool : sorted).slice(st.b * B, st.b * B + B), L = VZ.max(list.map(function (e) { return e.p + e.a; })), pad = 0;
+        var x0 = 14, y0 = 44, cw = Math.min(42, (s.w - 28) / L), ch = Math.min(26, (s.h - 130) / B);
+        VZ.legend(ctx, st.view === 'ids' ? [{ label: 'prompt', color: C.blue }, { label: 'response', color: C.green }, { label: 'padding', color: C.axis }] : [{ label: 'scored', color: C.green }, { label: 'ignored (−100)', color: C.axis }], 14, 20);
+        list.forEach(function (e, i) {
+          for (var j = 0; j < L; j++) {
+            var kind = j < e.p ? 'p' : j < e.p + e.a ? 'a' : 'x'; if (kind === 'x') pad++;
+            var full = kind === 'a' || (kind === 'p' && st.view === 'ids');
+            VZ.rrect(ctx, x0 + j * cw + 1, y0 + i * ch + 1, cw - 2, ch - 3, Math.min(4, cw / 4), full ? { fill: kind === 'a' ? VZ.mix(C.panel, C.green, 0.75) : VZ.mix(C.panel, C.blue, 0.75) } : { fill: C.bg, stroke: C.axis, width: 1 });
+          }
+        });
+        var y = y0 + B * ch + 18, tot = B * L;
+        VZ.text(ctx, 'Batch ' + (st.b + 1) + ' of 6:  ' + B + ' × ' + L + ' = ' + tot + ' cells, ' + pad + ' padding (' + Math.round(pad / tot * 100) + '%)', 14, y, { size: s.w < 620 ? 12 : 13, weight: 600 });
+        VZ.text(ctx, 'Padding over all six batches: ' + Math.round(W[st.mode] * 100) + '%', 14, y + 21, { size: s.w < 620 ? 12 : 13, color: st.mode === 'rand' ? C.rose : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You give a base model the text “What is the capital of France?” and it writes “What is the capital of Spain? What is the capital of Italy?”. What is the best explanation?',
+      options: ['It does not know the answer', 'It continued a plausible document, such as a quiz sheet, which is what it was trained to do', 'Its temperature is too high', 'Its context window is too short'],
+      answer: 1, why: 'A base model predicts likely continuations, and lists of questions are common documents. The knowledge may well be there, as you can check by giving it “The capital of France is”. See “Continuing is not answering”.' },
+    { q: 'A training example has 12 prompt tokens (markers included), then 5 response tokens and an end marker. With loss masking, how many positions contribute to the loss?',
+      options: ['5', '18', '12', '6'],
+      answer: 3, why: 'The 5 response tokens and the end marker are scored: 6 positions. The end marker must count, or the model never learns to stop. See “Masking the loss”.' },
+    { q: 'You pad with the end token because the tokenizer has no padding token, and you build the labels by replacing every end-token id with −100. What will the tuned model do?',
+      options: ['Answer and then keep going until the length limit', 'Stop after one token', 'Behave normally, since padding should be ignored', 'Refuse to answer'],
+      answer: 0, why: 'The replacement removes the genuine end markers along with the padding, so the model is never taught to emit one. Build the mask from positions. See “Padding and collating” and “Knowing when to stop”.' },
+    { q: 'A chat model you downloaded gives odd, slightly rambling answers in your code but fine ones in its authors’ demo. The weights are identical. What do you check first?',
+      options: ['Whether the learning rate was too high', 'Whether the loss was masked', 'The exact rendered prompt: roles, markers and the final assistant marker', 'The number of attention heads'],
+      answer: 2, why: 'With the same weights, the input is what differs. A missing or different marker is an input the model was never tuned on. Print the rendered text and compare it with the stored template. See “Chat templates and special tokens”.' },
+    { q: 'Two datasets of 800 examples cover the same four tasks. One phrases each task in one way, the other in five. Both tuned models score near 1.0 on held-out examples phrased like their own training data. What should you conclude?',
+      options: ['The datasets are equally good', 'The single-phrase dataset is cleaner and therefore better', 'Nothing yet: test both on varied wording, where the narrow one is likely to fall apart', 'Both models need more training steps'],
+      answer: 2, why: 'A test that resembles the training set cannot reveal narrowness. In the notebook the one-wording model scored 1.00 on its own wording and 0.33 across all five. See “What makes an instruction dataset good”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

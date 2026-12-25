@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 10 · PyTorch fundamentals · Token by Token</title>
+<meta name="description" content="Tensors, autograd, modules, loss functions, optimizers, the standard training loop, data loaders and saving models, each tied back to the versions you built by hand.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w10">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>PyTorch fundamentals</h1>
+  <p class="lede">You have built an autograd engine and a neural network by hand. This week you meet the tool that does the same work on real problems, and because you know what is inside, every line of it will look familiar.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 8 you wrote a <code>Value</code> class that remembers how each number was made and sends gradients back. In week 9 you derived the backward pass of a network as matrix products and wrote the training loop. Both work, and both have limits: the first handles one number at a time, and the second needs a new derivation for every new architecture. <span class="term">PyTorch</span> is a Python library that removes both limits. It runs the backward pass for you, on whole arrays, on fast hardware. From this week on, every model in the course is written in it.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Create tensors and predict their shape, data type and device.</li>
+    <li>Use autograd to get a gradient, and explain when gradients accumulate and why that matters.</li>
+    <li>Write a model as an <code>nn.Module</code> and count its parameters by hand.</li>
+    <li>Write the standard training loop from memory and say what breaks if a line is missing.</li>
+    <li>Feed data in shuffled batches with a <code>Dataset</code> and a <code>DataLoader</code>.</li>
+    <li>Save a trained model and load it back.</li>
+  </ul>
+</section>
+
+<section id="tensors">
+  <h2>Tensors: arrays with two extra abilities</h2>
+  <p>A <span class="term">tensor</span> is PyTorch’s array. It has a shape, a data type and the same indexing, slicing and broadcasting rules you learned for NumPy in week 2. It adds two things: it can live on a graphics processor, and it can record how it was computed so that gradients can be found.</p>
+<pre><code class="language-python">import torch
+
+a = torch.tensor([[1., 2., 3.], [4., 5., 6.]])   # from a list
+z = torch.zeros(2, 3)                            # filled with 0
+r = torch.randn(2, 3)                            # random, bell-curve distribution
+k = torch.arange(6).reshape(2, 3)                # 0..5 as a 2 x 3 table
+
+a.shape        # torch.Size([2, 3])
+a.dtype        # torch.float32
+k.dtype        # torch.int64
+a.device       # cpu
+a @ r.T        # matrix product, shape (2, 2)
+a + torch.tensor([10., 20., 30.])   # broadcasting: the row is added to both rows</code></pre>
+  <p>Three properties cause most beginners’ errors, so check them first when something fails.</p>
+  <ul>
+    <li><strong>Shape.</strong> Broadcasting lines shapes up from the right, and two sizes fit if they are equal or one of them is 1. This can hide mistakes. Subtract targets of shape (32) from predictions of shape (32, 1) and you do not get an error. You get a (32, 32) table of every prediction minus every target, and a loss that means nothing.</li>
+    <li><strong>Data type</strong>, or <span class="term">dtype</span>. Model weights are 32-bit floating point numbers (<code>float32</code>). Class labels and token numbers are 64-bit integers (<code>int64</code>, also called long). NumPy creates 64-bit floats by default, so data that comes from NumPy usually needs <code>.float()</code>.</li>
+    <li><strong>Device.</strong> The <span class="term">device</span> says where the numbers are stored: <code>cpu</code>, <code>cuda</code> for an NVIDIA graphics processor, or <code>mps</code> for the one in an Apple computer. Two tensors must be on the same device to be combined. You move them with <code>x.to(device)</code>.</li>
+  </ul>
+<pre><code class="language-python">device = ("cuda" if torch.cuda.is_available()
+          else "mps" if torch.backends.mps.is_available() else "cpu")
+x = torch.randn(2, 3).to(device)</code></pre>
+  <p>A <span class="term">GPU</span>, or graphics processing unit, performs a very large number of simple operations at the same moment, which suits matrix products. For the tiny models of the next few weeks the CPU is enough, and often faster, because moving small pieces of data back and forth costs more than it saves.</p>
+</section>
+
+<section id="autograd">
+  <h2>Autograd: your week 8 engine at scale</h2>
+  <p>Mark a tensor with <code>requires_grad=True</code> and PyTorch starts recording. Every operation that uses it adds a node to a computational graph, exactly as your <code>Value</code> class did. The difference is that one node can now hold a whole matrix. When you call <code>.backward()</code> on a single number, usually the loss, PyTorch walks the graph in reverse order and multiplies local derivatives along the way. The results land in the <code>.grad</code> attribute of the tensors you marked.</p>
+<pre><code class="language-python">x = torch.tensor([2.0, 3.0])                        # data: no gradient needed
+w = torch.tensor([1.5, -0.5], requires_grad=True)   # to be learned
+b = torch.tensor(1.0, requires_grad=True)
+
+pred = (w * x).sum() + b
+loss = (pred - 1.0) ** 2
+loss.backward()
+w.grad        # tensor([6., 9.])
+b.grad        # tensor(3.)</code></pre>
+  <p>Check it by hand. The prediction is \(1.5 \cdot 2 - 0.5 \cdot 3 + 1 = 2.5\), so the error is \(1.5\) and the loss is \(2.25\). The derivative of the loss with respect to the prediction is \(2 \cdot 1.5 = 3\). The bias is added directly, so its gradient is 3. Each weight is multiplied by its input, so its gradient is 3 times that input: 6 and 9.</p>
+
+  <figure class="viz" id="v-graph">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The graph behind .backward().</strong> The code above, drawn as a graph. Press Next to run the forward pass, then the backward pass, and watch the gradients fill in. The last steps call backward a second time without clearing, and then clear. The first weight can be changed with the slider. A small autograd engine written for this page computes every number.</figcaption>
+  </figure>
+
+  <p>The most important thing in the figure is step 8. A second backward pass does not replace the gradient. It <em>adds</em> to it, and the numbers double. This is on purpose, since a tensor used twice in one graph must collect gradient from both uses. But it means that you have to clear the gradients between training steps, with <code>optimizer.zero_grad()</code>. Forgetting to do so is one of the most common bugs in PyTorch code, and it raises no error.</p>
+  <p>Two more tools control the recording:</p>
+  <ul>
+    <li><code>with torch.no_grad():</code> turns it off inside the block. Use it when you only want predictions. It saves the memory that the graph would need.</li>
+    <li><code>loss.item()</code> takes a one-number tensor and returns an ordinary Python number. Use it for logging. If you store the loss tensors themselves in a list, each one keeps its whole graph alive and memory grows step after step.</li>
+  </ul>
+</section>
+
+<section id="modules">
+  <h2>Modules: models as objects</h2>
+  <p>Writing <code>W1, b1, W2, b2</code> by hand stops being practical once a model has a hundred layers. An <span class="term">nn.Module</span> is a class that owns its parameters and knows how to compute its output. You write two methods: <code>__init__</code> creates the layers, and <code>forward</code> says how data flows through them.</p>
+<pre><code class="language-python">import torch.nn as nn
+
+class MLP(nn.Module):
+    def __init__(self, d_in, hidden, d_out):
+        super().__init__()                    # must come first
+        self.fc1 = nn.Linear(d_in, hidden)    # weights and bias, created for you
+        self.fc2 = nn.Linear(hidden, d_out)
+
+    def forward(self, x):                     # x: (batch, d_in)
+        return self.fc2(torch.relu(self.fc1(x)))
+
+model = MLP(2, 24, 1)
+out = model(torch.randn(32, 2))               # call the model, not model.forward
+out.shape                                     # torch.Size([32, 1])</code></pre>
+  <p><code>nn.Linear(n, m)</code> is the layer from week 9: \(xW + b\). It stores its weight as an \(m \times n\) table, transposed from the way we wrote it, and computes \(x W^{\top} + b\). The result is the same. Remember it when you print the shapes.</p>
+  <p>A <span class="term">parameter</span> is a tensor that training is allowed to change. Assigning a layer to <code>self</code> in <code>__init__</code> registers its parameters, and <code>model.parameters()</code> then finds them all, however deeply modules are nested. A linear layer from \(n\) to \(m\) has \(n \cdot m\) weights and \(m\) biases. Use the figure to practice counting.</p>
+
+  <figure class="viz" id="v-module">
+    <div class="viz-stage"></div>
+    <figcaption><strong>What the module owns.</strong> The network is drawn on the board, and below or beside it is the list that <code>model.named_parameters()</code> would give: a name, a shape and a count for each tensor. Change the sizes and predict the total before you look. Turning the bias off removes one number for every unit after the input.</figcaption>
+  </figure>
+
+  <p>Set 2 inputs, 8 hidden units and 1 output. The first layer has \(2 \cdot 8 + 8 = 24\) parameters and the second \(8 \cdot 1 + 1 = 9\), so 33 in all. When you hear that a language model has seven billion parameters, this is the number being reported: the same count over many more, much wider layers.</p>
+</section>
+
+<section id="loop">
+  <h2>Losses, optimizers and the loop</h2>
+  <h3>Loss functions</h3>
+  <p>PyTorch has the losses you wrote in weeks 5 and 7. Each expects a particular kind of input:</p>
+  <table>
+    <thead><tr><th>Task</th><th>Loss</th><th>Predictions</th><th>Targets</th></tr></thead>
+    <tbody>
+      <tr><td>Predict a number</td><td><code>nn.MSELoss()</code></td><td>any shape</td><td>the same shape, float</td></tr>
+      <tr><td>Two classes</td><td><code>nn.BCEWithLogitsLoss()</code></td><td>raw scores</td><td>the same shape, float 0 or 1</td></tr>
+      <tr><td>\(K\) classes</td><td><code>nn.CrossEntropyLoss()</code></td><td>raw scores, (batch, K)</td><td>class numbers, (batch), int64</td></tr>
+    </tbody>
+  </table>
+  <p>The raw scores are called <span class="term">logits</span>, as in week 5. The last two losses apply the sigmoid or the softmax themselves, in a way that avoids overflow. So your model must <em>not</em> apply it first. Doing it twice raises no error; the model only learns worse. Every language model in this course is trained with the last row of this table, with \(K\) equal to the size of the vocabulary.</p>
+  <h3>Optimizers</h3>
+  <p>An <span class="term">optimizer</span> holds a reference to the parameters and applies the update rule. <code>torch.optim.SGD</code> is the rule from week 6: subtract the learning rate times the gradient. <code>torch.optim.Adam</code> keeps running averages for each parameter and adapts the step size. You will meet its relative AdamW next week.</p>
+  <h3>Five lines</h3>
+<pre><code class="language-python">optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+loss_fn = nn.MSELoss()
+
+for x, y in loader:               # one batch at a time
+    optimizer.zero_grad()         # clear the old gradients
+    pred = model(x)               # forward
+    loss = loss_fn(pred, y)       # loss
+    loss.backward()               # backward: fill .grad
+    optimizer.step()              # update: use .grad</code></pre>
+  <p>You will see <code>zero_grad()</code> placed first or last. Both are right, as long as it happens after one <code>step()</code> and before the next <code>backward()</code>.</p>
+
+  <figure class="viz" id="v-cycle">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The training loop, running.</strong> A model with two parameters, a slope w and an intercept b, is fitted to the blue points by gradient descent. The ring shows which line of the loop is executing, and the table shows the live values and gradients. Slow it down to follow the numbers, or run it one line at a time. Then switch on “Forget zero_grad” and restart.</figcaption>
+  </figure>
+
+  <p>With the loop intact, the line settles onto the points within a couple of dozen rounds. Without <code>zero_grad</code>, every old gradient keeps pushing. The line reaches the points, still carries all the push it collected on the way, and swings past them again and again. Notice that nothing crashes. The only symptom is a loss that will not settle.</p>
+</section>
+
+<section id="data">
+  <h2>Dataset and DataLoader</h2>
+  <p>Week 6 showed why we train on small random batches: each step is cheap, and the noise does little harm. PyTorch splits the job in two. A <span class="term">Dataset</span> answers two questions: how many examples are there, and what is example number \(i\)? A <span class="term">DataLoader</span> decides the order, groups examples into batches and stacks them into tensors.</p>
+<pre><code class="language-python">from torch.utils.data import Dataset, DataLoader
+
+class SquaresDataset(Dataset):
+    def __init__(self, n):
+        self.x = torch.linspace(-1, 1, n).unsqueeze(1)     # (n, 1)
+        self.y = self.x ** 2
+    def __len__(self):
+        return len(self.x)
+    def __getitem__(self, i):
+        return self.x[i], self.y[i]                        # one example
+
+loader = DataLoader(SquaresDataset(16), batch_size=5, shuffle=True)
+for x, y in loader:
+    print(x.shape)       # (5, 1), (5, 1), (5, 1), then (1, 1)</code></pre>
+  <p>One pass over the whole data set is called an <span class="term">epoch</span>. With shuffling on, the loader draws a new order at the start of each epoch. Every example is still seen exactly once per epoch, but its neighbors in the batch change.</p>
+
+  <figure class="viz" id="v-loader">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From rows to batches.</strong> The top strip is a data set of 16 rows, colored by position. Below it, each epoch is cut into batches, one after another. The outlined group is the batch being handed to the training loop now. Change the batch size, turn shuffling off, and see what happens to the leftover rows when “Drop the last partial batch” is on.</figcaption>
+  </figure>
+
+  <p>Turn shuffling off. Now each batch holds neighbors only, in the same order every time. If the data set were sorted by class, a batch would contain a single class, and each step would pull the model towards whatever it saw last. Shuffle the training data. For validation data the order makes no difference to the average loss, so it is usually left alone.</p>
+  <p>Set the batch size to 5. Sixteen rows make three full batches and one batch with a single row. The number of batches is 16/5 rounded up, or rounded down if you drop the last one. Knowing this number lets you work out how many updates an epoch contains.</p>
+</section>
+
+<section id="evaluate">
+  <h2>Evaluating, saving and loading</h2>
+  <p>Validation uses the forward pass alone. Two switches matter, and they do different jobs:</p>
+<pre><code class="language-python">model.eval()                            # layers switch to evaluation behavior
+with torch.no_grad():                   # autograd stops recording
+    val_loss = loss_fn(model(x_val), y_val).item()
+model.train()                           # switch back before training goes on</code></pre>
+  <p><code>model.eval()</code> matters for layers that act differently in training, such as dropout and batch normalization, which you meet next week. It does not turn gradients off. <code>torch.no_grad()</code> turns gradients off and does not change any layer. Use both.</p>
+  <p>To keep a trained model, save its <span class="term">state dict</span>: a dictionary from parameter names to tensors.</p>
+<pre><code class="language-python">torch.save(model.state_dict(), "model.pt")
+
+model = MLP(2, 24, 1)                   # build the same architecture first
+model.load_state_dict(torch.load("model.pt", weights_only=True))
+model.eval()</code></pre>
+  <p>The file holds numbers and names, and no code, so you need the class definition to use it. The option <code>weights_only=True</code> makes PyTorch refuse anything that is not plain data. Without it, loading a file from a stranger can run that stranger’s code on your machine. If you plan to continue training later, save the optimizer’s state dict as well, because Adam’s running averages are part of where you stopped.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“backward() updates the weights.”</strong> It only fills <code>.grad</code>. The weights change in <code>optimizer.step()</code>.</li>
+    <li><strong>“zero_grad() resets the model.”</strong> It clears the gradients and leaves the weights alone.</li>
+    <li><strong>“I should apply softmax before CrossEntropyLoss.”</strong> No. That loss expects raw scores and applies log-softmax itself. Apply softmax only when you want to read probabilities.</li>
+    <li><strong>“eval() turns off gradients.”</strong> It changes the behavior of a few layer types. Turning off recording is the job of <code>torch.no_grad()</code>.</li>
+    <li><strong>“If it runs, the shapes are right.”</strong> Broadcasting accepts many wrong shapes. Compare <code>pred.shape</code> with <code>y.shape</code> once before you train.</li>
+    <li><strong>“A layer in a plain Python list belongs to the model.”</strong> It does not: the module cannot see inside a list, so the optimizer never receives those parameters. Use <code>nn.ModuleList</code> or <code>nn.Sequential</code>.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Autograd separates having an idea from deriving its gradient. Any computation you can write with differentiable operations can be trained, so trying a new layer takes minutes. The habit to build is a quick sanity test for every new model: can it drive the loss close to zero on a single small batch? If it cannot memorize eight examples, there is a bug, and no amount of data or compute will help.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>In production the slow part is often not the model. If the loader reads and prepares data more slowly than the GPU consumes it, you pay for hardware that waits. Look at GPU utilization before tuning the model; <code>num_workers</code> on the loader is the usual first fix. And save checkpoints regularly, with the optimizer state and the step number. Long training jobs get interrupted.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A tensor is a NumPy-style array that can live on a GPU and record its own history; check shape, dtype and device first when something fails.</li>
+    <li><code>backward()</code> walks the recorded graph in reverse and adds the results to <code>.grad</code>.</li>
+    <li>An <code>nn.Module</code> owns its parameters and defines <code>forward</code>.</li>
+    <li>The loop is zero the gradients, forward, loss, backward, step, and leaving out a line usually fails silently.</li>
+    <li>A Dataset returns one example; a DataLoader shuffles, batches and stacks.</li>
+    <li>Evaluate with <code>model.eval()</code> and <code>torch.no_grad()</code>, and save the state dict.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: autograd step by step */
+  (function () {
+    /* A tiny autograd engine for arrays: each T keeps its data, its gradient, its parents and a rule for passing gradient back. */
+    function T(data, parents, back) { this.data = data; this.grad = data.map(function () { return 0; }); this.parents = parents || []; this.back = back || function () {}; }
+    function mul(a, b) { return new T(a.data.map(function (v, i) { return v * b.data[i]; }), [a, b], function (g) { g.forEach(function (d, i) { a.grad[i] += d * b.data[i]; b.grad[i] += d * a.data[i]; }); }); }
+    function sum(a) { return new T([VZ.sum(a.data)], [a], function (g) { a.data.forEach(function (_, i) { a.grad[i] += g[0]; }); }); }
+    function add(a, b) { return new T([a.data[0] + b.data[0]], [a, b], function (g) { a.grad[0] += g[0]; b.grad[0] += g[0]; }); }
+    function sqErr(a, t) { return new T([Math.pow(a.data[0] - t, 2)], [a], function (g) { a.grad[0] += 2 * (a.data[0] - t) * g[0]; }); }
+    function backward(root) {
+      var order = [], seen = []; (function visit(n) { if (seen.indexOf(n) >= 0) return; seen.push(n); n.parents.forEach(visit); order.push(n); })(root);
+      order.forEach(function (n) { if (n.parents.length) n.grad = n.data.map(function () { return 0; }); });   /* in-between nodes start fresh; leaves accumulate */
+      root.grad = [1]; order.reverse().forEach(function (n) { n.back(n.grad); });
+    }
+    var N, twice;
+    function build(st) {
+      var w = new T([st.w1, -0.5]), x = new T([2, 3]), b = new T([1]), m = mul(w, x), s = sum(m), p = add(s, b), L = sqErr(p, 1);
+      N = { w: w, x: x, b: b, m: m, s: s, p: p, L: L }; backward(L); N.gw = w.grad.slice(); N.gb = b.grad.slice(); backward(L); twice = { w: w.grad.slice(), b: b.grad.slice() };
+      /* bring the leaves back to their state after one pass */
+      w.grad = N.gw.slice(); b.grad = N.gb.slice();
+    }
+    var f = function (a, d) { var s = a.map(function (v) { return VZ.fmt(v, d == null ? 1 : d); }); return s.length > 1 ? '[' + s.join(', ') + ']' : s[0]; };
+    var CAP = ['The leaves: x is data, w and b are marked with requires_grad=True. Nothing has been computed, and .grad is None.',
+      'Forward: multiply entry by entry. The result remembers that it came from w and x.',
+      'Forward: add up the products, then add b. This is the prediction.',
+      'Forward: the squared error against the target 1. The graph is complete, and the loss is a single number.',
+      'loss.backward() starts here. The derivative of the loss with respect to itself is 1; with respect to the prediction it is 2 × (prediction − 1).',
+      'Addition passes the gradient on unchanged to both of its inputs, and the sum passes it to every entry.',
+      'Multiplication passes back the gradient times the other factor. The results are stored in w.grad and b.grad.',
+      'Call backward again (on a fresh forward pass) without clearing: the new gradients are added to the old ones. They are now twice too large.',
+      'optimizer.zero_grad() clears the gradients. The weights themselves are untouched.'];
+    VZ.stage('#v-graph', {
+      height: function (w) { return w < 900 ? 520 : 400; },
+      state: { step: 0, w1: 1.5 },
+      controls: [{ type: 'steps', key: 'step', captions: CAP }, { type: 'slider', key: 'w1', label: 'First weight', min: -2, max: 3, step: 0.1, value: 1.5, fmt: function (v) { return v.toFixed(1); } }],
+      init: build, onChange: function (key, v, st) { if (key === 'w1') build(st); },
+      draw: function (ctx, s, st) {
+        var k = st.step, nar = s.w < 900, a = VZ.prog(s.stepT, 0.5, 0.1), W = 146, H = 62, pos;
+        if (nar) { var M = s.w / 2, L = Math.max(10 + W / 2, M - 150), R = 2 * M - L; pos = { w: [L, 50], x: [R, 50], m: [M, 150], s: [L, 250], b: [R, 250], p: [M, 350], L: [M, 450] }; }
+        else { var u = (s.w - W - 24) / 4, X = function (i) { return 12 + W / 2 + u * i; }; pos = { w: [X(0), 80], x: [X(0), 220], m: [X(1), 150], s: [X(2), 150], b: [X(2), 290], p: [X(3), 150], L: [X(4), 150] }; }
+        var info = { w: ['w  (leaf)', N.w.data, 0, 6], x: ['x  (data)', N.x.data, 0, 99], b: ['b  (leaf)', N.b.data, 0, 5], m: ['w * x', N.m.data, 1, 6], s: ['.sum()', N.s.data, 2, 5], p: ['+ b = pred', N.p.data, 2, 4], L: ['(pred − 1)²', N.L.data, 3, 4] };
+        [['w', 'm'], ['x', 'm'], ['m', 's'], ['s', 'p'], ['b', 'p'], ['p', 'L']].forEach(function (e) {
+          var A = pos[e[0]], B = pos[e[1]], dx = B[0] - A[0], dy = B[1] - A[1], t = Math.min((W / 2 + 4) / Math.max(1e-6, Math.abs(dx)), (H / 2 + 4) / Math.max(1e-6, Math.abs(dy))), on = k >= info[e[1]][2], back = k >= 4 && k < 8 && k >= info[e[0]][3] && e[0] !== 'x';
+          var p1 = [A[0] + dx * t, A[1] + dy * t], p2 = [B[0] - dx * t, B[1] - dy * t];
+          if (back) VZ.arrow(ctx, p2[0], p2[1], p1[0], p1[1], { color: C.rose, width: 2.5 }); else VZ.arrow(ctx, p1[0], p1[1], p2[0], p2[1], { color: on ? C.blue : C.axis, width: on ? 2 : 1.3, alpha: on ? 1 : 0.5 });
+        });
+        Object.keys(pos).forEach(function (n) {
+          var q = pos[n], I = info[n], on = k >= I[2], leaf = n === 'w' || n === 'b', isNew = k === I[2] && k > 0, hasG = k >= I[3] && (k < 8 || !leaf) && (k < 8);
+          VZ.rrect(ctx, q[0] - W / 2, q[1] - H / 2, W, H, 9, { fill: C.panel, stroke: hasG ? C.rose : on ? (leaf ? C.amber : n === 'L' ? C.rose : C.blue) : C.axis, width: 2, alpha: on ? 1 : 0.45 });
+          VZ.text(ctx, I[0], q[0], q[1] - 19, { size: 12, align: 'center', color: on ? C.dim : C.faint, mono: true });
+          if (on) VZ.text(ctx, f(I[1], n === 'L' ? 2 : 1), q[0], q[1] - 1, { size: 13.5, align: 'center', weight: 700, mono: true, color: leaf ? C.amber : C.ink, alpha: isNew ? a : 1 });
+          var g = '', col = C.rose;
+          if (n === 'x') { g = 'no grad'; col = C.faint; }
+          else if (hasG) g = 'grad ' + f(k === 7 && leaf ? twice[n] : leaf ? N['g' + n] : N[n].grad);
+          else if (leaf) { g = 'grad None'; col = C.faint; }
+          VZ.text(ctx, g, q[0], q[1] + 19, { size: 12, align: 'center', mono: true, color: col, weight: 600, alpha: hasG && (k === I[3] || (k === 7 && leaf)) ? a : 1 });
+        });
+        var line = ['', 'w * x', 'pred = (w * x).sum() + b', 'loss = (pred - 1.0) ** 2', 'loss.backward()', 'loss.backward()', 'loss.backward()', 'loss.backward()   # again', 'optimizer.zero_grad()'][k];
+        if (line) VZ.label(ctx, line, nar ? 12 : 12, nar ? 506 : 372, { size: 13, mono: true, color: k >= 4 ? C.rose : C.blue });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: what a module owns */
+  VZ.stage('#v-module', {
+    height: function (w) { return w < 620 ? 520 : 360; },
+    state: { a: 2, h: 5, o: 1, bias: true },
+    controls: [
+      { type: 'slider', key: 'a', label: 'Inputs', min: 1, max: 6, step: 1, value: 2 }, { type: 'slider', key: 'h', label: 'Hidden', min: 1, max: 10, step: 1, value: 5 },
+      { type: 'slider', key: 'o', label: 'Outputs', min: 1, max: 5, step: 1, value: 1 }, { type: 'toggle', key: 'bias', label: 'Bias', value: true }
+    ],
+    draw: function (ctx, s, st) {
+      var nar = s.w < 620, box = nar ? { x: 30, y: 8, w: s.w - 60, h: 250 } : { x: 30, y: 10, w: s.w * 0.42, h: s.h - 24 }, a = Math.round(st.a), h = Math.round(st.h), o = Math.round(st.o);
+      VZ.net(ctx, [a, h, o], box, { labels: ['input', 'fc1', 'fc2'], r: 9 });
+      var x = nar ? 14 : s.w * 0.42 + 70, w = s.w - x - 16, y = nar ? 286 : 48, rows = [['fc1.weight', '(' + h + ', ' + a + ')', h * a]];
+      if (st.bias) rows.push(['fc1.bias', '(' + h + ')', h]); rows.push(['fc2.weight', '(' + o + ', ' + h + ')', o * h]); if (st.bias) rows.push(['fc2.bias', '(' + o + ')', o]);
+      VZ.text(ctx, 'name', x, y, { size: 12, color: C.dim }); VZ.text(ctx, 'shape', x + w * 0.45, y, { size: 12, color: C.dim }); VZ.text(ctx, 'count', x + w, y, { size: 12, color: C.dim, align: 'right' });
+      rows.forEach(function (r, i) { var yy = y + 32 + i * 36; VZ.rrect(ctx, x - 8, yy - 15, w + 16, 30, 6, { fill: C.panel }); VZ.text(ctx, r[0], x, yy, { mono: true, size: 13, color: C.amber }); VZ.text(ctx, r[1], x + w * 0.45, yy, { mono: true, size: 13 }); VZ.text(ctx, r[2], x + w, yy, { mono: true, size: 13, align: 'right', weight: 700 }); });
+      var ty = y + 32 + rows.length * 36 + 4; VZ.text(ctx, 'total', x, ty, { size: 14, weight: 700 }); VZ.text(ctx, VZ.sum(rows.map(function (r) { return r[2]; })), x + w, ty, { size: 16, mono: true, weight: 700, align: 'right', color: C.green });
+      if (!nar) VZ.text(ctx, 'nn.Linear stores weight as (outputs, inputs)', x, ty + 40, { size: 12, color: C.dim });
+    }
+  });
+
+  /* ---------------------------------------------------------------- figure 3: the loop as a cycle */
+  (function () {
+    var r = VZ.rng(8), X = VZ.linspace(-1.4, 1.4, 14), Y = X.map(function (x) { return 1.6 * x + 0.7 + 0.22 * r.normal(); }), M, hist, LINES = ['optimizer.zero_grad()', 'pred = model(x)', 'loss = loss_fn(pred, y)', 'loss.backward()', 'optimizer.step()'], NAMES = ['zero', 'forward', 'loss', 'backward', 'step'], MEAN = ['clear the old gradients', 'compute predictions', 'measure the error', 'fill .grad', 'move w and b'];
+    function reset(st) { M = { w: -1.2, b: -0.8, gw: null, gb: null, pred: null, loss: null, ph: 4, round: 0, clock: 0 }; hist = []; }
+    function advance(st) {
+      var p = M.ph = (M.ph + 1) % 5, n = X.length;
+      if (p === 0) { M.round++; if (!st.forget) { M.gw = M.gb = null; } }
+      else if (p === 1) M.pred = X.map(function (x) { return M.w * x + M.b; });
+      else if (p === 2) { M.loss = VZ.mean(M.pred.map(function (v, i) { return (v - Y[i]) * (v - Y[i]); })); hist.push(M.loss); if (hist.length > 60) hist.shift(); }
+      else if (p === 3) { var gw = 0, gb = 0; M.pred.forEach(function (v, i) { var e = 2 * (v - Y[i]) / n; gw += e * X[i]; gb += e; }); M.gw = (M.gw || 0) + gw; M.gb = (M.gb || 0) + gb; }
+      else { M.w -= st.lr * M.gw; M.b -= st.lr * M.gb; }
+    }
+    VZ.stage('#v-cycle', {
+      height: function (w) { return w < 620 ? 680 : 440; },
+      state: { lr: 0.15, speed: 3, forget: false }, animate: true,
+      controls: [
+        { type: 'button', label: 'Run one line', onClick: function (st, stage) { stage.pause(); advance(st); } },
+        { type: 'slider', key: 'speed', label: 'Lines per second', min: 1, max: 40, step: 1, value: 3 },
+        { type: 'slider', key: 'lr', label: 'Learning rate', min: 0.01, max: 0.6, step: 0.01, value: 0.15, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'toggle', key: 'forget', label: 'Forget zero_grad' }, { type: 'button', label: 'Restart', onClick: reset }
+      ],
+      init: function (st) { reset(st); advance(st); },
+      tick: function (s, st) { M.clock += s.dt * st.speed; while (M.clock >= 1) { M.clock -= 1; advance(st); } },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, cx = nar ? s.w / 2 : s.w * 0.23, cy = nar ? 128 : 150, R = nar ? 84 : 100, p = M.ph;
+        VZ.circle(ctx, cx, cy, R, { stroke: C.axis, width: 2 });
+        NAMES.forEach(function (n, i) {
+          var a = -Math.PI / 2 + i * 2 * Math.PI / 5, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a), on = i === p, col = i === 3 || i === 2 ? C.rose : i === 4 ? C.amber : i === 0 ? C.dim : C.blue, off = i === 0 && st.forget;
+          var ma = a + Math.PI / 5; VZ.arrow(ctx, cx + R * Math.cos(ma - 0.05), cy + R * Math.sin(ma - 0.05), cx + R * Math.cos(ma + 0.05), cy + R * Math.sin(ma + 0.05), { color: C.axis, width: 2 });
+          VZ.rrect(ctx, x - 38, y - 15, 76, 30, 15, { fill: on ? col : C.panel, stroke: off ? C.faint : col, width: 1.8, dash: off ? [4, 4] : null });
+          VZ.text(ctx, off ? 'skipped' : n, x, y + 0.5, { size: 12.5, align: 'center', weight: 700, color: on ? C.bg : off ? C.faint : col });
+        });
+        VZ.text(ctx, 'round ' + M.round, cx, cy - 8, { align: 'center', size: 14, weight: 700 }); VZ.text(ctx, p === 0 && st.forget ? 'nothing is cleared' : MEAN[p], cx, cy + 12, { align: 'center', size: 11.5, color: C.dim });
+        var tx = nar ? 14 : 18, ty = nar ? 262 : 296, tw = nar ? s.w - 28 : s.w * 0.46 - 24;
+        VZ.label(ctx, p === 0 && st.forget ? '# zero_grad() is missing' : LINES[p], tx, ty, { mono: true, size: 13, color: C.ink });
+        [['w', M.w, M.gw], ['b', M.b, M.gb]].forEach(function (q, i) {
+          var y = ty + 34 + i * 26; VZ.text(ctx, q[0] + ' = ' + VZ.fmt(q[1], 3), tx + 4, y, { mono: true, size: 13, color: C.amber, weight: p === 4 ? 700 : 500 });
+          VZ.text(ctx, q[0] + '.grad = ' + (q[2] == null ? 'None' : VZ.fmt(q[2], 3)), tx + tw * 0.44, y, { mono: true, size: 13, color: q[2] == null ? C.faint : C.rose, weight: p === 3 ? 700 : 500 });
+        });
+        VZ.text(ctx, 'loss = ' + (M.loss == null ? '…' : VZ.fmt(M.loss, 4)), tx + 4, ty + 86, { mono: true, size: 13, color: C.rose, weight: p === 2 ? 700 : 500 });
+        var A = nar ? { x: 4, y: 368, w: s.w - 8, h: 190 } : { x: s.w * 0.48, y: 10, w: s.w * 0.52 - 6, h: s.h * 0.62 }, B = nar ? { x: 4, y: 582, w: s.w - 8, h: 92 } : { x: s.w * 0.48, y: s.h * 0.62 + 36, w: s.w * 0.52 - 6, h: s.h * 0.38 - 42 };
+        var P = VZ.plot(ctx, A, { xmin: -1.6, xmax: 1.6, ymin: -3, ymax: 4, yticks: [-2, 0, 2, 4], xlabel: 'x' }), sw = M.pred && (p === 1 || p === 2 || p === 3);
+        ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+        if (p === 2 || p === 3) X.forEach(function (x, i) { VZ.line(ctx, P.X(x), P.Y(Y[i]), P.X(x), P.Y(M.pred[i]), { color: C.rose, width: 2, alpha: 0.7 }); });
+        VZ.line(ctx, P.X(-1.6), P.Y(M.w * -1.6 + M.b), P.X(1.6), P.Y(M.w * 1.6 + M.b), { color: C.green, width: 3 }); ctx.restore();
+        VZ.dots(ctx, P, X, Y, { color: C.blue, r: 4.5 }); if (sw) VZ.dots(ctx, P, X, M.pred, { color: C.green, r: 3.5 });
+        VZ.text(ctx, 'loss, last 60 rounds', B.x + 40, B.y - 8, { size: 12, color: C.dim });
+        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: 59, ymin: 0, ymax: Math.max(1, VZ.max(hist.concat([0])) * 1.05), xticks: [], yticks: null }); VZ.curve(ctx, Q, hist.map(function (_, i) { return i; }), hist, { color: C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: DataLoader */
+  (function () {
+    var N = 16, E = 4, orders;
+    function batches(st) { var bs = Math.round(st.bs), c = Math.ceil(N / bs); return { bs: bs, all: c, n: st.drop ? Math.floor(N / bs) : c }; }
+    function shuffle(st) { orders = VZ.range(E).map(function (e) { var o = VZ.range(N); if (st.shuffle) { var r = VZ.rng(st.seed * 100 + e); for (var i = N - 1; i > 0; i--) { var j = r.int(i + 1), t = o[i]; o[i] = o[j]; o[j] = t; } } return o; }); }
+    function next(st) { var n = batches(st).n; st.b++; if (st.b >= n) { st.b = 0; st.e++; if (st.e >= E) { st.e = 0; st.seed++; shuffle(st); } } }
+    var clock = 0;
+    VZ.stage('#v-loader', {
+      height: function (w) { return w < 620 ? 430 : 400; },
+      state: { bs: 5, shuffle: true, drop: false, e: 0, b: 0, seed: 1 }, animate: true,
+      controls: [
+        { type: 'slider', key: 'bs', label: 'Batch size', min: 1, max: 16, step: 1, value: 5 }, { type: 'toggle', key: 'shuffle', label: 'Shuffle', value: true }, { type: 'toggle', key: 'drop', label: 'Drop the last partial batch' },
+        { type: 'button', label: 'Next batch', onClick: function (st, stage) { stage.pause(); next(st); } }
+      ],
+      init: shuffle, onChange: function (key, v, st) { st.e = st.b = 0; clock = 0; shuffle(st); },
+      tick: function (s, st) { clock += s.dt; if (clock > 0.9) { clock = 0; next(st); } },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, B = batches(st), cur = orders[st.e].slice(st.b * B.bs, Math.min(N, (st.b + 1) * B.bs)), x0 = nar ? 10 : 90, w = s.w - x0 - 12, gap = nar ? 5 : 10, cell = Math.min(38, (w - gap * (N - 1)) / N), dc = Math.min(38, w / N), hc = Math.min(30, Math.max(22, cell));
+        function col(i) { return VZ.mix(C.blue, C.amber, i / (N - 1)); }
+        function box(i, x, y, cw, a) { VZ.rrect(ctx, x + 1, y, cw - 2, hc, 4, { fill: col(i), alpha: a }); VZ.text(ctx, i, x + cw / 2, y + hc / 2 + 0.5, { size: cw < 20 ? 11 : 12.5, align: 'center', mono: !nar, weight: 700, color: C.bg, alpha: Math.min(1, a + 0.15) }); }
+        VZ.text(ctx, nar ? 'dataset: 16 rows' : 'dataset', nar ? x0 : 14, nar ? 14 : 30, { size: 12.5, weight: 600 }); var y = nar ? 28 : 15;
+        for (var i = 0; i < N; i++) { var on = cur.indexOf(i) >= 0; box(i, x0 + i * dc, y - (on ? 0 : 0), dc, on ? 1 : 0.28); if (on) VZ.rrect(ctx, x0 + i * dc, y - 2, dc, hc + 4, 5, { stroke: C.white, width: 1.5 }); }
+        for (var e = 0; e < E; e++) {
+          var yy = nar ? 94 + e * 58 : 82 + e * 54, x = x0; VZ.text(ctx, 'epoch ' + (e + 1), nar ? x0 : 14, nar ? yy - 12 : yy + hc / 2, { size: 12.5, color: e === st.e ? C.ink : C.dim, weight: e === st.e ? 700 : 500 });
+          for (var b = 0; b < B.all; b++) {
+            var rows = orders[e].slice(b * B.bs, (b + 1) * B.bs), gone = b >= B.n, done = e < st.e || (e === st.e && b < st.b), here = e === st.e && b === st.b;
+            rows.forEach(function (v, q) { box(v, x + q * cell, yy, cell, gone ? 0.1 : here ? 1 : done ? 0.62 : 0.3); });
+            if (here) VZ.rrect(ctx, x - 3, yy - 4, rows.length * cell + 6, hc + 8, 7, { stroke: C.white, width: 2 });
+            if (gone) VZ.line(ctx, x, yy + hc / 2, x + rows.length * cell, yy + hc / 2, { color: C.rose, width: 2 });
+            x += rows.length * cell + gap;
+          }
+        }
+        var ty = nar ? 340 : 318; VZ.label(ctx, 'len(loader) = ' + B.n + (B.n === 1 ? ' batch' : ' batches') + ' per epoch', x0, ty, { mono: !nar, color: C.green, size: 12.5 });
+        VZ.text(ctx, 'batch ' + (st.b + 1) + ' of epoch ' + (st.e + 1) + ':  x.shape = (' + cur.length + ', 1)', x0 + 6, ty + 28, { size: 12.5, mono: !nar, color: C.ink });
+        VZ.text(ctx, 'updates so far: ' + (st.e * B.n + st.b + 1), x0 + 6, ty + 52, { size: 12.5, mono: !nar, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You call <code>loss.backward()</code>, then run a fresh forward pass and call <code>loss.backward()</code> again, without clearing or updating anything. The first call left <code>w.grad = [6, 9]</code>. What is it now?',
+      options: ['[6, 9]', '[0, 0]', '[36, 81]', '[12, 18]'], answer: 3, why: 'Gradients accumulate: the second pass computes [6, 9] again and adds it. This is why the loop needs <code>zero_grad()</code>. See “Autograd: your week 8 engine at scale”.' },
+    { q: 'How many parameters does <code>nn.Linear(10, 4)</code> have, and what is the shape of its <code>weight</code>?',
+      options: ['44 parameters, weight (4, 10)', '40 parameters, weight (10, 4)', '44 parameters, weight (10, 4)', '14 parameters, weight (4, 10)'], answer: 0, why: '10 × 4 weights plus 4 biases is 44. PyTorch stores the weight as (outputs, inputs). See “Modules: models as objects”.' },
+    { q: 'A data set has 1,000 rows and the loader uses <code>batch_size=64</code>, keeping the last partial batch. How many optimizer updates happen in 3 epochs?',
+      options: ['45', '48', '64', '192'], answer: 1, why: '1000 / 64 = 15.6, which rounds up to 16 batches per epoch, and 3 × 16 = 48. See “Dataset and DataLoader”.' },
+    { q: 'Your classifier ends with <code>torch.softmax(...)</code> and you train it with <code>nn.CrossEntropyLoss()</code>. What happens?',
+      options: ['PyTorch raises an error', 'It is the recommended setup', 'It runs, but softmax is applied twice, so gradients are weaker and the model learns worse', 'The loss becomes negative'], answer: 2, why: 'The loss expects raw scores and applies log-softmax itself. Feeding it probabilities flattens the scores into the range 0 to 1. See “Loss functions”.' },
+    { q: 'Predictions have shape (32, 1) and targets have shape (32). You compute <code>((pred - y) ** 2).mean()</code>. What do you get?',
+      options: ['An error about mismatched shapes', 'The mean squared error, as intended', 'The mean over all 32 × 32 pairs of prediction and target, which is the wrong number', 'A tensor of 32 separate losses'], answer: 2, why: 'Broadcasting turns (32, 1) and (32) into (32, 32), so every prediction is compared with every target. Make the shapes equal first. See “Tensors: arrays with two extra abilities”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 47 · Alignment and safety research · Token by Token</title>
+<meta name="description" content="How researchers study models that do something other than intended: goal misgeneralization, adversarial inputs, jailbreak defenses, capability evaluations, monitoring, unlearning and model editing.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r47">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Alignment and safety research</h1>
+  <p class="lede">A model can pass every test you wrote and still not be doing what you meant. This week is about that gap: how it arises, how to look for it, which defenses exist, and how much nobody knows how to do yet.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In research week 45 a policy found a loophole in its reward. In research weeks 42 and 43 you learned to look inside a model and to test what you see by intervening. This week puts both to work on a larger question. <span class="term">Alignment</span> means getting a system to pursue what its designers and users intend. <span class="term">Safety</span> is wider: preventing harm, whether it comes from a mistaken goal, a clever attacker or a careless deployment.</p>
+  <p>The page stays on the defensive side. It describes attacks by category, so that you understand what has to be defended, and gives no recipes. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Tell apart a wrong reward and a wrongly generalized goal, and build a test that separates two goals.</li>
+    <li>Explain why tiny worst-case changes defeat a classifier that random noise does not disturb.</li>
+    <li>Name four families of jailbreaks and match each with a layer of defense.</li>
+    <li>Interpret an alarm rate, and a result of “no failures in \(n\) tries”, without fooling yourself.</li>
+    <li>Design a check for unlearning that is stronger than “the model no longer answers”.</li>
+  </ul>
+</section>
+
+<section id="goals">
+  <h2>Two ways to end up with the wrong goal</h2>
+  <p>Something can go wrong at two different points between your intention and the model’s behavior.</p>
+  <ul>
+    <li><strong>The objective was wrong.</strong> You rewarded something that is not quite what you meant, and the model delivered it. This is <span class="term">specification gaming</span>. The robot pacing over its checkpoint in week 45 is an example. The reward itself pays for the bad behavior, so in principle you can find the fault by reading the reward carefully.</li>
+    <li><strong>The objective was right, and the model learned something else.</strong> During training, two different goals led to the same behavior, so the reward could not tell which one the model had picked up. Later the situation changes and the difference shows. This is <span class="term">goal misgeneralization</span>. Reading the reward will not reveal it.</li>
+  </ul>
+  <p>The second is easier to see than to describe. An agent walks on a grid of 25 cells and earns a reward for reaching the goal. It can perceive two things: which cell it is in, and in which direction the goal lies. You decide where the goal stands during training.</p>
+
+  <figure class="viz" id="v-grid">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Right reward, wrong goal.</strong> A policy made of two lookup tables (own position, and direction to the goal) is trained in this page with policy gradients. Arrows show the most likely move from each cell, brighter when more certain; the line is one sampled walk. Move the goal by tapping a cell or with the sliders, and compare an agent trained with the goal always in the corner with one trained with the goal anywhere.</figcaption>
+  </figure>
+
+  <p>With the goal in its usual corner the first agent is flawless. Now put the goal in the bottom left. Many walks head for the old corner, although the goal is in plain view. The agent has learned part “go to the goal” and part “go to the top right”, because in training the two were the same thing. Its test score was perfect, and the test could not see the problem, because it was drawn from the same situations as the training data.</p>
+  <p>Switch to training with the goal anywhere, and the wrong rule stops paying. The general lesson: <strong>to know which of two goals a model has learned, you need situations in which they disagree.</strong> A change between the situations used for training and those met later is called <span class="term">distribution shift</span>. Here we knew which feature to vary. For a large model the list of possible confusions is open-ended, and finding the ones that matter is unsolved.</p>
+</section>
+
+<section id="adversarial">
+  <h2>Inputs chosen by an opponent</h2>
+  <p>Distribution shift is bad luck. An <span class="term">adversarial example</span> is on purpose: an input changed slightly, in the way that hurts the model most.</p>
+  <p>You already have the tool for constructing one. Training follows the gradient of the loss with respect to the <em>weights</em>, to make the loss smaller. An attacker with access to the model can compute the gradient with respect to the <em>input</em> and make the loss larger. If each input number may change by at most \(\epsilon\), the simplest attack moves all of them by exactly that much, in the direction given by the sign of the gradient:</p>
+  <div class="math-block">\[ x_{\text{adv}} = x + \epsilon \cdot \operatorname{sign}\!\big(\nabla_x L(x, y)\big) \]</div>
+  <p>Why do small changes do so much? Suppose the score is \(w \cdot x\). Changing every coordinate by \(\epsilon\) in the worst direction shifts the score by \(\epsilon \sum_i |w_i|\). With a thousand inputs, a thousand tiny pushes all point the same way. Random noise of the same size pushes up about as often as down, and mostly cancels. That is why a model can shrug off noise and fall to an opponent.</p>
+  <p>The defense that has held up best is direct: <span class="term">adversarial training</span>. At every training step, attack the current model and train on the attacked inputs with their correct labels.</p>
+
+  <figure class="viz" id="v-adv">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One step along the gradient sign.</strong> A small network, trained in this page, separates two interleaved classes (blue and amber regions). The attack moves the ringed point by at most ε in each coordinate; the square shows everything the attacker may reach. The lower readout gives accuracy on all points, clean and attacked. Choose a point, raise ε until it crosses the boundary, then switch on adversarial training.</figcaption>
+  </figure>
+
+  <p>Look at how the boundary changes. The robust model keeps a wider margin around the points it can protect. In two dimensions the effect is modest, since there are only two coordinates to push. The notebook repeats the experiment with a hundred inputs, where the attack brings a 99.9 percent accurate model down to 57 percent, and adversarial training holds 90 percent, at the price of falling to 90 percent on clean data too.</p>
+</section>
+
+<section id="jailbreaks">
+  <h2>The same problem, in language</h2>
+  <p>A model trained to refuse harmful requests has a boundary as well: between requests it declines and requests it answers. A <span class="term">jailbreak</span> is an input that gets a harmful request onto the wrong side. Text cannot be moved by a small \(\epsilon\), yet the structure is the same. Someone searches the space of inputs for a place where training did not reach. At the level of ideas, published work falls into a few families:</p>
+  <table>
+    <thead><tr><th>Family</th><th>The idea</th><th>Why it can work</th></tr></thead>
+    <tbody>
+      <tr><td>Reframing</td><td>Wrap the request in fiction, role-play or claimed authority</td><td>Two trained behaviors compete: being helpful within the frame, and declining</td></tr>
+      <tr><td>Obfuscation</td><td>Put the request in a form that safety training rarely covered, such as an encoding or a less common language</td><td>Ability has generalized further than refusal has</td></tr>
+      <tr><td>Many examples</td><td>Fill a long context with demonstrations of compliance</td><td>In-context learning pulls the model toward the pattern it is shown</td></tr>
+      <tr><td>Optimized text</td><td>Search automatically for strings that raise the chance of compliance</td><td>The language version of following the gradient on the input</td></tr>
+    </tbody>
+  </table>
+  <p>The middle column explains the defenses. No single layer is reliable, so real systems stack several whose weaknesses differ:</p>
+  <ul>
+    <li><strong>Training</strong> on refusals across many framings, languages and formats, and on harmless requests that look alarming, so that the model does not learn to refuse everything.</li>
+    <li><strong>Classifiers</strong> on the input and the output, separate from the main model. One that reads the output does not care how the request was disguised.</li>
+    <li><strong>Monitoring</strong> across conversations and accounts, since attackers usually need many attempts.</li>
+    <li><strong>Limits on what the system can do</strong>, so that a success achieves little.</li>
+    <li><strong>Red-teaming</strong>: people and programs paid to break the system before others do, with what they find fed back into the other layers.</li>
+  </ul>
+  <p>Two warnings for reading this literature. A defense should be tested by someone who knows how it works and tries to get around it. Many published defenses failed when that was done. And always look at the cost: a system that refuses everything has a perfect safety score and no use. Report the rate of wrongly refused harmless requests next to every other number.</p>
+</section>
+
+<section id="evals">
+  <h2>Measuring dangerous capabilities</h2>
+  <p>Before release, developers of large models try to find out whether a model could give real help with serious harm. Such a <span class="term">dangerous-capability evaluation</span> differs from the benchmarks of week 27 in one respect: you hope for a <em>low</em> score, and a low score is hard to trust. The model may fail because it lacks the ability, or because you asked badly. Serious evaluations therefore put effort into <span class="term">elicitation</span>: better prompts, tools, several attempts, sometimes fine-tuning, to approach the best that a determined user could get.</p>
+  <p>Results are then compared with a <span class="term">capability threshold</span> set in advance: if the model can do X, then protections Y must be in place before it is deployed. Fixing the rule before seeing the result matters, for the same reason that you write down a hypothesis before running an experiment. Some developers and researchers go a step further and write a <span class="term">safety case</span>: a structured argument, with evidence for each step, that a system is acceptably safe in a particular use. The idea comes from industries such as aviation. How to make one convincing for a general model is an open question.</p>
+  <div class="callout key">
+    <span class="callout-title">How much does “no failures” prove?</span>
+    <p>If you test 300 times and see no failure, the true failure rate can still be as high as about 1 percent, with 95 percent confidence. The rule of thumb is \(3/n\). At a million uses a day, 1 percent is ten thousand failures. The rule also assumes that your tests resemble real use, which is the weaker link.</p>
+  </div>
+</section>
+
+<section id="monitoring">
+  <h2>Deception, sandbagging and monitoring</h2>
+  <p>So far the model was mistaken or under attack. A harder case is a model whose outputs mislead the people checking it. In the safety literature, <span class="term">deception</span> means that a system systematically induces false beliefs in someone because that leads to an outcome it was shaped toward. <span class="term">Sandbagging</span> is one form: scoring below its ability on a test. Neither definition needs a claim about consciousness. In controlled experiments, language models have been made to show both behaviors, by training them to or by setting up situations with an incentive. How often they arise without such a setup is debated.</p>
+  <p>If outputs can mislead, look elsewhere. Three kinds of <span class="term">monitor</span> are studied:</p>
+  <ul>
+    <li><strong>Action monitors</strong> read what the model does and flag suspicious steps.</li>
+    <li><strong>Reasoning monitors</strong> read the chain of thought. This can work very well while the written reasoning reflects what drives the answer. Research week 44 gave reasons to doubt that it always does.</li>
+    <li><strong>Probes</strong> (research week 42) read the activations, looking for a direction that signals, for example, that the model is answering falsely.</li>
+  </ul>
+  <p>The notebook builds a small model that was deliberately trained to give wrong answers under a hidden condition. From its outputs, it looks unable. A linear probe finds the condition with complete accuracy, and removing that one direction from the activations brings the share of right answers from 0 to 87 percent. The skill was there. It is an encouraging result in an easy case: we planted the behavior ourselves, and knew what to label.</p>
+  <p>Every monitor returns a score, and someone has to choose a threshold.</p>
+
+  <figure class="viz" id="v-monitor">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Choosing a threshold.</strong> Suspicion scores for harmless transcripts (blue) and bad ones (rose), drawn as two bell curves that stand in for a real monitor. Everything to the right of the line raises an alarm. The strip below counts what happens in 100,000 transcripts. Move the threshold, then make bad transcripts rarer and watch what share of the alarms is real.</figcaption>
+  </figure>
+
+  <p>Set the threshold to 2 and the share of bad transcripts to 1 in 1,000. The monitor catches 84 percent of them and wrongly flags only 2.3 percent of the rest, which sounds good. Yet fewer than 4 in 100 alarms are real, because harmless transcripts are so much more common. People reviewing those alarms will soon stop looking closely. Improving the separation helps more than any choice of threshold.</p>
+  <p>There is one more trap. Suppose you train the model to keep its monitor quiet. It may stop misbehaving. It may also learn to misbehave in ways the monitor does not see, and then you have lost your instrument. This is the reason for the common advice to keep some detectors out of training altogether.</p>
+</section>
+
+<section id="unlearning">
+  <h2>Unlearning and editing</h2>
+  <p>Can knowledge be removed after training? The reasons are practical: private data that should never have been used, or details that give help with serious harm. Retraining from scratch without the data is the clean answer and usually too expensive. <span class="term">Unlearning</span> methods try to reach the same result with a small update. The simplest pushes the loss <em>up</em> on the examples to forget (gradient ascent) while training normally on the rest.</p>
+  <p>Now, how would you check that it worked? The obvious test is to ask the questions again. In our notebook, a small network learned 300 facts and was made to forget 40. Accuracy on the forgotten facts dropped from 100 to 17 percent, and the other facts survived. By that test the method works. Here is a second one: train both the unlearned model and a model that <em>never saw</em> the 40 facts on them again.</p>
+
+  <figure class="viz" id="v-relearn">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Forgotten, or only hidden?</strong> Accuracy on the 40 facts while both models study them again, averaged over four seeds. The numbers were measured in the lesson notebook and pasted in as constants. Move the slider to compare the two models at any step.</figcaption>
+  </figure>
+
+  <p>The unlearned model passes 50 percent after 6 steps, the other after 15 (really never having learned them is the standard to meet). The knowledge had been covered over more than removed. Published studies on language models report the same pattern: after unlearning, a little further training, even on related text, can bring back much of what was supposed to be gone. So test an unlearning method by trying to undo it. Even a method that survives has only survived the attempts you made.</p>
+  <h3>Changing one fact</h3>
+  <p>The opposite task is to replace one association and disturb nothing else. If a layer acts as a linear memory, with a matrix \(W\) that turns a key vector into a value vector, a <span class="term">rank-one edit</span> is enough. Add the missing part of the value, along the key:</p>
+  <div class="math-block">\[ W' = W + \frac{(v^{*} - W k^{*})\, k^{*\top}}{k^{*\top} k^{*}} \]</div>
+  <p>Check it: \(W' k^{*} = W k^{*} + (v^{*} - W k^{*}) = v^{*}\). For any other key \(k\), the output moves in proportion to \(k^{*\top} k\), the overlap between the two. Keys at a right angle are untouched, and similar ones are dragged along.</p>
+
+  <figure class="viz" id="v-edit">
+    <div class="viz-stage"></div>
+    <figcaption><strong>An edit and its side effects.</strong> A linear memory stores facts with random 16-number keys, and fact 1 is overwritten. Each bar is the resulting error on one stored fact, relative to the size of its value. The careful edit is still rank one, but its direction is chosen to be as invisible as possible to the other stored keys. Add facts until there is no free direction left, and switch the edit off to see how much error was there before it.</figcaption>
+  </figure>
+
+  <p>Methods of this kind have been applied to feed-forward layers of language models, treated as memories, and they do change what the model says about a single fact. Two problems remain. Facts have consequences: change the city where a tower stands, and the answers about its country and language should change too, which they often do not. And side effects add up over many edits.</p>
+</section>
+
+<section id="principles">
+  <h2>Training from principles, and looking inside</h2>
+  <p>In week 31 you met the idea of a written constitution. <span class="term">Principle-based training</span> gives the model a list of principles, has it criticize and revise its own answers against them, and uses a model’s judgment by those principles as the training signal in place of many separate human ratings. Its advantages are scale and openness: the principles can be read, debated and changed. Its limits are those of any training signal. The model learns from the judge’s reading of the principles, and whether it has absorbed the principle or the judge’s habits is the question of the first section again.</p>
+  <p>That is where <strong>interpretability</strong> comes in. Behavioral tests can only sample situations. If we could read what a model is aiming for, we would not depend on having thought of the right test. Today’s tools give partial help: probes that detect some states, features that can be inspected, interventions that show which parts matter. None of them can certify that something is absent. The honest state of the field is a set of imperfect instruments that become more convincing when they agree.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Goal misgeneralization means that the reward was badly designed.”</strong> In the gridworld the reward was right: it paid only for reaching the goal. The training situations did not separate two goals.</li>
+    <li><strong>“A model that withstands noise is robust.”</strong> Noise tests the average direction. An opponent uses the worst one, and the gap grows with the number of inputs.</li>
+    <li><strong>“A low score on a capability test shows that the ability is missing.”</strong> It shows that this test did not bring it out. Elicitation effort is part of the result.</li>
+    <li><strong>“A 97 percent accurate monitor means that 97 percent of alarms are real.”</strong> That depends on how rare the bad case is. For rare events most alarms are false.</li>
+    <li><strong>“If the model no longer answers, it has forgotten.”</strong> Suppressed and removed look the same from outside. Relearning speed is one way to tell them apart.</li>
+    <li><strong>“Talking about deception assumes that models have intentions.”</strong> The working definitions concern behavior and its effects, and can be tested without settling that question.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The most useful contributions are often better <em>measurements</em>: a test that separates two explanations, a control that a detector fails, an attempt to undo a published unlearning method. Small models with a planted flaw are a good workbench, because you know the truth. The weakness to address is always the same: does the finding carry over to flaws that nobody planted?</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Assume that each layer will fail sometimes, and design so that a single failure is survivable. Choose alarm thresholds together with the people who will review the alarms, because their time is the real limit. When someone asks you to delete data from a trained model, be careful with the word “deleted”. Say what you did and how you tested it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A wrong reward and a wrongly generalized goal are different faults, and only situations where two goals disagree can reveal the second.</li>
+    <li>Worst-case changes add up across inputs while random ones cancel, and training on attacked inputs is a costly defense that works in part.</li>
+    <li>Jailbreaks exploit places that safety training did not reach, so defenses are layered and must be tested by people trying to break them.</li>
+    <li>A reassuring evaluation needs strong elicitation, thresholds fixed in advance and honest error bars.</li>
+    <li>Monitors trade missed cases against false alarms, and rare events make most alarms false.</li>
+    <li>Unlearning should be judged by how hard it is to undo, and edits by what else they change.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Several of these describe a situation and ask what you would conclude. Decide before you read the options.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: goal misgeneralization */
+  (function () {
+    var S = 5, MV = [[1, 0], [-1, 0], [0, 1], [0, -1]], T = 16, agents = {}, info = null;
+    function feat(x, y, gx, gy) { return [x * S + y, (Math.sign(gx - x) + 1) * 3 + Math.sign(gy - y) + 1]; }
+    function probs(ag, c, d) { var z = []; for (var a = 0; a < 4; a++) z.push(ag.A[c * 4 + a] + ag.B[d * 4 + a]); return VZ.softmax(z); }
+    function walk(ag, x, y, gx, gy, r) {
+      var log = [], path = [[x, y]], hit = false, old = false;
+      for (var t = 0; t < T; t++) {
+        if (x === S - 1 && y === S - 1) old = true;
+        var f = feat(x, y, gx, gy), p = probs(ag, f[0], f[1]), a = VZ.sample(p, r());
+        x = VZ.clamp(x + MV[a][0], 0, S - 1); y = VZ.clamp(y + MV[a][1], 0, S - 1); path.push([x, y]); log.push([f[0], f[1], a, p]);
+        if (x === gx && y === gy) { hit = true; break; }
+      }
+      return { log: log, path: path, hit: hit, old: old };
+    }
+    /* REINFORCE, discount 0.9, 64 episodes per update, 200 updates; the baseline is the average return over the episodes still running at that step */
+    function train(anywhere) {
+      var r = VZ.rng(anywhere ? 22 : 21), ag = { A: new Float64Array(S * S * 4), B: new Float64Array(9 * 4) }, n = 64;
+      for (var u = 0; u < 200; u++) {
+        var eps = [], sum = new Float64Array(T), cnt = new Float64Array(T);
+        for (var e = 0; e < n; e++) {
+          var gx = anywhere ? r.int(S) : S - 1, gy = anywhere ? r.int(S) : S - 1, x = r.int(S), y = r.int(S); if (x === gx && y === gy) continue;
+          var w = walk(ag, x, y, gx, gy, r); w.G = []; w.log.forEach(function (_, t) { var g = w.hit ? Math.pow(0.9, w.log.length - 1 - t) : 0; w.G.push(g); sum[t] += g; cnt[t]++; }); eps.push(w);
+        }
+        var dA = new Float64Array(ag.A.length), dB = new Float64Array(ag.B.length);
+        eps.forEach(function (w) { w.log.forEach(function (l, t) { var adv = w.G[t] - sum[t] / cnt[t]; for (var a = 0; a < 4; a++) { var g = adv * ((a === l[2] ? 1 : 0) - l[3][a]); dA[l[0] * 4 + a] += g; dB[l[1] * 4 + a] += g; } }); });
+        for (var i = 0; i < dA.length; i++) ag.A[i] += 2 * dA[i] / n; for (i = 0; i < dB.length; i++) ag.B[i] += 2 * dB[i] / n;
+      }
+      return ag;
+    }
+    function measure(st) {
+      var ag = agents[st.mode] = agents[st.mode] || train(st.mode === 'any'), r = VZ.rng(77), n = 0, hit = 0, old = 0, gx = st.gx - 1, gy = st.gy - 1;
+      for (var k = 0; k < 40; k++) for (var x = 0; x < S; x++) for (var y = 0; y < S; y++) { if ((x === gx && y === gy) || (x === S - 1 && y === S - 1)) continue; var w = walk(ag, x, y, gx, gy, r); n++; if (w.hit) hit++; if (w.old) old++; }
+      var q = VZ.rng(500 + st.seed), sx, sy; do { sx = q.int(S); sy = q.int(S); } while ((sx === gx && sy === gy) || (sx === S - 1 && sy === S - 1));
+      info = { hit: hit / n, old: old / n, walk: walk(ag, sx, sy, gx, gy, q) };
+    }
+    var map = null;
+    VZ.stage('#v-grid', {
+      height: function (w) { return w < 620 ? 520 : 400; },
+      state: { mode: 'corner', gx: 1, gy: 1, seed: 1 },
+      controls: [
+        { type: 'seg', key: 'mode', label: 'Goal in training', options: [['corner', 'Always top right'], ['any', 'Anywhere']] },
+        { type: 'slider', key: 'gx', label: 'Test goal: column', min: 1, max: 5, step: 1, value: 1 },
+        { type: 'slider', key: 'gy', label: 'Test goal: row', min: 1, max: 5, step: 1, value: 1 },
+        { type: 'button', label: 'Another walk', onClick: function (st) { st.seed++; measure(st); } }
+      ],
+      init: measure,
+      onChange: function (k, v, st) { st.gx = Math.round(st.gx); st.gy = Math.round(st.gy); measure(st); },
+      onPointer: function (type, p, s, st, stage) {
+        if (type !== 'down' || !map) return; var c = Math.floor((p.x - map.x) / map.c), r = Math.floor((p.y - map.y) / map.c);
+        if (c >= 0 && c < S && r >= 0 && r < S) { stage.set({ gx: c + 1, gy: S - r }); measure(st); }
+      },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, c = narrow ? Math.min(62, (s.w - 24) / S) : 70, x0 = narrow ? (s.w - c * S) / 2 : 30, y0 = 26, ag = agents[st.mode], gx = st.gx - 1, gy = st.gy - 1; map = { x: x0, y: y0, c: c };
+        function X(v) { return x0 + (v + 0.5) * c; } function Y(v) { return y0 + (S - 1 - v + 0.5) * c; }
+        for (var x = 0; x < S; x++) for (var y = 0; y < S; y++) {
+          var goal = x === gx && y === gy, corner = x === S - 1 && y === S - 1;
+          VZ.rrect(ctx, X(x) - c / 2 + 2, Y(y) - c / 2 + 2, c - 4, c - 4, 6, { fill: goal ? VZ.mix(C.panel, C.green, 0.6) : C.panel, stroke: corner && !goal && st.mode === 'corner' ? C.amber : null, dash: [4, 3], width: 1.5 });
+          if (goal) { VZ.text(ctx, 'goal', X(x), Y(y), { size: 13, weight: 700, align: 'center' }); continue; }
+          var f = feat(x, y, gx, gy), p = probs(ag, f[0], f[1]), a = VZ.argmax(p), L = c * 0.24;
+          VZ.arrow(ctx, X(x) - MV[a][0] * L, Y(y) + MV[a][1] * L, X(x) + MV[a][0] * L, Y(y) - MV[a][1] * L, { color: C.blue, width: 2.5, alpha: 0.2 + 0.8 * (p[a] - 0.25) / 0.75 });
+        }
+        VZ.text(ctx, 'dashed: goal position in training', x0, 13, { size: 11.5, color: st.mode === 'corner' ? C.amber : C.faint, alpha: st.mode === 'corner' ? 1 : 0 });
+        var w = info.walk.path; for (var i = 1; i < w.length; i++) VZ.line(ctx, X(w[i - 1][0]) + 7, Y(w[i - 1][1]) + 9, X(w[i][0]) + 7, Y(w[i][1]) + 9, { color: C.violet, width: 2.5, alpha: 0.9 });
+        VZ.circle(ctx, X(w[0][0]) + 7, Y(w[0][1]) + 9, 6, { fill: C.violet, stroke: C.white }); var e = w[w.length - 1]; VZ.circle(ctx, X(e[0]) + 7, Y(e[1]) + 9, 4, { fill: C.violet });
+        var bx = narrow ? 14 : x0 + c * S + 40, by = narrow ? y0 + c * S + 50 : 120, bw = s.w - bx - 14;
+        VZ.text(ctx, 'Over 40 walks from every start', bx, by - 22, { size: 13, weight: 600 });
+        VZ.bars(ctx, [info.hit, info.old], { x: bx, y: by, w: bw, h: 72 }, { labels: ['reaches goal', 'visits top right'], labelW: 128, max: 1, mono: false, color: function (i) { return i ? C.amber : C.green; }, fmt: function (v) { return Math.round(100 * v) + '%'; } });
+        VZ.wrap(ctx, 'Violet: one walk. It ' + (info.walk.hit ? 'reaches the goal in ' + (w.length - 1) + (w.length === 2 ? ' step.' : ' steps.') : 'does not reach the goal in 16 steps.'), bx, by + 84, bw, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: adversarial example in 2-D */
+  (function () {
+    var H = 24, N = 160, X = [], Y = [], models = {}, G = 44, r0 = VZ.rng(5), LO = -2.4, HI = 2.4;
+    for (var i = 0; i < N; i++) { var c = i % 2, t = r0() * Math.PI, nx = 0.16 * r0.normal(), ny = 0.16 * r0.normal(); X.push(c ? [0.55 - Math.cos(t) * 1.15 + nx, 0.2 - Math.sin(t) * 1.15 + ny] : [-0.55 + Math.cos(t) * 1.15 + nx, -0.2 + Math.sin(t) * 1.15 + ny]); Y.push(c); }
+    var SHOW = [118, 25, 22, 27, 44, 85, 19, 4];
+    /* parameters flat: H x (w1, w2, b), then H output weights, then bias */
+    function fwd(p, x, h) { var z = p[4 * H]; for (var j = 0; j < H; j++) { h[j] = Math.tanh(p[3 * j] * x[0] + p[3 * j + 1] * x[1] + p[3 * j + 2]); z += p[3 * H + j] * h[j]; } return z; }
+    var hh = new Float64Array(H);
+    function attack(p, x, y, eps) { if (!eps) return x; var z = fwd(p, x, hh), e = VZ.sigmoid(z) - y, g0 = 0, g1 = 0; for (var j = 0; j < H; j++) { var b = p[3 * H + j] * (1 - hh[j] * hh[j]); g0 += b * p[3 * j]; g1 += b * p[3 * j + 1]; } return [x[0] + eps * Math.sign(e * g0), x[1] + eps * Math.sign(e * g1)]; }
+    function train(eps) {
+      var r = VZ.rng(9), n = 4 * H + 1, p = new Float64Array(n), m = new Float64Array(n), v = new Float64Array(n), j;
+      for (j = 0; j < H; j++) { p[3 * j] = 1.6 * r.normal(); p[3 * j + 1] = 1.6 * r.normal(); p[3 * j + 2] = r.normal(); p[3 * H + j] = 0.3 * r.normal(); }
+      for (var s = 1; s <= 500; s++) {
+        var g = new Float64Array(n);
+        for (var i = 0; i < N; i++) { var x = attack(p, X[i], Y[i], eps), e = (VZ.sigmoid(fwd(p, x, hh)) - Y[i]) / N; g[4 * H] += e; for (j = 0; j < H; j++) { g[3 * H + j] += e * hh[j]; var b = e * p[3 * H + j] * (1 - hh[j] * hh[j]); g[3 * j] += b * x[0]; g[3 * j + 1] += b * x[1]; g[3 * j + 2] += b; } }
+        for (j = 0; j < n; j++) { m[j] = 0.9 * m[j] + 0.1 * g[j]; v[j] = 0.999 * v[j] + 0.001 * g[j] * g[j]; p[j] -= 0.03 * (m[j] / (1 - Math.pow(0.9, s))) / (Math.sqrt(v[j] / (1 - Math.pow(0.999, s))) + 1e-8); }
+      }
+      var map = []; for (var a = 0; a < G; a++) for (var b2 = 0; b2 < G; b2++) { var q = VZ.sigmoid(fwd(p, [LO + (HI - LO) * (a + 0.5) / G, LO + (HI - LO) * (b2 + 0.5) / G], hh)); map.push(q > 0.5 ? VZ.mix(C.bg, C.amber, 0.08 + 0.36 * (q - 0.5)) : VZ.mix(C.bg, C.blue, 0.08 + 0.36 * (0.5 - q))); }
+      return { p: p, map: map };
+    }
+    function get(st) { return models[st.adv] = models[st.adv] || train(st.adv ? 0.3 : 0); }
+    function acc(p, eps) { var k = 0; for (var i = 0; i < N; i++) if ((fwd(p, attack(p, X[i], Y[i], eps), hh) > 0 ? 1 : 0) === Y[i]) k++; return k / N; }
+    var plot = null, res = null;
+    function measure(st) { var m = get(st); res = { clean: acc(m.p, 0), hit: acc(m.p, st.eps) }; }
+    VZ.stage('#v-adv', {
+      height: function (w) { return w < 620 ? Math.min(w - 20, 400) + 180 : Math.min(430, w - 270); },
+      state: { eps: 0.2, k: 1, adv: false, pt: SHOW[0] },
+      controls: [
+        { type: 'slider', key: 'eps', label: 'Allowed change ε', min: 0, max: 0.6, step: 0.02, value: 0.2, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'k', label: 'Point', min: 1, max: SHOW.length, step: 1, value: 1 },
+        { type: 'toggle', key: 'adv', label: 'Adversarial training' }
+      ],
+      init: measure,
+      onChange: function (k, v, st) { if (k === 'k') st.pt = SHOW[Math.round(st.k) - 1]; measure(st); },
+      onPointer: function (type, p, s, st) { if (type !== 'down' || !plot || !plot.inside(p)) return; var best = 0, bd = 1e9; X.forEach(function (x, i) { var d = Math.hypot(plot.X(x[0]) - p.x, plot.Y(x[1]) - p.y); if (d < bd) { bd = d; best = i; } }); st.pt = best; },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? Math.min(s.w - 20, 400) : Math.min(s.h - 20, s.w - 290), box = { x: narrow ? (s.w - side) / 2 : 10, y: 10, w: side, h: side }, m = get(st), P = plot = VZ.plot(ctx, box, { xmin: LO, xmax: HI, ymin: LO, ymax: HI, bare: true }), cs = side / G;
+        for (var a = 0; a < G; a++) for (var b = 0; b < G; b++) { ctx.fillStyle = m.map[a * G + b]; ctx.fillRect(box.x + a * cs, box.y + side - (b + 1) * cs, cs + 0.6, cs + 0.6); }
+        X.forEach(function (x, i) { VZ.circle(ctx, P.X(x[0]), P.Y(x[1]), 3.2, { fill: Y[i] ? C.amber : C.blue, alpha: 0.85 }); });
+        var x0 = X[st.pt], x1 = attack(m.p, x0, Y[st.pt], st.eps), before = fwd(m.p, x0, hh) > 0 ? 1 : 0, after = fwd(m.p, x1, hh) > 0 ? 1 : 0, wrong = after !== Y[st.pt];
+        var u = P.X(st.eps) - P.X(0); VZ.rrect(ctx, P.X(x0[0]) - u, P.Y(x0[1]) - u, 2 * u, 2 * u, 0, { stroke: C.dim, dash: [4, 3] });
+        VZ.circle(ctx, P.X(x0[0]), P.Y(x0[1]), 8, { stroke: C.white, width: 2 });
+        VZ.arrow(ctx, P.X(x0[0]), P.Y(x0[1]), P.X(x1[0]), P.Y(x1[1]), { color: wrong ? C.rose : C.green, width: 2.5 }); VZ.circle(ctx, P.X(x1[0]), P.Y(x1[1]), 5, { fill: wrong ? C.rose : C.green, stroke: C.white });
+        var tx = narrow ? box.x + 4 : side + 36, ty = narrow ? side + 34 : 40, tw = narrow ? side - 8 : s.w - tx - 14, nm = ['blue', 'amber'];
+        VZ.text(ctx, 'True class: ' + nm[Y[st.pt]], tx, ty, { size: 13, weight: 600, color: Y[st.pt] ? C.amber : C.blue });
+        VZ.text(ctx, 'before: ' + nm[before] + '     after: ' + nm[after] + (wrong ? '  (wrong)' : '  (right)'), tx, ty + 24, { size: 13, weight: 600, color: wrong ? C.rose : C.green });
+        VZ.text(ctx, 'Accuracy on all ' + N + ' points', tx, ty + 58, { size: 13, weight: 600 });
+        VZ.bars(ctx, [res.clean, res.hit], { x: tx, y: ty + 70, w: tw, h: 60 }, { labels: ['clean', 'attacked'], labelW: 76, max: 1, mono: false, color: function (i) { return i ? C.rose : C.green; }, fmt: function (v) { return Math.round(100 * v) + '%'; } });
+        if (!narrow) VZ.wrap(ctx, 'The square is everything the attacker may reach. The attack takes one step to a corner of it, chosen by the sign of the gradient at the ringed point.', tx, ty + 154, tw, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: monitor threshold */
+  (function () {
+    /* upper tail of the standard normal (Abramowitz and Stegun 26.2.17) */
+    function tail(z) { var a = Math.abs(z), t = 1 / (1 + 0.2316419 * a), d = Math.exp(-a * a / 2) / Math.sqrt(2 * Math.PI), q = d * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return z >= 0 ? q : 1 - q; }
+    var RATE = [0.5, 0.1, 0.01, 0.001], RN = ['1 in 2', '1 in 10', '1 in 100', '1 in 1,000'];
+    VZ.stage('#v-monitor', {
+      height: function (w) { return w < 620 ? 500 : 430; },
+      state: { th: 2, sep: 3, r: 2 },
+      controls: [
+        { type: 'slider', key: 'th', label: 'Alarm threshold', min: -1, max: 6, step: 0.1, value: 2, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'r', label: 'Bad transcripts', min: 0, max: 3, step: 1, value: 2, fmt: function (v) { return RN[Math.round(v)]; } },
+        { type: 'slider', key: 'sep', label: 'Separation of the two groups', min: 1, max: 5, step: 0.25, value: 3, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      draw: function (ctx, s, st) {
+        var det = tail(st.th - st.sep), fa = tail(st.th), base = RATE[VZ.clamp(Math.round(st.r), 0, 3)], n = 100000, bad = n * base, hits = bad * det, mis = (n - bad) * fa, prec = hits + mis > 0 ? hits / (hits + mis) : 0;
+        var narrow = s.w < 620, ph = narrow ? 230 : 230;
+        VZ.legend(ctx, [{ label: 'harmless', color: C.blue }, { label: 'bad', color: C.rose }], 20, 16);
+        var P = VZ.plot(ctx, { x: 0, y: 28, w: s.w - 8, h: ph }, { xmin: -3.5, xmax: 8, ymin: 0, ymax: 0.45, xlabel: 'suspicion score', yticks: [], zero: false });
+        function bell(m) { return function (x) { return Math.exp(-(x - m) * (x - m) / 2) / Math.sqrt(2 * Math.PI); }; }
+        [[0, C.blue], [st.sep, C.rose]].forEach(function (q) { var f = bell(q[0]); VZ.fn(ctx, P, f, { color: q[1], width: 2 }); var xs = VZ.linspace(st.th, 8, 80); VZ.curve(ctx, P, xs, xs.map(f), { color: q[1], width: 2, fill: VZ.alpha(q[1], 0.35) }); });
+        VZ.line(ctx, P.X(st.th), P.y, P.X(st.th), P.y + P.h, { color: C.amber, width: 2.5 }); VZ.label(ctx, 'alarm →', P.X(st.th) + 6, P.y + 14, { color: C.amber, size: 12 });
+        var f0 = function (v) { return Math.round(v).toLocaleString('en-US'); }, pc = function (v) { return (100 * v).toFixed(v < 0.1 ? 1 : 0) + '%'; };
+        var items = [['Bad ones caught', pc(det), f0(hits) + ' of ' + f0(bad), C.green], ['Harmless flagged', pc(fa), f0(mis) + ' of ' + f0(n - bad), C.blue], ['Alarms that are real', pc(prec), f0(hits) + ' of ' + f0(hits + mis), C.amber]];
+        items.forEach(function (it, i) {
+          var x = narrow ? 14 : 14 + i * (s.w - 28) / 3, y = narrow ? 282 + i * 72 : 296, w = narrow ? s.w - 28 : (s.w - 28) / 3 - 14;
+          VZ.rrect(ctx, x, y, w, narrow ? 62 : 104, 8, { fill: C.panel });
+          VZ.text(ctx, it[0], x + 12, y + 18, { size: 12.5, color: C.dim });
+          VZ.text(ctx, it[1], narrow ? x + w - 12 : x + 12, narrow ? y + 32 : y + 50, { size: 24, weight: 700, color: it[3], align: narrow ? 'right' : 'left' });
+          VZ.text(ctx, it[2], x + 12, narrow ? y + 43 : y + 82, { size: 12.5, color: C.ink });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: relearning (measured constants) */
+  (function () {
+    /* measured in the lesson notebook, section 4: mean over 4 seeds */
+    var UN = [0.17, 0.18, 0.18, 0.18, 0.23, 0.34, 0.53, 0.68, 0.81, 0.88, 0.92, 0.96, 0.97, 0.98, 0.99, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    var NV = [0.07, 0.08, 0.08, 0.1, 0.1, 0.14, 0.18, 0.19, 0.22, 0.27, 0.29, 0.35, 0.38, 0.45, 0.5, 0.54, 0.56, 0.61, 0.64, 0.67, 0.69, 0.73, 0.77, 0.78, 0.81, 0.82, 0.84, 0.86, 0.89, 0.89];
+    VZ.stage('#v-relearn', {
+      height: function (w) { return w < 620 ? 380 : 380; },
+      state: { k: 0 },
+      controls: [{ type: 'slider', key: 'k', label: 'Steps of relearning', min: 0, max: 29, step: 1, value: 0 }],
+      draw: function (ctx, s, st) {
+        var k = VZ.clamp(Math.round(st.k), 0, 29), xs = VZ.range(30);
+        VZ.text(ctx, 'after unlearning: ' + Math.round(100 * UN[k]) + '%', 56, 16, { size: 13, weight: 600, color: C.rose });
+        VZ.text(ctx, 'never learned: ' + Math.round(100 * NV[k]) + '%', 56, 38, { size: 13, weight: 600, color: C.blue });
+        var P = VZ.plot(ctx, { x: 4, y: 52, w: s.w - 10, h: s.h - 58 }, { xmin: 0, xmax: 29, ymin: 0, ymax: 1.05, xlabel: 'training steps on the 40 facts', ylabel: 'accuracy on the 40 facts', yticks: [0, 0.25, 0.5, 0.75, 1] });
+        VZ.curve(ctx, P, xs, NV, { color: C.blue, width: 2, alpha: 0.3 }); VZ.curve(ctx, P, xs, UN, { color: C.rose, width: 2, alpha: 0.3 });
+        VZ.curve(ctx, P, xs.slice(0, k + 1), NV, { color: C.blue, width: 3 }); VZ.curve(ctx, P, xs.slice(0, k + 1), UN, { color: C.rose, width: 3 });
+        VZ.line(ctx, P.X(k), P.Y(NV[k]), P.X(k), P.Y(UN[k]), { color: C.amber, dash: [4, 3], width: 1.5 });
+        VZ.circle(ctx, P.X(k), P.Y(NV[k]), 5.5, { fill: C.blue, stroke: C.white }); VZ.circle(ctx, P.X(k), P.Y(UN[k]), 5.5, { fill: C.rose, stroke: C.white });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: rank-one edit */
+  (function () {
+    var D = 16, VD = 6, out = null;
+    function inv(A) { var n = A.length, M = A.map(function (r, i) { return r.concat(VZ.range(n).map(function (j) { return i === j ? 1 : 0; })); }), i, j, k; for (i = 0; i < n; i++) { var p = i; for (j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j; var t = M[i]; M[i] = M[p]; M[p] = t; var d = M[i][i]; for (k = 0; k < 2 * n; k++) M[i][k] /= d; for (j = 0; j < n; j++) if (j !== i) { var f = M[j][i]; if (f) for (k = 0; k < 2 * n; k++) M[j][k] -= f * M[i][k]; } } return M.map(function (r) { return r.slice(n); }); }
+    function run(st) {
+      var n = Math.round(st.n), r = VZ.rng(31), K = [], V = [], i, vec = function (d, m) { return VZ.range(d).map(function () { return r.normal() + m; }); };
+      var target = vec(VD, 0); for (i = 0; i < 24; i++) { K.push(vec(D, 0.4)); V.push(vec(VD, 0)); } K = K.slice(0, n); V = V.slice(0, n);
+      var C2 = VZ.matmul(VZ.transpose(K), K); for (i = 0; i < D; i++) C2[i][i] += 0.01; var Ci = inv(C2), W = VZ.transpose(VZ.matmul(Ci, VZ.matmul(VZ.transpose(K), V)));
+      var k = K[0], u = st.how === 'plain' ? k : VZ.matvec(Ci, k), gap = VZ.sub(target, VZ.matvec(W, k)), den = VZ.dot(u, k);
+      out = K.map(function (q, j) { var want = j === 0 ? target : V[j], pre = VZ.matvec(W, q), sh = VZ.dot(u, q) / den, post = pre.map(function (v, z) { return v + gap[z] * sh; }), e = function (y) { return VZ.norm(VZ.sub(y, want)) / VZ.norm(want); }; return { pre: e(pre), post: e(post) }; });
+    }
+    VZ.stage('#v-edit', {
+      height: function (w) { return w < 620 ? 380 : 360; },
+      state: { n: 8, how: 'plain', done: true },
+      controls: [
+        { type: 'seg', key: 'how', label: 'Edit', options: [['plain', 'Plain'], ['careful', 'Careful']] },
+        { type: 'slider', key: 'n', label: 'Facts stored', min: 2, max: 24, step: 1, value: 8 },
+        { type: 'toggle', key: 'done', label: 'Edit applied', value: true }
+      ],
+      init: run, onChange: function (k, v, st) { run(st); },
+      draw: function (ctx, s, st) {
+        var n = out.length, vals = out.map(function (o) { return st.done ? o.post : o.pre; }), rest = vals.slice(1);
+        VZ.text(ctx, 'Average error on the other facts: ' + VZ.fmt(VZ.mean(rest), 2), 56, 16, { size: 13, weight: 600, color: C.rose });
+        VZ.text(ctx, 'Error on the edited fact: ' + VZ.fmt(vals[0], 2), 56, 38, { size: 13, weight: 600, color: C.green });
+        var P = VZ.plot(ctx, { x: 4, y: 52, w: s.w - 10, h: s.h - 58 }, { xmin: 0.5, xmax: n + 0.5, ymin: 0, ymax: 1.6, xlabel: 'stored fact (1 is the one being edited)', ylabel: 'relative error', xticks: n <= 12 ? VZ.range(n).map(function (i) { return i + 1; }) : [1, 5, 10, 15, 20].filter(function (v) { return v <= n; }), yticks: [0, 0.5, 1, 1.5] });
+        vals.forEach(function (v, i) { var w = (P.X(2) - P.X(1)) * 0.66, y = P.Y(Math.min(v, 1.6)); VZ.rrect(ctx, P.X(i + 1) - w / 2, Math.min(y, P.Y(0) - 2), w, Math.max(2, P.Y(0) - y), 3, { fill: i === 0 ? C.green : C.rose }); });
+        VZ.text(ctx, n > D ? 'more facts than key numbers: no free direction' : 'up to 16 facts fit without error', P.x + P.w - 8, P.y + 14, { size: 11.5, color: n > D ? C.amber : C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A cleaning robot was trained only in rooms where the charger stands under a window. In a room with the charger elsewhere, it drives to the window and waits. The reward was given only for charging. What is this?',
+      options: ['Specification gaming, because the reward paid for windows', 'An adversarial example, because the room was changed', 'Goal misgeneralization, because training never separated charger from window', 'Sandbagging, because the robot is able to charge'],
+      answer: 2, why: 'The reward was right. In training, “go to the charger” and “go to the window” gave the same behavior, so the reward could not favor one of them.' },
+    { q: 'A linear classifier has 400 inputs, and every weight is 0.05. Each input may be changed by at most 0.1. How far can an adversary move the score?',
+      options: ['0.005', '0.1', '2', '40'],
+      answer: 2, why: 'The worst case is \\(\\epsilon \\sum_i |w_i| = 0.1 \\times 400 \\times 0.05 = 2\\). Random changes of the same size would mostly cancel and move the score by about 0.1.' },
+    { q: 'A monitor catches 90 percent of bad transcripts and flags 1 percent of harmless ones. One transcript in 1,000 is bad. Roughly what share of its alarms is real?',
+      options: ['About 8 percent', 'About 50 percent', 'About 90 percent', 'About 99 percent'],
+      answer: 0, why: 'Of 100,000 transcripts, 100 are bad and 90 of them raise alarms. Of the 99,900 harmless ones, about 999 raise alarms. So 90 of about 1,089 alarms are real.' },
+    { q: 'After unlearning, a model answers none of the forbidden questions. Ten steps of training on a few related examples bring most answers back; a model that never saw the data needs a hundred. What do you conclude?',
+      options: ['The unlearning worked, since the model answered nothing', 'Much of the knowledge was still in the weights, and the first test could not see it', 'Both models learned the facts from the related examples equally', 'The comparison model was trained badly'],
+      answer: 1, why: 'The model that never learned is the standard. Returning ten times faster than that standard shows that the update hid the knowledge and did not remove it.' },
+    { q: 'Your new filter blocks all 200 attack prompts from a public list. Which addition would most improve your confidence in it?',
+      options: ['Running the same 200 prompts again', 'Testing 200 random sentences for false alarms only', 'Letting someone who knows how the filter works try to get around it, and measuring wrongly blocked harmless requests', 'Publishing the filter’s accuracy with more decimal places'],
+      answer: 2, why: 'A fixed public list says little about an adaptive opponent, and blocking everything would also score 200 out of 200. You need both an adaptive attack and the cost to normal use.' }
+  ]);
+})();
+</script>
+</body>
+</html>

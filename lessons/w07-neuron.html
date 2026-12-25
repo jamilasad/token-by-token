@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 7 · One neuron: regression and classification · Token by Token</title>
+<meta name="description" content="Train a single artificial neuron twice: once to predict a number with mean squared error, once to predict a probability with a sigmoid and cross-entropy.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w07">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>One neuron: regression and classification</h1>
+  <p class="lede">The largest language model is built from a part so small you can compute it on paper. This week you take one such part, train it to predict a number, train it again to make a decision, and find the simple pattern it cannot learn.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>The foundations are in place. You have the dot product (week 3), derivatives and the chain rule (week 4), a way to score probabilities (week 5) and a way to walk downhill (week 6). Now they meet for the first time in a model that learns from data. Every later model in this course is trained by the same four moves: predict, measure the loss, compute the gradient, update.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Compute the output of a neuron by hand, and say what the weights and the bias each do.</li>
+    <li>Derive the gradient of the mean squared error for a line, and use it to fit data.</li>
+    <li>Turn a score into a probability with the sigmoid, and train with binary cross-entropy.</li>
+    <li>Explain why squared error is a poor loss for a neuron that outputs a probability.</li>
+    <li>Find the decision boundary of a neuron, and recognize data that no single neuron can separate.</li>
+  </ul>
+</section>
+
+<section id="neuron">
+  <h2>The artificial neuron</h2>
+  <p>An <span class="term">artificial neuron</span> takes several numbers and returns one. It does so in two moves.</p>
+  <ol>
+    <li><strong>A weighted sum.</strong> Multiply each input \(x_i\) by its own <span class="term">weight</span> \(w_i\), add the results, and add one more number \(b\), the <span class="term">bias</span>: \(z = w_1x_1 + w_2x_2 + \dots + b\). With vectors, that is the dot product of week 3 plus a constant: \(z = \mathbf{w}\cdot\mathbf{x} + b\).</li>
+    <li><strong>An <span class="term">activation function</span>.</strong> Pass \(z\) through a fixed function \(f\): the output is \(a = f(z)\).</li>
+  </ol>
+  <p>A weight says how much its input matters, and in which direction. A large positive weight means “more of this pushes the output up”. A negative weight pushes it down, and a weight near zero ignores the input. The bias sets the output when all inputs are zero: it is the neuron’s default leaning. The weights and the bias are the parameters, and training changes only them.</p>
+
+  <figure class="viz" id="v-neuron">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Inside one neuron.</strong> Two inputs on the left, one output on the right. Step through the calculation, then move the sliders and follow the numbers. Blue links have positive weights and rose links negative ones, and a thicker link means a larger weight. The last step applies the sigmoid, which is explained later on this page.</figcaption>
+  </figure>
+
+  <p>On the last step, set both weights to zero. The inputs stop mattering, and only the bias decides. Then raise one weight to its maximum and see how a small change in that input swings the output. The name “neuron” comes from a loose analogy with brain cells. The analogy will not help you further. Treat it as arithmetic: a dot product, a shift, and a bend.</p>
+  <p>The choice of activation decides what the output means. With no activation (\(f(z) = z\)) the neuron predicts any real number. With a squashing function it can predict a probability. We take them in that order.</p>
+</section>
+
+<section id="regression">
+  <h2>Linear regression: predicting a number</h2>
+  <p>Predicting a number is called <span class="term">regression</span>. Our data is five messages, with their length \(x\) in tens of words and the time \(y\) in seconds that a person took to read them (invented numbers):</p>
+  <table>
+    <thead><tr><th>Length \(x\)</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead>
+    <tbody><tr><td>Time \(y\)</td><td>3</td><td>5</td><td>6</td><td>8</td><td>11</td></tr></tbody>
+  </table>
+  <p>With one input and no activation, the neuron computes \(\hat y = wx + b\) (read “y hat”; a hat marks a prediction). That is a straight line with slope \(w\) and intercept \(b\). Which line is best? For each point take the error \(e = \hat y - y\), square it, and average over the \(n\) points:</p>
+  <div class="math-block">\[ \mathrm{MSE} = \frac{1}{n} \sum_{i=1}^{n} (\hat y_i - y_i)^2 \]</div>
+  <p>This is the <span class="term">mean squared error</span>. Squaring makes every error positive, so that a miss above does not cancel a miss below. It also makes one large error cost more than several small ones. And the result has a smooth slope everywhere, which gradient descent needs.</p>
+
+  <figure class="viz" id="v-line">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Fit a line by hand, then by gradient.</strong> Each shaded square is one squared error, and the loss is their average area. Move the slope and the intercept to make the squares as small as you can. Then press the step buttons to let gradient descent continue from wherever you stopped.</figcaption>
+  </figure>
+
+  <p>The best possible loss here is 0.22, at slope 1.9 and intercept 0.9. See how close you get by hand. Then set the slope to 0 and press “One gradient step” several times: the first steps are large and the later ones small. Notice also that the line gets the slope roughly right long before it gets the intercept right. That is the ravine of week 6, in a real problem.</p>
+
+  <h3>Deriving the gradient</h3>
+  <p>We need \(\partial \mathrm{MSE}/\partial w\) and \(\partial \mathrm{MSE}/\partial b\). Start with a single point, whose loss is \(\ell = e^2\) with \(e = wx + b - y\). Use the chain rule: how much does \(\ell\) change with \(e\), times how much does \(e\) change with the parameter.</p>
+  <div class="math-block">\[ \frac{\partial \ell}{\partial e} = 2e, \qquad \frac{\partial e}{\partial w} = x, \qquad \frac{\partial e}{\partial b} = 1 \]</div>
+  <div class="math-block">\[ \frac{\partial \ell}{\partial w} = 2e\,x, \qquad \frac{\partial \ell}{\partial b} = 2e \]</div>
+  <p>The derivative of an average is the average of the derivatives, so</p>
+  <div class="math-block">\[ \frac{\partial\,\mathrm{MSE}}{\partial w} = \frac{2}{n}\sum_i e_i x_i, \qquad \frac{\partial\,\mathrm{MSE}}{\partial b} = \frac{2}{n}\sum_i e_i \]</div>
+  <p>Check it on our data with \(w = 1\), \(b = 1\). The predictions are 2, 3, 4, 5, 6 and the errors are −1, −2, −2, −3, −5. The loss is \((1 + 4 + 4 + 9 + 25)/5 = 8.6\). The slope gradient is \(\tfrac{2}{5}(-1 - 4 - 6 - 12 - 25) = -19.2\), and the intercept gradient is \(\tfrac{2}{5}(-13) = -5.2\). Both are negative, so both parameters should increase. With a learning rate of 0.02 the new values are \(w = 1.384\) and \(b = 1.104\), and the loss falls to about 2.6.</p>
+  <p>Read the formula in words, because it returns in every layer of every network: <strong>the gradient for a weight is the error times the input that the weight multiplied</strong>. An input of zero took no part in the prediction, so its weight gets no blame.</p>
+</section>
+
+<section id="logistic">
+  <h2>Logistic regression: predicting a probability</h2>
+  <p>Now a yes-or-no question: is this email spam? This is <span class="term">classification</span>. Say the only input is the number of links in the email, and we have ten labeled examples (invented): normal emails with 0, 1, 1, 2 and 4 links, and spam with 3, 5, 6, 7 and 8. The label \(y\) is 1 for spam and 0 for normal.</p>
+  <p>A line is a bad tool here. It would predict values such as −0.3 or 1.4, which cannot be probabilities. We want an output that stays between 0 and 1, whatever the weighted sum is. The <span class="term">sigmoid</span> function does that:</p>
+  <div class="math-block">\[ \sigma(z) = \frac{1}{1 + e^{-z}} \]</div>
+  <p>At \(z = 0\) it gives 0.5. At \(z = 2\) it gives 0.88, and at \(z = -2\) it gives 0.12. For large positive \(z\) it approaches 1 and for large negative \(z\) it approaches 0, without ever reaching them. It is softmax in disguise: softmax over the two logits \([z, 0]\) gives the first option \(e^z/(e^z + 1)\), and dividing top and bottom by \(e^z\) turns that into \(\sigma(z)\). So \(z\) is a logit, as in week 5.</p>
+  <p>A neuron with a sigmoid, \(p = \sigma(wx + b)\), read as the probability that \(y = 1\), is called <span class="term">logistic regression</span>. In spite of the name, it is a classifier.</p>
+
+  <h3>The loss: binary cross-entropy</h3>
+  <p>Week 5 told us how to score a predicted probability: take the negative log of the probability given to what really happened. If \(y = 1\) that probability is \(p\). If \(y = 0\) it is \(1 - p\). One formula covers both cases, because one of its two terms is always multiplied by zero:</p>
+  <div class="math-block">\[ \ell = -\bigl[\, y \ln p + (1 - y) \ln (1 - p) \,\bigr] \]</div>
+  <p>This is <span class="term">binary cross-entropy</span>. A spam email that got \(p = 0.9\) costs \(-\ln 0.9 = 0.105\). If it got \(p = 0.1\) it costs \(2.303\).</p>
+
+  <figure class="viz" id="v-sigmoid">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A sigmoid neuron on one input.</strong> Dots at the top are spam and dots at the bottom are normal emails. The curve is the neuron’s probability of spam, and rose lines join each email to the probability it was given. The dashed line marks where the probability is exactly one half. Use the sliders, then let gradient descent finish.</figcaption>
+  </figure>
+
+  <p>The weight controls how <em>sharp</em> the change is, and the ratio \(-b/w\) controls <em>where</em> it happens. Make the weight large and place the step between 2 and 3. Most points are now perfect, but the normal email with 4 links is confidently wrong, and the average loss is dominated by that one point. Let gradient descent run from there and it chooses a gentler slope. With overlapping data, a good model is unsure in the overlap.</p>
+</section>
+
+<section id="bce-gradient">
+  <h2>The gradient, and why squared error fails here</h2>
+  <p>The chain has three links: parameter to \(z\), \(z\) to \(p\), and \(p\) to \(\ell\). Take the last two first.</p>
+  <p><strong>The sigmoid.</strong> Write \(\sigma(z) = (1 + e^{-z})^{-1}\) and use the chain rule:</p>
+  <div class="math-block">\[ \frac{dp}{dz} = \frac{e^{-z}}{(1+e^{-z})^2} = \frac{1}{1+e^{-z}} \cdot \frac{e^{-z}}{1+e^{-z}} = p\,(1-p) \]</div>
+  <p>The last step uses \(1 - p = e^{-z}/(1+e^{-z})\). This slope is at most 0.25, when \(p = 0.5\), and it is close to zero when \(p\) is near 0 or 1.</p>
+  <p><strong>The loss.</strong> The derivative of \(\ln p\) is \(1/p\), and that of \(\ln(1-p)\) is \(-1/(1-p)\). Put both terms over one denominator:</p>
+  <div class="math-block">\[ \frac{d\ell}{dp} = -\frac{y}{p} + \frac{1-y}{1-p} = \frac{-y(1-p) + (1-y)p}{p(1-p)} = \frac{p - y}{p(1-p)} \]</div>
+  <p><strong>Multiply.</strong> The awkward factor \(p(1-p)\) cancels:</p>
+  <div class="math-block">\[ \frac{d\ell}{dz} = \frac{p-y}{p(1-p)} \cdot p(1-p) = p - y \]</div>
+  <p>And since \(z = wx + b\), the last link gives \(\partial \ell/\partial w = (p - y)\,x\) and \(\partial \ell / \partial b = p - y\). Error times input, once more, with the same shape as linear regression. The logarithm in the loss undoes the exponential in the sigmoid. Softmax with cross-entropy behaves in the same way, and that is the pair at the output of every language model.</p>
+
+  <h3>What if we had used squared error?</h3>
+  <p>With \(\ell = (p-y)^2\) nothing cancels, and \(d\ell/dz = 2(p - y)\,p(1-p)\). Suppose an email is spam, \(y = 1\), and the neuron is confidently wrong with \(z = -8\), so \(p \approx 0.0003\). The error is as large as it can be. But \(p(1-p)\) is about 0.0003, so the gradient is about −0.0007. The neuron is badly wrong and is told to change almost nothing. Cross-entropy gives −0.9997 in the same situation: change now.</p>
+
+  <figure class="viz" id="v-losses">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Two losses for a spam email.</strong> The true label is 1, so a neuron should push z to the right. The upper plot shows the loss for each z, and the lower one its slope, which is the signal that gradient descent receives. Slide z to the far left, where the neuron is confidently wrong, and compare the two signals.</figcaption>
+  </figure>
+
+  <p>On the left side the squared-error curve is a flat plateau. A model that starts there stays there. There is a second reason to prefer cross-entropy: it is the negative log-likelihood of the labels, so minimizing it is maximum likelihood, exactly as in week 5.</p>
+</section>
+
+<section id="boundary">
+  <h2>Decision boundaries</h2>
+  <p>To act on a probability we need a cut. The usual choice is to say “yes” when \(p > 0.5\). The sigmoid passes 0.5 exactly at \(z = 0\), so the switch happens where</p>
+  <div class="math-block">\[ \mathbf{w}\cdot\mathbf{x} + b = 0 \]</div>
+  <p>With one input that is a single point, \(x = -b/w\). With two inputs it is a straight line in the plane, and with more it is a flat surface. It is called the <span class="term">decision boundary</span>. The weight vector is perpendicular to it and points to the “yes” side. (Take two points on the boundary. Both have the same dot product with \(\mathbf{w}\), so their difference, which runs along the boundary, has dot product zero with \(\mathbf{w}\).)</p>
+  <p>Training code for any number of inputs is short. Stack the examples as rows of a matrix \(X\) with \(n\) rows and one column per input, and the sum of “error times input” over all examples becomes a matrix product:</p>
+<pre><code class="language-python">def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+w, b = np.zeros(X.shape[1]), 0.0
+for step in range(500):
+    p = sigmoid(X @ w + b)            # predict:  one probability per row
+    error = p - y                     # d loss / d z, for every example
+    w -= lr * X.T @ error / len(y)    # error times input, averaged
+    b -= lr * error.mean()</code></pre>
+
+  <figure class="viz" id="v-plane">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Learning a boundary.</strong> Blue points have label 1 and amber points label 0. The background shows the neuron’s probability at each place, the white line is where it equals one half, and the arrow is the weight vector. The boundary starts in a poor position and gradient descent moves it. Compare the three data sets.</figcaption>
+  </figure>
+
+  <p>On “Two clouds” the line swings into place, and then the loss keeps falling although every point is already on the right side. The weights are growing, which sharpens the sigmoid: when classes can be separated perfectly, more confidence is always rewarded, so the weights would grow forever. On “Overlapping” the loss settles at a value above zero, since no line can be right everywhere.</p>
+
+  <h3>The pattern one neuron cannot learn</h3>
+  <p>Now choose “Opposite corners”. Label 1 sits at bottom left and top right, and label 0 in the other two corners. This is the <span class="term">XOR</span> pattern (exclusive or: true when exactly one of two things is true), up to swapping the labels. The boundary drifts, the loss stops near 0.69, and the neuron answers about 0.5 everywhere. That number is \(\ln 2\), the loss of a coin flip.</p>
+  <p>More training will not help, and neither will a better optimizer. A single neuron can only draw one straight line, and no straight line separates opposite corners. Data that one line can split is called <span class="term">linearly separable</span>, and this data is not. The way out is to use several neurons and feed their outputs into another one. For that we need gradients through a chain of neurons, which is next week’s work, and then the networks themselves, in week 9.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Logistic regression predicts a number, since it is called regression.”</strong> It predicts the probability of a class. The name is historical.</li>
+    <li><strong>“The sigmoid makes the decision boundary curved.”</strong> The probability changes along a curve, but the place where it equals 0.5 is where \(\mathbf{w}\cdot\mathbf{x} + b = 0\), and that is straight.</li>
+    <li><strong>“The bias is a kind of unfairness in the model.”</strong> The word has several meanings. Here it is the constant added to the weighted sum, and without it every boundary would have to pass through the origin.</li>
+    <li><strong>“A probability of 0.9 means the model is right 90% of the time.”</strong> That holds only if the model is well <em>calibrated</em>. A neuron trained on few or unusual examples can be confidently wrong.</li>
+    <li><strong>“If accuracy stops improving, training has finished.”</strong> Accuracy counts only which side of 0.5 each point is on. The loss can still fall as the probabilities improve.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Logistic regression is an everyday research instrument under the name <em>linear probe</em>. To ask whether a network’s internal vector contains some fact, such as whether a word is a verb, train one neuron to read it out. If it succeeds, the fact is present in a form a single dot product can reach. If it fails, the fact may be absent, or stored in a form that is not linearly separable. You will build probes in research week 42.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Before reaching for a language model, try logistic regression on a few good features. It trains in seconds, costs almost nothing to run, and its weights can be read and explained to an auditor. It is the baseline any larger system should have to beat. And choose the cut deliberately: 0.5 is right only when both kinds of mistake cost the same.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A neuron computes a dot product plus a bias, then applies an activation function.</li>
+    <li>With no activation and mean squared error it is linear regression, and its gradient is the average of twice the error times the input.</li>
+    <li>With a sigmoid and binary cross-entropy it is logistic regression, and the gradient is the average of (probability minus label) times the input.</li>
+    <li>Squared error on a sigmoid output gives almost no gradient when the neuron is confidently wrong, and cross-entropy does not have that flaw.</li>
+    <li>The decision boundary of one neuron is straight, so patterns such as opposite corners are out of its reach.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Two of these need a short calculation. Do it before reading the options.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function lin(a, b) { return function (v) { return v.toFixed(a == null ? 1 : a) + (b || ''); }; }
+
+  /* ---------------------------------------------------------------- figure 1: inside a neuron */
+  VZ.stage('#v-neuron', {
+    height: function (w) { return w < 620 ? 340 : 330; },
+    controls: [
+      { type: 'steps', key: 'step', captions: [
+        'Two inputs arrive. They are data: the neuron cannot change them.',
+        'Each input is multiplied by its own weight.',
+        'The products and the bias are added. The result z can be any number.',
+        'The activation turns z into the output. Here it is the sigmoid, which squeezes any number into the range from 0 to 1.'] },
+      { type: 'slider', key: 'x1', label: 'Input x₁', min: -3, max: 3, step: 0.1, value: 1.5, fmt: lin() },
+      { type: 'slider', key: 'x2', label: 'Input x₂', min: -3, max: 3, step: 0.1, value: -1, fmt: lin() },
+      { type: 'slider', key: 'w1', label: 'Weight w₁', min: -3, max: 3, step: 0.1, value: 2, fmt: lin() },
+      { type: 'slider', key: 'w2', label: 'Weight w₂', min: -3, max: 3, step: 0.1, value: 0.5, fmt: lin() },
+      { type: 'slider', key: 'b', label: 'Bias b', min: -3, max: 3, step: 0.1, value: -1, fmt: lin() }
+    ],
+    draw: function (ctx, s, st) {
+      var narrow = s.w < 620, X = function (f) { return 34 + f * (s.w - 68); }, y1 = 80, y2 = 220, ym = 150, r = narrow ? 24 : 32, xi = X(0), xs = X(narrow ? 0.58 : 0.55), xo = X(1);
+      var p1 = st.x1 * st.w1, p2 = st.x2 * st.w2, z = p1 + p2 + st.b, a = VZ.sigmoid(z), k = VZ.prog(s.stepT, 0.5), sh = function (n) { return st.step > n ? 1 : st.step === n ? k : 0; };
+      [[y1, st.w1, p1, 'w₁'], [y2, st.w2, p2, 'w₂']].forEach(function (q) {
+        var dy = ym - q[0], len = Math.hypot(xs - xi, dy);
+        VZ.line(ctx, xi + r * (xs - xi) / len, q[0] + r * dy / len, xs - r * (xs - xi) / len, ym - r * dy / len, { color: q[1] >= 0 ? C.blue : C.rose, width: 1 + Math.abs(q[1]) * 2.2, alpha: 0.75 });
+        var mx = xi + (xs - xi) * 0.5, up = q[0] < ym;
+        VZ.label(ctx, q[3] + ' = ' + VZ.fmt(q[1], 1), mx, up ? q[0] + dy / 2 - 30 : q[0] + dy / 2 + 30, { color: C.amber, align: 'center', size: 12.5 });
+        if (st.step >= 1) VZ.text(ctx, 'product ' + VZ.fmt(q[2], 2), mx, up ? q[0] - 14 : q[0] + 18, { size: 12.5, align: 'center', color: C.ink, alpha: sh(1), weight: 600 });
+      });
+      VZ.line(ctx, xs, 268, xs, ym + r, { color: st.b >= 0 ? C.blue : C.rose, width: 1 + Math.abs(st.b) * 2.2, alpha: 0.75 }); VZ.label(ctx, 'bias b = ' + VZ.fmt(st.b, 1), xs, 272, { color: C.amber, align: 'center', size: 12.5 });
+      VZ.arrow(ctx, xs + r, ym, xo - r - 3, ym, { color: C.dim, width: 2 });
+      VZ.circle(ctx, xi, y1, r, { fill: C.panel, stroke: C.blue, width: 2 }); VZ.circle(ctx, xi, y2, r, { fill: C.panel, stroke: C.blue, width: 2 });
+      VZ.text(ctx, VZ.fmt(st.x1, 1), xi, y1, { align: 'center', size: 14, mono: true }); VZ.text(ctx, VZ.fmt(st.x2, 1), xi, y2, { align: 'center', size: 14, mono: true });
+      VZ.text(ctx, 'x₁', xi, y1 - r - 12, { align: 'center', size: 13, color: C.blue }); VZ.text(ctx, 'x₂', xi, y2 + r + 13, { align: 'center', size: 13, color: C.blue });
+      VZ.circle(ctx, xs, ym, r, { fill: C.panel, stroke: C.amber, width: 2 });
+      if (st.step >= 2) VZ.text(ctx, VZ.fmt(z, 2), xs, ym, { align: 'center', size: narrow ? 12.5 : 14, mono: true, alpha: sh(2) }); else VZ.text(ctx, '+', xs, ym, { align: 'center', size: 20, color: C.dim });
+      VZ.text(ctx, 'sum z', xs, ym - r - 12, { align: 'center', size: 13, color: C.amber });
+      VZ.circle(ctx, xo, ym, r, { fill: st.step >= 3 ? VZ.seq(a * sh(3), C.green) : C.panel, stroke: C.green, width: 2 });
+      if (st.step >= 3) VZ.text(ctx, VZ.fmt(a, 2), xo, ym, { align: 'center', size: narrow ? 12.5 : 14, mono: true, alpha: sh(3), color: VZ.on(VZ.seq(a, C.green)) });
+      VZ.text(ctx, 'output', xo, ym - r - 12, { align: 'center', size: 13, color: C.green });
+      if (st.step >= 3) VZ.text(ctx, 'σ(z)', (xs + xo) / 2, ym - 14, { align: 'center', size: 13, color: C.dim, alpha: sh(3) });
+      var par = function (v) { return v < 0 ? '(' + VZ.fmt(v, 2) + ')' : VZ.fmt(v, 2); };
+      if (st.step >= 2) VZ.text(ctx, 'z = ' + VZ.fmt(p1, 2) + ' + ' + par(p2) + ' + ' + par(st.b) + ' = ' + VZ.fmt(z, 2), 14, s.h - 20, { size: 13, mono: true, color: C.amber, alpha: sh(2) });
+    }
+  });
+
+  /* ---------------------------------------------------------------- figure 2: fit a line */
+  (function () {
+    var X = [1, 2, 3, 4, 5], Y = [3, 5, 6, 8, 11], sw = null, sb = null;
+    function step(st, n) { for (var i = 0; i < n; i++) { var gw = 0, gb = 0; X.forEach(function (x, j) { var e = st.w * x + st.b - Y[j]; gw += 0.4 * e * x; gb += 0.4 * e; }); st.w -= 0.02 * gw; st.b -= 0.02 * gb; } st.steps += n; }
+    VZ.stage('#v-line', {
+      height: function (w) { return w < 620 ? 560 : 400; },
+      state: { steps: 0 },
+      controls: [
+        { type: 'slider', key: 'w', label: 'Slope w', min: -1, max: 4, step: 0.05, value: 1, fmt: lin(2) },
+        { type: 'slider', key: 'b', label: 'Intercept b', min: -3, max: 6, step: 0.05, value: 1, fmt: lin(2) },
+        { type: 'button', label: 'One gradient step', onClick: function (st) { step(st, 1); } },
+        { type: 'button', label: '50 steps', onClick: function (st) { step(st, 50); } }
+      ],
+      onChange: function (k, v, st) { st.steps = 0; },
+      draw: function (ctx, s, st) {
+        sw = VZ.follow(sw, st.w, s, 10); sb = VZ.follow(sb, st.b, s, 10);
+        var narrow = s.w < 620, A = narrow ? { x: 6, y: 8, w: s.w - 12, h: 340 } : { x: 6, y: 8, w: s.w * 0.6, h: s.h - 16 };
+        var P = VZ.plot(ctx, A, { xmin: 0, xmax: 6, ymin: 0, ymax: 13, xlabel: 'length (tens of words)', ylabel: 'reading time (s)' });
+        ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+        X.forEach(function (x, i) { var yh = sw * x + sb, py = P.Y(Y[i]), ph = P.Y(yh), side = Math.abs(ph - py); VZ.rrect(ctx, yh > Y[i] ? P.X(x) : P.X(x) - side, Math.min(py, ph), side, side, 0, { fill: VZ.alpha(C.rose, 0.22), stroke: C.rose, width: 1 }); });
+        VZ.line(ctx, P.X(0), P.Y(sb), P.X(6), P.Y(sw * 6 + sb), { color: C.green, width: 3 });
+        ctx.restore(); VZ.dots(ctx, P, X, Y, { color: C.blue, r: 5.5 });
+        var tx = narrow ? 14 : s.w * 0.6 + 24, ty = narrow ? 372 : 30, tw = s.w - tx - 14, col = [0.06, 0.28, 0.6, 0.98].map(function (f) { return tx + f * tw; });
+        ['x', 'y', 'error', 'squared'].forEach(function (t, i) { VZ.text(ctx, t, i === 0 ? tx : col[i], ty, { size: 12, color: C.dim, align: i === 0 ? 'left' : 'right' }); });
+        var tot = 0;
+        X.forEach(function (x, i) { var e = st.w * x + st.b - Y[i], yy = ty + 23 * (i + 1); tot += e * e;
+          VZ.text(ctx, x, tx, yy, { size: 13, mono: true }); VZ.text(ctx, Y[i], col[1], yy, { size: 13, mono: true, align: 'right', color: C.blue }); VZ.text(ctx, VZ.fmt(e, 2), col[2], yy, { size: 13, mono: true, align: 'right' }); VZ.text(ctx, VZ.fmt(e * e, 2), col[3], yy, { size: 13, mono: true, align: 'right', color: C.rose }); });
+        VZ.line(ctx, tx, ty + 132, tx + tw, ty + 132, { color: C.axis, width: 1 });
+        VZ.text(ctx, 'MSE', tx, ty + 150, { size: 14, weight: 700 }); VZ.text(ctx, VZ.fmt(tot / 5, 3), col[3], ty + 150, { size: 15, mono: true, align: 'right', color: C.rose, weight: 700 });
+        VZ.text(ctx, st.steps ? st.steps + ' gradient step' + (st.steps > 1 ? 's' : '') + ' (rate 0.02)' : 'set by hand', tx, ty + 174, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: sigmoid on one input */
+  (function () {
+    var X = [0, 1, 1, 2, 4, 3, 5, 6, 7, 8], Y = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1], sw = null, sb = null;
+    function l1(z, y) { return Math.log(1 + Math.exp(-Math.abs(z))) + Math.max(0, y ? -z : z); }
+    VZ.stage('#v-sigmoid', {
+      height: function (w) { return w < 620 ? 400 : 400; },
+      state: { steps: 0 },
+      controls: [
+        { type: 'slider', key: 'w', label: 'Weight w', min: -2, max: 6, step: 0.05, value: 0.3, fmt: lin(2) },
+        { type: 'slider', key: 'b', label: 'Bias b', min: -20, max: 6, step: 0.1, value: 0, fmt: lin(1) },
+        { type: 'button', label: '50 gradient steps', onClick: function (st) { for (var i = 0; i < 50; i++) { var gw = 0, gb = 0; X.forEach(function (x, j) { var e = VZ.sigmoid(st.w * x + st.b) - Y[j]; gw += e * x / 10; gb += e / 10; }); st.w -= 0.2 * gw; st.b -= 0.2 * gb; } st.steps += 50; } }
+      ],
+      onChange: function (k, v, st) { st.steps = 0; },
+      draw: function (ctx, s, st) {
+        sw = VZ.follow(sw, st.w, s, 10); sb = VZ.follow(sb, st.b, s, 10);
+        var P = VZ.plot(ctx, { x: 6, y: 58, w: s.w - 12, h: s.h - 64 }, { xmin: -0.5, xmax: 8.5, ymin: -0.12, ymax: 1.12, yticks: [0, 0.25, 0.5, 0.75, 1], xlabel: 'links in the email', ylabel: 'probability of spam' });
+        X.forEach(function (x, i) { VZ.line(ctx, P.X(x), P.Y(Y[i]), P.X(x), P.Y(VZ.sigmoid(sw * x + sb)), { color: C.rose, width: 3, alpha: 0.7 }); });
+        VZ.fn(ctx, P, function (x) { return VZ.sigmoid(sw * x + sb); }, { color: C.green, width: 3, n: 300 });
+        var cut = Math.abs(st.w) > 0.01 ? -st.b / st.w : NaN;
+        if (cut > -0.5 && cut < 8.5) VZ.line(ctx, P.X(cut), P.y, P.X(cut), P.y + P.h, { color: C.white, width: 1.5, dash: [5, 5] });
+        X.forEach(function (x, i) { VZ.circle(ctx, P.X(x), P.Y(Y[i]) + (i === 2 ? (-9) : 0), 6, { fill: Y[i] ? C.blue : C.amber }); });
+        var L = VZ.mean(X.map(function (x, i) { return l1(st.w * x + st.b, Y[i]); }));
+        VZ.text(ctx, 'average loss ' + VZ.fmt(L, 3), 14, 18, { size: 14, weight: 700, color: C.rose });
+        VZ.text(ctx, isFinite(cut) ? 'one half at ' + VZ.fmt(cut, 1) + ' links' : 'no switch point', s.w - 14, 18, { size: 13, align: 'right' });
+        VZ.legend(ctx, [{ label: 'spam (1)', color: C.blue }, { label: 'normal (0)', color: C.amber }], 14, 42);
+        VZ.text(ctx, st.steps ? st.steps + ' steps' : 'set by hand', s.w - 14, 42, { size: 12, color: C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: squared error or cross-entropy */
+  VZ.stage('#v-losses', {
+    height: 460,
+    controls: [{ type: 'slider', key: 'z', label: 'Score z', min: -9, max: 9, step: 0.1, value: -5, fmt: lin() }],
+    draw: function (ctx, s, st) {
+      var z = st.z, p = VZ.sigmoid(z), sg = VZ.sigmoid, bce = function (q) { return Math.log(1 + Math.exp(-q)); }, mse = function (q) { return (1 - sg(q)) * (1 - sg(q)); };
+      var dB = function (q) { return sg(q) - 1; }, dM = function (q) { return 2 * (sg(q) - 1) * sg(q) * (1 - sg(q)); };
+      VZ.text(ctx, 'z = ' + VZ.fmt(z, 1) + ',  p = ' + (p < 0.001 ? p.toExponential(1) : VZ.fmt(p, 3)), 14, 16, { size: 14, weight: 700 });
+      VZ.legend(ctx, [{ label: 'cross-entropy', color: C.green }, { label: 'squared error', color: C.amber }], 14, 40);
+      var h = (s.h - 60) / 2, P = VZ.plot(ctx, { x: 6, y: 54, w: s.w - 12, h: h - 14 }, { xmin: -9, xmax: 9, ymin: 0, ymax: 9.5, ylabel: 'loss' });
+      VZ.fn(ctx, P, bce, { color: C.green, width: 2.5 }); VZ.fn(ctx, P, mse, { color: C.amber, width: 2.5 });
+      VZ.circle(ctx, P.X(z), P.Y(bce(z)), 6, { fill: C.green }); VZ.circle(ctx, P.X(z), P.Y(mse(z)), 6, { fill: C.amber });
+      var Q = VZ.plot(ctx, { x: 6, y: 54 + h - 8, w: s.w - 12, h: h + 8 }, { xmin: -9, xmax: 9, ymin: -1.1, ymax: 0.6, yticks: [-1, -0.5, 0], xlabel: 'score z', ylabel: 'slope' });
+      VZ.fn(ctx, Q, dB, { color: C.green, width: 2.5 }); VZ.fn(ctx, Q, dM, { color: C.amber, width: 2.5 });
+      VZ.circle(ctx, Q.X(z), Q.Y(dB(z)), 6, { fill: C.green }); VZ.circle(ctx, Q.X(z), Q.Y(dM(z)), 6, { fill: C.amber });
+      VZ.text(ctx, 'slopes: ' + VZ.fmt(dB(z), 4) + ' and ' + VZ.fmt(dM(z), 4), Q.x + 10, Q.y + 18, { size: 13, weight: 600 });
+    }
+  });
+
+  /* ---------------------------------------------------------------- figure 5: boundary in the plane */
+  (function () {
+    var MAXN = 400, SETS = {};
+    function make(seed, cs, sd, per) { var r = VZ.rng(seed), o = []; cs.forEach(function (c) { for (var i = 0; i < per; i++) o.push([c[0] + sd * r.normal(), c[1] + sd * r.normal(), c[2]]); }); return o; }
+    SETS.clouds = make(3, [[1.3, 1, 1], [-1.2, -0.9, 0]], 0.55, 30); SETS.over = make(8, [[0.7, 0.6, 1], [-0.7, -0.5, 0]], 0.95, 30); SETS.xor = make(5, [[1.4, 1.4, 1], [-1.4, -1.4, 1], [1.4, -1.4, 0], [-1.4, 1.4, 0]], 0.42, 15);
+    function stats(st) { var L = 0, ok = 0, D = SETS[st.data]; D.forEach(function (d) { var z = st.w[0] * d[0] + st.w[1] * d[1] + st.b; L += Math.log(1 + Math.exp(-Math.abs(z))) + Math.max(0, d[2] ? -z : z); if ((z > 0 ? 1 : 0) === d[2]) ok++; }); st.loss = L / D.length; st.acc = ok / D.length; }
+    function reset(st) { st.w = [1.2, -1.6]; st.b = 1.2; st.n = 0; stats(st); st.hist = [st.loss]; st.clock = 0; }
+    function step(st) {
+      if (st.n >= MAXN) return; var D = SETS[st.data], g = [0, 0, 0];
+      D.forEach(function (d) { var e = VZ.sigmoid(st.w[0] * d[0] + st.w[1] * d[1] + st.b) - d[2]; g[0] += e * d[0]; g[1] += e * d[1]; g[2] += e; });
+      st.w = [st.w[0] - st.lr * g[0] / D.length, st.w[1] - st.lr * g[1] / D.length]; st.b -= st.lr * g[2] / D.length; st.n++; stats(st); st.hist.push(st.loss);
+    }
+    VZ.stage('#v-plane', {
+      height: function (w) { return w < 620 ? 570 : 410; },
+      animate: true,
+      controls: [
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(st); } },
+        { type: 'button', label: 'Restart', onClick: function (st, stage) { reset(st); stage.play(); } },
+        { type: 'seg', key: 'data', label: 'Data', options: [['clouds', 'Two clouds'], ['over', 'Overlapping'], ['xor', 'Opposite corners']] },
+        { type: 'slider', key: 'lr', label: 'Learning rate', min: 0.02, max: 1, step: 0.02, value: 0.2, fmt: lin(2) }
+      ],
+      init: function (st) { reset(st); },
+      onChange: function (k, v, st, stage) { if (k === 'data') { reset(st); stage.play(); } },
+      tick: function (s, st, stage) { st.clock += s.dt; while (st.clock > 0.05) { st.clock -= 0.05; step(st); } if (st.n >= MAXN) stage.pause(); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? Math.min(s.w - 76, 288) : Math.min(s.h - 68, s.w * 0.58 - 64), R = 2.9;
+        /* a square plot, so that the weight arrow looks perpendicular to the boundary, as it is */
+        var A = { x: narrow ? (s.w - side - 64) / 2 : 6, y: 10, w: side + 64, h: side + 52 }, right = A.x + A.w;
+        var P = VZ.plot(ctx, A, { xmin: -R, xmax: R, ymin: -R, ymax: R, xlabel: 'input x₁', ylabel: 'input x₂' }), nx = 30, ny = 30, cw = P.w / nx, ch = P.h / ny;
+        for (var i = 0; i < nx; i++) for (var j = 0; j < ny; j++) { var cx = P.x + i * cw, cy = P.y + j * ch, p = VZ.sigmoid(st.w[0] * P.invX(cx + cw / 2) + st.w[1] * P.invY(cy + ch / 2) + st.b); ctx.fillStyle = VZ.alpha(p > 0.5 ? C.blue : C.amber, Math.abs(p - 0.5) * 0.62); var rx = Math.round(cx), ry = Math.round(cy); ctx.fillRect(rx, ry, Math.round(cx + cw) - rx, Math.round(cy + ch) - ry); }
+        ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+        var nn = VZ.dot(st.w, st.w), nm = Math.sqrt(nn);
+        if (nm > 0.02) {
+          var q = [-st.b * st.w[0] / nn, -st.b * st.w[1] / nn], d = [-st.w[1] / nm * 9, st.w[0] / nm * 9], u = VZ.scale(st.w, Math.min(1.3, 0.25 + 0.3 * nm) / nm);
+          VZ.line(ctx, P.X(q[0] - d[0]), P.Y(q[1] - d[1]), P.X(q[0] + d[0]), P.Y(q[1] + d[1]), { color: C.white, width: 2.5 });
+          VZ.arrow(ctx, P.X(q[0]), P.Y(q[1]), P.X(q[0] + u[0]), P.Y(q[1] + u[1]), { color: C.white, width: 2 });
+        }
+        ctx.restore();
+        SETS[st.data].forEach(function (d) { if (Math.abs(d[0]) < R && Math.abs(d[1]) < R) VZ.circle(ctx, P.X(d[0]), P.Y(d[1]), 4.5, { fill: d[2] ? C.blue : C.amber, stroke: C.bg, width: 1.5 }); });
+        var tx = narrow ? 14 : right + 20, ty = narrow ? 370 : 26;
+        VZ.text(ctx, 'step ' + st.n + '   loss ' + VZ.fmt(st.loss, 3), tx, ty, { size: 13.5, weight: 700, color: C.rose });
+        VZ.text(ctx, 'correct: ' + Math.round(st.acc * 100) + '%', narrow ? s.w - 14 : tx, narrow ? ty : ty + 22, { size: 13, weight: 600, color: C.green, align: narrow ? 'right' : 'left' });
+        VZ.text(ctx, 'w = [' + VZ.fmt(st.w[0], 2) + ', ' + VZ.fmt(st.w[1], 2) + ']  b = ' + VZ.fmt(st.b, 2), tx, narrow ? ty + 22 : ty + 44, { size: 12.5, color: C.dim });
+        var D = narrow ? { x: 6, y: 402, w: s.w - 12, h: s.h - 408 } : { x: right, y: 92, w: s.w - right - 6, h: s.h - 98 };
+        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: MAXN, ymin: 0, ymax: 2.5, xlabel: 'step', ylabel: 'loss' });
+        VZ.line(ctx, Q.x, Q.Y(Math.LN2), Q.x + Q.w, Q.Y(Math.LN2), { color: C.faint, width: 1.5, dash: [5, 5] }); VZ.text(ctx, 'coin flip: 0.693', Q.x + Q.w - 6, Q.Y(Math.LN2) - 11, { size: 11.5, color: C.dim, align: 'right' });
+        VZ.curve(ctx, Q, VZ.range(st.hist.length), st.hist, { color: C.rose, width: 2.25 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A neuron has weights [2, −1] and bias 0.5, with no activation. The input is [1, 3]. What is the output?',
+      options: ['5.5', '−0.5', '−1', '1.5'],
+      answer: 1, why: '\\(2 \\cdot 1 + (-1) \\cdot 3 + 0.5 = -0.5\\). Forgetting the bias gives −1, and losing the minus sign gives 5.5. See “The artificial neuron”.' },
+    { q: 'A sigmoid neuron trained with cross-entropy outputs \\(p = 0.8\\) for an example with \\(y = 1\\) and input \\(x = 3\\). What is the gradient of the loss with respect to its weight, and which way does the weight move?',
+      options: ['−0.6, so the weight goes up', '0.6, so the weight goes down', '2.4, so the weight goes down', '−0.2, so the weight goes up'],
+      answer: 0, why: 'The gradient is \\((p - y)\\,x = (0.8 - 1) \\cdot 3 = -0.6\\). Descent subtracts it, so the weight rises and \\(p\\) moves closer to 1. The value −0.2 is the gradient for the bias. See “The gradient, and why squared error fails here”.' },
+    { q: 'Why is squared error a poor loss for a sigmoid output?',
+      options: ['It can be negative', 'It is undefined when the probability is 0.5', 'It costs more to compute than cross-entropy', 'When the neuron is confidently wrong its gradient is almost zero, so learning stalls'],
+      answer: 3, why: 'The gradient contains the factor \\(p(1-p)\\), which vanishes when \\(p\\) is close to 0 or 1, even if the answer is wrong. Cross-entropy cancels that factor. See “What if we had used squared error?”.' },
+    { q: 'You double all the weights and the bias of a sigmoid neuron with two inputs. What changes?',
+      options: ['The boundary moves away from the origin, and the probabilities stay the same', 'Nothing at all', 'The boundary stays where it was, and the probabilities become more extreme', 'The boundary rotates'],
+      answer: 2, why: '\\(2(\\mathbf{w}\\cdot\\mathbf{x} + b) = 0\\) has the same solutions as before, so the line stays. Every \\(z\\) doubles, so probabilities move towards 0 or 1. See “Decision boundaries”.' },
+    { q: 'A single neuron trained on two classes stops at a loss of 0.693, and it predicts about 0.5 for every point. Which explanation fits best?',
+      options: ['The learning rate is too large', 'The classes sit in opposite corners, so no straight boundary separates them and hedging gives the lowest loss', 'The loss function is wrong for classification', 'The classes are perfectly separable and training has finished'],
+      answer: 1, why: '0.693 is \\(\\ln 2\\), the loss of answering 0.5 every time. A single neuron has a straight boundary, and for opposite corners the lowest cross-entropy it can reach comes from answering one half everywhere. Separable data would drive the loss towards 0. See “The pattern one neuron cannot learn”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

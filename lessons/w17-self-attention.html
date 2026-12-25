@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 17 · Self-attention from first principles · Token by Token</title>
+<meta name="description" content="Derive self-attention step by step: contextual embeddings, weighted averages, queries, keys and values, and why the dot product is divided by the square root of d.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w17">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Self-attention from first principles</h1>
+  <p class="lede">A word means different things in different sentences, so a model needs a way for each word to look at its neighbors and update itself. This week you derive that mechanism from scratch, compute it by hand, and see why every number in the formula is there.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 14 you gave every token a vector, an <span class="term">embedding</span>, and saw that training arranges similar words close together. In week 16 you met recurrent networks, which read a sentence one token at a time and squeeze everything they have read into a single running state. They forget, and they cannot be run in parallel. Attention was first added to those networks as a patch. In 2017 a group at Google asked what would happen if you kept the patch and threw the recurrent network away. The answer is the transformer, and its core is the operation you learn this week.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain why one fixed vector per word is not enough, using an example of your own.</li>
+    <li>Compute self-attention by hand for a short sentence: scores, softmax weights, weighted sum.</li>
+    <li>Say what queries, keys and values are for, and why three separate projections are used.</li>
+    <li>Explain why the scores are divided by \(\sqrt{d_k}\) and show what breaks without it.</li>
+    <li>Write scaled dot-product attention in a dozen lines of NumPy and of PyTorch.</li>
+  </ul>
+</section>
+
+<section id="problem">
+  <h2>The problem: one vector per word</h2>
+  <p>An embedding table stores exactly one vector for each token. Look up “bank” and you get the same vector whether the sentence is about a river or about a loan. That single vector has to be a compromise: it sits somewhere between the river meaning and the money meaning, and it is not quite right for either.</p>
+  <p>A person reading “we sat on the river bank” does not have this problem. The word “river” settles what “bank” means. So here is the idea, in one sentence: <strong>let each word adjust its own vector by looking at the other words in the sentence.</strong> The vector we start with is called a <span class="term">static embedding</span>. The adjusted vector, which depends on the sentence, is called a <span class="term">contextual embedding</span>.</p>
+  <p>How should “bank” adjust itself? The simplest thing that could work is to move towards the words that are relevant to it. In the figure, every word is a point in a two-dimensional space. Words about nature point to the right, words about money point upwards, and “bank” starts in between. Choose a sentence and watch where “bank” ends up.</p>
+
+  <figure class="viz" id="v-context">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One word, three sentences.</strong> The blue ring is the static vector for “bank”. The green dot, at the end of the arrow, is its contextual vector: a weighted average of the vectors of all the words in the chosen sentence, where words that point in a similar direction to “bank” get more weight. The bars show those weights. The positions are placed by hand for illustration; in a real model they are learned and have hundreds of dimensions.</figcaption>
+  </figure>
+
+  <p>Try the third sentence. Both “river” and “loan” pull, and “bank” ends up between them again, which is fair, because that sentence really is ambiguous until you read further. Now drag the focus slider to zero: every word gets the same weight, and “bank” is dragged towards filler words such as “the”. Push it high and “bank” listens to one word only. Somewhere in between is useful. Hold on to that slider. It returns later in this lesson under the name \(\sqrt{d_k}\).</p>
+</section>
+
+<section id="average">
+  <h2>Attention is a weighted average</h2>
+  <p>Let us write down exactly what the figure computes. Call the vectors of the words in the sentence \(x_1, x_2, \dots, x_n\). We want a new vector \(z_i\) for word \(i\). There are three steps.</p>
+  <ol>
+    <li><strong>Score.</strong> Measure how relevant every word \(j\) is to word \(i\). Week 3 gave us a tool for “how much do two vectors agree”: the dot product. So the score is \(s_{ij} = x_i \cdot x_j\).</li>
+    <li><strong>Normalize.</strong> Turn the scores into weights that are positive and add up to 1. Week 5 gave us the tool for that: softmax. So \(a_{ij} = \dfrac{e^{s_{ij}}}{\sum_k e^{s_{ik}}}\).</li>
+    <li><strong>Average.</strong> The new vector is the weighted average of all the vectors: \(z_i = \sum_j a_{ij}\, x_j\).</li>
+  </ol>
+  <p>That is all attention is: <em>score, normalize, average</em>. The numbers \(a_{ij}\) are called <span class="term">attention weights</span>. Row \(i\) of the weights says how word \(i\) spreads its attention over the sentence, and each row sums to 1. Because every word does this at the same moment, using the same sentence as both the thing that asks and the thing that is looked at, it is called <span class="term">self-attention</span>.</p>
+  <p>Stack the word vectors as the rows of a matrix \(X\) with \(n\) rows, and the three steps for all words at once fit on three lines:</p>
+<pre><code class="language-python">import numpy as np
+
+def softmax(s):                         # along the last axis
+    e = np.exp(s - s.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+S = X @ X.T          # scores:  (n, n)   S[i, j] = x_i . x_j
+A = softmax(S)       # weights: (n, n)   each row sums to 1
+Z = A @ X            # outputs: (n, d)   Z[i] = sum_j A[i, j] * X[j]</code></pre>
+  <p>Notice what is missing: there is nothing to learn. This version has no parameters, so training cannot improve it. Notice a second problem: a vector always agrees most with itself, so each word mostly attends to itself. The next section fixes both.</p>
+</section>
+
+<section id="qkv">
+  <h2>Queries, keys and values</h2>
+  <p>In the simple version each vector \(x_i\) plays three different roles in the same formula:</p>
+  <ul>
+    <li>it is the thing <strong>asking</strong> (“I am <em>bank</em>; which words help me?”), on the left of the dot product;</li>
+    <li>it is the thing <strong>being matched against</strong> (“I am <em>river</em>; here is what I am”), on the right of the dot product;</li>
+    <li>it is the thing <strong>being averaged</strong>, the content that gets mixed into the output.</li>
+  </ul>
+  <p>There is no reason one vector should be good at all three jobs. What a word is looking for is usually not what it is. A pronoun such as “it” is looking for a noun, and it is not itself much like a noun. So we give each role its own learned transformation, a matrix that turns the embedding into a vector suited to that role:</p>
+  <ul>
+    <li>the <span class="term">query</span> \(q_i = x_i W_Q\): what word \(i\) is looking for;</li>
+    <li>the <span class="term">key</span> \(k_j = x_j W_K\): what word \(j\) offers to be found by;</li>
+    <li>the <span class="term">value</span> \(v_j = x_j W_V\): what word \(j\) hands over if it is chosen.</li>
+  </ul>
+  <p>The names come from looking things up. In a Python dictionary you present a query, it is compared with the keys, and the value stored under the one matching key is returned. Attention is a soft version of that: the query is compared with <em>every</em> key, and you get back a blend of <em>all</em> the values, weighted by how well each key matched.</p>
+  <p>The three matrices \(W_Q\), \(W_K\) and \(W_V\) are the parameters. They start as random numbers and training adjusts them, by the gradient descent you built in weeks 6 to 8, until the queries and keys of words that should attend to each other line up. Step through the whole computation below for a four-word sentence. Every number on the board is really computed from the ones before it.</p>
+
+  <figure class="viz" id="v-qkv">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Self-attention, one step at a time.</strong> Blue cells are positive numbers, rose cells negative, and deeper color means larger. Choose which word is asking, then press Next. At the scores step, point at (or tap) a cell to see the dot product behind it. The projection matrices here are random, as in a model before training, so the pattern of weights carries no meaning yet.</figcaption>
+  </figure>
+
+  <p>Two details in the figure are worth saying out loud. First, the scores matrix is not symmetric: the score from “bank” to “river” uses bank’s query and river’s key, and the score from “river” to “bank” uses the other pair. Attention is directed. Second, the keys and queries live in their own small space (three numbers each here), which need not be the size of the embeddings. Its size is called \(d_k\).</p>
+</section>
+
+<section id="scale">
+  <h2>Why divide by the square root of d</h2>
+  <p>One step in the figure looked like a fussy detail: dividing every score by \(\sqrt{d_k}\) before the softmax. It is there because of how dot products behave when vectors are long.</p>
+  <p>A dot product is a sum of \(d_k\) terms. If each term is a random number with a spread of about 1, the sum of \(d_k\) of them has a spread of about \(\sqrt{d_k}\) (variances add, so the variance is \(d_k\) and the standard deviation is its square root). With \(d_k = 4\) the scores are typically a couple of units apart. With \(d_k = 512\) they are typically more than twenty units apart.</p>
+  <p>Softmax exponentiates. A gap of 2 between two scores makes one weight about 7 times the other. A gap of 20 makes it about 500 million times the other. So with long vectors and no correction, softmax puts almost all the weight on a single word. The model has stopped averaging. Worse, a saturated softmax has gradients very close to zero, so the model cannot learn its way out. Dividing by \(\sqrt{d_k}\) brings the spread of the scores back to about 1, whatever the dimension.</p>
+
+  <figure class="viz" id="v-scale">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Long vectors saturate the softmax.</strong> One random query is scored against eight random keys. On the left are the eight scores, with the bell curve they are drawn from. On the right are the attention weights after softmax. Raise the dimension with scaling off and the weights collapse onto one key. Turn scaling on and they stay spread out at every dimension.</figcaption>
+  </figure>
+
+  <p>This is the focus slider from the first figure. Multiplying scores by a large number sharpens attention to a single word, and multiplying by a small number flattens it. The factor \(1/\sqrt{d_k}\) is the choice that leaves a freshly initialized model in the useful middle, so that training starts from a place where gradients flow.</p>
+</section>
+
+<section id="formula">
+  <h2>The whole mechanism in one line</h2>
+  <p>Put the pieces together and you have the formula from the 2017 paper:</p>
+  <div class="math-block">\[ \operatorname{Attention}(Q, K, V) \;=\; \operatorname{softmax}\!\left(\frac{Q K^{\top}}{\sqrt{d_k}}\right) V \]</div>
+  <p>Read it from the inside out. \(QK^{\top}\) is every query dotted with every key: the scores. Divide by \(\sqrt{d_k}\) to keep them in a sensible range. Softmax, applied to each row, turns scores into weights. Multiplying by \(V\) takes the weighted average of the values. Keep track of the shapes and the formula can no longer surprise you:</p>
+  <table>
+    <thead><tr><th>Quantity</th><th>How it is made</th><th>Shape</th><th>Meaning of row \(i\)</th></tr></thead>
+    <tbody>
+      <tr><td>\(X\)</td><td>embeddings</td><td>\(n \times d\)</td><td>the vector for token \(i\)</td></tr>
+      <tr><td>\(Q\)</td><td>\(X W_Q\)</td><td>\(n \times d_k\)</td><td>what token \(i\) is looking for</td></tr>
+      <tr><td>\(K\)</td><td>\(X W_K\)</td><td>\(n \times d_k\)</td><td>what token \(i\) can be found by</td></tr>
+      <tr><td>\(V\)</td><td>\(X W_V\)</td><td>\(n \times d_v\)</td><td>what token \(i\) passes on</td></tr>
+      <tr><td>\(QK^{\top}/\sqrt{d_k}\)</td><td>scores</td><td>\(n \times n\)</td><td>relevance of every token to token \(i\)</td></tr>
+      <tr><td>\(A\)</td><td>softmax of each row</td><td>\(n \times n\)</td><td>how token \(i\) spreads its attention; sums to 1</td></tr>
+      <tr><td>\(Z = AV\)</td><td>output</td><td>\(n \times d_v\)</td><td>the contextual vector for token \(i\)</td></tr>
+    </tbody>
+  </table>
+  <p>And here it is as a PyTorch module. A linear layer without a bias is exactly a multiplication by a learned matrix, so three linear layers give us \(W_Q\), \(W_K\) and \(W_V\).</p>
+<pre><code class="language-python">import math, torch, torch.nn as nn
+
+class SelfAttention(nn.Module):
+    def __init__(self, d_in, d_k):
+        super().__init__()
+        self.W_q = nn.Linear(d_in, d_k, bias=False)
+        self.W_k = nn.Linear(d_in, d_k, bias=False)
+        self.W_v = nn.Linear(d_in, d_k, bias=False)
+
+    def forward(self, x):                      # x: (batch, n, d_in)
+        q, k, v = self.W_q(x), self.W_k(x), self.W_v(x)
+        scores = q @ k.transpose(-2, -1) / math.sqrt(k.shape[-1])   # (batch, n, n)
+        weights = torch.softmax(scores, dim=-1)                     # rows sum to 1
+        return weights @ v, weights            # (batch, n, d_k), (batch, n, n)</code></pre>
+  <p>The lesson notebook builds this up cell by cell, checks it against PyTorch’s own implementation, and then trains it on a small task so that you can watch a meaningful attention pattern appear out of random weights.</p>
+</section>
+
+<section id="properties">
+  <h2>What self-attention gives, and what it costs</h2>
+  <h3>Every token reaches every other token in one step</h3>
+  <p>In a recurrent network, information from the first word has to survive being passed through every step in between to reach the last word. In self-attention the first and last words are connected directly, by one multiplication. Long-range relationships are as easy to represent as short ones.</p>
+  <h3>It runs in parallel</h3>
+  <p>Nothing in the formula goes word by word. All rows of the output are computed by the same few matrix multiplications, which is exactly the work graphics processors are built for. This is the practical reason transformers could be trained on far more text than recurrent networks.</p>
+  <h3>It does not know the order of the words</h3>
+  <p>Shuffle the rows of \(X\) and the rows of the output are shuffled in the same way, with the same values. Nothing in the formula uses position. To attention, “dog bites man” and “man bites dog” are the same bag of words. That is a serious gap, and week 19 is devoted to filling it.</p>
+  <h3>The cost grows with the square of the length</h3>
+  <p>The scores matrix has one entry for every pair of tokens: \(n^2\) numbers. Double the length of the text and the work is multiplied by four. For a few thousand tokens this is fine. For a million it is the main engineering problem, and it comes back in weeks 34 and 35.</p>
+  <h3>On its own it only averages</h3>
+  <p>The output is a blend of value vectors, and a blend of things cannot compute much by itself. In a transformer each attention step is followed by a small ordinary network that processes each token’s blended vector. Attention moves information between tokens, and that network does the thinking about it. You assemble the two in week 20.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Queries, keys and values are three different inputs.”</strong> In self-attention all three are made from the same matrix \(X\). They differ only in which learned matrix is applied. (In cross-attention, week 18, the queries come from one sequence and the keys and values from another.)</li>
+    <li><strong>“Softmax is applied to the whole matrix.”</strong> It is applied to each row separately. Row \(i\) is a distribution over the tokens that token \(i\) may attend to. Columns do not sum to 1.</li>
+    <li><strong>“Score and weight are the same thing.”</strong> Scores are the raw dot products and can be any real number. Weights are what softmax turns them into: positive, and summing to 1 along each row.</li>
+    <li><strong>“A high attention weight explains the model’s answer.”</strong> It shows where information was moved from, at one layer, in one of many parallel copies of this mechanism. It is a useful clue and nothing like a full explanation. The research path spends two weeks on what does count as evidence.</li>
+    <li><strong>“\(\sqrt{d_k}\) uses the embedding size.”</strong> It uses the size of the key and query vectors. When there are several attention heads (next week) that is smaller than the embedding size.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The attention pattern depends only on \(W_Q\) and \(W_K\), and only through their product \(W_Q W_K^{\top}\). What gets moved depends only on \(W_V\). Interpretability researchers treat these as two separate circuits, one deciding <em>where to look</em> and one deciding <em>what to copy</em>. Keep that split in mind: it is the starting point of research weeks 42 and 43.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The \(n \times n\) scores matrix is why prices and latency climb with prompt length and why context windows are limited. When you later choose between sending a whole document to a model and retrieving the three paragraphs that matter (week 38), you are managing this matrix.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A static embedding gives a word one vector for every sentence. Self-attention produces a contextual embedding that depends on the other words.</li>
+    <li>Attention is three steps: score every pair with a dot product, turn each row of scores into weights with softmax, take the weighted average.</li>
+    <li>Queries, keys and values are three learned views of the same token: what it seeks, what it offers, and what it passes on.</li>
+    <li>Dividing by \(\sqrt{d_k}\) keeps the scores at a spread of about 1, so softmax does not saturate and gradients can flow.</li>
+    <li>Self-attention connects all tokens directly and runs in parallel, but ignores word order and costs \(n^2\).</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: context moves a word */
+  (function () {
+    var W = { the: [0.1, 0.05], we: [-0.3, 0.12], sat: [0.3, -0.3], on: [0.05, 0.42], by: [0.38, 0.02], my: [-0.32, 0.38],
+      river: [2.2, 0.3], water: [1.55, -0.3], shore: [2.35, 1.0], money: [0.25, 2.1], loan: [0.45, 2.3], approved: [0.1, 1.25], cash: [0.75, 1.9], bank: [1.1, 1.1] };
+    var SENT = { river: ['we', 'sat', 'on', 'the', 'river', 'bank'], loan: ['the', 'bank', 'approved', 'my', 'loan'], both: ['the', 'bank', 'by', 'the', 'river', 'approved', 'my', 'loan'] };
+    var pos = null;
+    VZ.stage('#v-context', {
+      height: function (w) { return w < 620 ? 560 : 430; },
+      state: { sent: 'river', focus: 1 },
+      controls: [
+        { type: 'select', key: 'sent', label: 'Sentence', options: [['river', 'we sat on the river bank'], ['loan', 'the bank approved my loan'], ['both', 'the bank by the river approved my loan']] },
+        { type: 'slider', key: 'focus', label: 'Focus', min: 0, max: 3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, toks = SENT[st.sent];
+        var box = narrow ? { x: 6, y: 8, w: s.w - 12, h: 320 } : { x: 6, y: 8, w: s.w * 0.6, h: s.h - 16 };
+        var bars = narrow ? { x: 14, y: 362, w: s.w - 28, h: s.h - 374 } : { x: s.w * 0.6 + 24, y: 58, w: s.w * 0.4 - 40, h: Math.min(s.h - 80, toks.length * 38) };
+        var P = VZ.plot(ctx, box, { xmin: -0.7, xmax: 2.7, ymin: -0.7, ymax: 2.7, xlabel: 'direction shared by river words', ylabel: 'direction shared by money words' });
+        var scores = toks.map(function (t) { return st.focus * VZ.dot(W.bank, W[t]); }), a = VZ.softmax(scores);
+        var target = [0, 0]; toks.forEach(function (t, j) { target[0] += a[j] * W[t][0]; target[1] += a[j] * W[t][1]; });
+        if (!pos) pos = target.slice();
+        pos[0] = VZ.follow(pos[0], target[0], s); pos[1] = VZ.follow(pos[1], target[1], s);
+        Object.keys(W).forEach(function (k) {
+          var inS = toks.indexOf(k) >= 0, p = W[k];
+          if (k === 'bank') return;
+          VZ.circle(ctx, P.X(p[0]), P.Y(p[1]), inS ? 4.5 : 3, { fill: inS ? C.amber : C.faint });
+          VZ.text(ctx, k, P.X(p[0]) + 8, P.Y(p[1]) - 9, { size: 12.5, color: inS ? C.ink : C.faint, weight: inS ? 600 : 500 });
+        });
+        toks.forEach(function (t, j) {
+          if (t === 'bank') return;
+          VZ.line(ctx, P.X(W[t][0]), P.Y(W[t][1]), P.X(pos[0]), P.Y(pos[1]), { color: C.amber, width: 0.5 + a[j] * 9, alpha: 0.25 + a[j] * 0.75 });
+        });
+        var bx = P.X(W.bank[0]), by = P.Y(W.bank[1]);
+        VZ.arrow(ctx, bx, by, P.X(pos[0]), P.Y(pos[1]), { color: C.green, width: 2.5 });
+        VZ.circle(ctx, bx, by, 7, { stroke: C.blue, width: 2.5 });
+        VZ.circle(ctx, P.X(pos[0]), P.Y(pos[1]), 6.5, { fill: C.green });
+        /* a fixed key in the empty corner of the plot, so that labels never cover the words */
+        var kx = P.x + P.w - 10, ky = P.y + P.h - 34;
+        VZ.rrect(ctx, kx - 176, ky - 13, 180, 44, 7, { fill: C.bg, stroke: C.grid, width: 1 });
+        VZ.circle(ctx, kx - 162, ky, 5, { stroke: C.blue, width: 2.5 }); VZ.text(ctx, 'bank, static', kx - 150, ky + 0.5, { size: 12, color: C.blue, weight: 600 });
+        VZ.circle(ctx, kx - 162, ky + 19, 5, { fill: C.green }); VZ.text(ctx, 'bank, in this sentence', kx - 150, ky + 19.5, { size: 12, color: C.green, weight: 600 });
+        VZ.text(ctx, 'Weight on each word', bars.x, bars.y - 22, { size: 13, color: C.ink, weight: 600 });
+        VZ.bars(ctx, a, bars, { labels: toks, max: 1, labelW: 78, color: function (j) { return toks[j] === 'bank' ? C.blue : C.amber; } });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: Q, K, V step by step */
+  (function () {
+    var toks = ['the', 'river', 'bank', 'flooded'], r = VZ.rng(11), dk = 3;
+    function rand(rows, cols, k) { return VZ.range(rows).map(function () { return VZ.range(cols).map(function () { return Math.round(r.normal() * k * 10) / 10; }); }); }
+    var X = rand(4, 4, 0.9), WQ = rand(4, dk, 0.8), WK = rand(4, dk, 0.8), WV = rand(4, dk, 0.8);
+    var Q = VZ.matmul(X, WQ), K = VZ.matmul(X, WK), V = VZ.matmul(X, WV), S = VZ.matmul(Q, VZ.transpose(K));
+    var Ss = S.map(function (row) { return row.map(function (v) { return v / Math.sqrt(dk); }); });
+    var A = Ss.map(function (row) { return VZ.softmax(row); }), Z = VZ.matmul(A, V);
+    var hover = null, maps = {};
+    var PAN = {
+      X: { t: 'Embeddings  X', M: X }, Q: { t: 'Queries  Q = X·W_Q', M: Q }, K: { t: 'Keys  K = X·W_K', M: K }, V: { t: 'Values  V = X·W_V', M: V },
+      S: { t: 'Scores  Q·Kᵀ', M: S, cols: true }, Ss: { t: 'Scaled  ÷ √3', M: Ss, cols: true }, A: { t: 'Weights (softmax of each row)', M: A, cols: true, seq: true }, Z: { t: 'Output  Z = A·V', M: Z }
+    };
+    var STEPS = [['X'], ['Q', 'K', 'V'], ['Q', 'K', 'S'], ['S', 'Ss'], ['Ss', 'A'], ['A', 'V', 'Z']];
+    var NEW = [['X'], ['Q', 'K', 'V'], ['S'], ['Ss'], ['A'], ['Z']];
+    VZ.stage('#v-qkv', {
+      height: function (w) { return w < 640 ? 600 : 400; },
+      state: { step: 0, q: 2 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Start with one embedding per token: four tokens, four numbers each. This matrix X is all the mechanism is given.',
+          'Multiply X by three learned matrices to get three views of every token: a query (what it seeks), a key (what it offers) and a value (what it passes on).',
+          'Score every pair: dot each query with each key. The highlighted row holds the scores for the token that is asking.',
+          'Divide every score by √d_k (here √3 ≈ 1.73) so that the numbers stay in a range where softmax behaves.',
+          'Apply softmax to each row. Scores become weights that are positive and sum to 1: this row is how the asking token spreads its attention.',
+          'Multiply the weights by the values. The highlighted output row is a weighted average of the four value vectors: the contextual vector for the asking token.'] },
+        { type: 'seg', key: 'q', label: 'Asking token', options: toks.map(function (t, i) { return [i, t]; }) }
+      ],
+      onPointer: function (type, p, s, st) {
+        hover = null;
+        if (type === 'leave' || st.step !== 2 || !maps.S) return;
+        var c = maps.S.cellAt(p); if (c) { hover = c; if (type === 'down') st.q = c.r; }
+      },
+      draw: function (ctx, s, st) {
+        var names = STEPS[st.step], narrow = s.w < 640, n = names.length, fresh = NEW[st.step], foot = 44;
+        var k = VZ.prog(s.stepT, 0.55, 0.1); maps = {};
+        names.forEach(function (name, i) {
+          var p = PAN[name], cols = p.M[0].length, box, lab = (narrow || i === 0);
+          if (narrow) { var ph = (s.h - foot - 10) / n; box = { x: 12, y: 8 + i * ph + 24, w: Math.min(s.w - 24, 70 + cols * 64), h: ph - 34 }; }
+          else {
+            var gap = 34, units = names.reduce(function (acc, nm) { return acc + PAN[nm].M[0].length; }, 0), labelW = 66;
+            var cw = Math.min(62, (s.w - 28 - labelW - gap * (n - 1)) / units), total = labelW + cw * units + gap * (n - 1), x0 = (s.w - total) / 2, off = 0;
+            for (var j = 0; j < i; j++) off += PAN[names[j]].M[0].length * cw + gap;
+            box = { x: x0 + (i === 0 ? 0 : labelW) + off, y: 52, w: cols * cw + (i === 0 ? labelW : 0), h: Math.min(s.h - foot - 70, 4 * 52 + (p.cols ? 22 : 0)) };
+            if (!p.cols) { box.y += 22; box.h -= 22; }
+          }
+          var alpha = fresh.indexOf(name) >= 0 ? k : 1;
+          ctx.save(); ctx.globalAlpha = alpha;
+          VZ.text(ctx, p.t, box.x + (lab ? 66 : 0), narrow ? box.y - 14 : 34, { size: 12.5, color: C.ink, weight: 600 });
+          var hiRow = (name === 'X' || name === 'K' || name === 'V') ? null : st.q;
+          if (hover && st.step === 2) { if (name === 'Q') hiRow = hover.r; if (name === 'K') hiRow = hover.c; }
+          maps[name] = VZ.heatmap(ctx, p.M, box, { scale: p.seq ? 'seq' : 'div', color: C.amber, min: p.seq ? 0 : null, max: p.seq ? 1 : null, rowLabels: lab ? toks : null, labelW: 66, colLabels: p.cols ? toks.map(function (t) { return t.slice(0, narrow ? 7 : 5); }) : null,
+            hiRow: hiRow, hi: (hover && name === 'S' && st.step === 2) ? hover : null, fmt: function (v) { return VZ.fmt(v, p.seq ? 2 : 1); } });
+          ctx.restore();
+        });
+        var msg = '';
+        if (st.step === 2 && hover) {
+          var q = Q[hover.r], kk = K[hover.c];
+          msg = 'score(' + toks[hover.r] + ' → ' + toks[hover.c] + ') = ' + q.map(function (v, i) { return '(' + VZ.fmt(v, 1) + ')(' + VZ.fmt(kk[i], 1) + ')'; }).join(' + ') + ' = ' + VZ.fmt(S[hover.r][hover.c], 2);
+        } else if (st.step === 2) msg = 'Point at a score to see the query and key it comes from.';
+        else if (st.step === 4) msg = '“' + toks[st.q] + '” puts ' + Math.round(VZ.max(A[st.q]) * 100) + '% of its attention on “' + toks[VZ.argmax(A[st.q])] + '”.  Row sum = ' + VZ.fmt(VZ.sum(A[st.q]), 2);
+        else if (st.step === 5) msg = 'z(' + toks[st.q] + ') = ' + A[st.q].map(function (v, i) { return VZ.fmt(v, 2) + '·v(' + toks[i] + ')'; }).join(' + ');
+        if (msg) { ctx.save(); ctx.beginPath(); ctx.rect(0, s.h - foot, s.w, foot); ctx.clip(); VZ.wrap(ctx, msg, 14, s.h - foot + 4, s.w - 28, { size: s.w < 640 ? 11.5 : 12.5, color: C.amber, mono: true }); ctx.restore(); }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: why divide by sqrt(d) */
+  (function () {
+    VZ.stage('#v-scale', {
+      height: function (w) { return w < 620 ? 520 : 380; },
+      state: { e: 2, scaled: false, seed: 3 },
+      controls: [
+        { type: 'slider', key: 'e', label: 'Dimension d_k', min: 1, max: 9, step: 1, value: 2, fmt: function (v) { return String(Math.pow(2, v)); } },
+        { type: 'toggle', key: 'scaled', label: 'Divide by √d_k' },
+        { type: 'button', label: 'New random vectors', onClick: function (st) { st.seed += 1; } }
+      ],
+      draw: function (ctx, s, st) {
+        var d = Math.pow(2, st.e), r = VZ.rng(st.seed * 7919 + 13), n = 8, q = [], scores = [];
+        /* draw 512 numbers for every vector and use the first d, so a vector keeps its early coordinates as d grows */
+        for (var i = 0; i < 512; i++) q.push(r.normal());
+        for (var j = 0; j < n; j++) { var sum = 0; for (i = 0; i < 512; i++) { var kv = r.normal(); if (i < d) sum += q[i] * kv; } scores.push(st.scaled ? sum / Math.sqrt(d) : sum); }
+        var p = VZ.softmax(scores), sd = st.scaled ? 1 : Math.sqrt(d), narrow = s.w < 620;
+        var L = narrow ? { x: 6, y: 34, w: s.w - 12, h: 210 } : { x: 6, y: 34, w: s.w * 0.56, h: s.h - 44 };
+        var R = narrow ? { x: 20, y: 300, w: s.w - 40, h: s.h - 316 } : { x: s.w * 0.56 + 30, y: 62, w: s.w * 0.44 - 50, h: s.h - 84 };
+        VZ.text(ctx, 'Scores  q · k' + (st.scaled ? ' / √d_k' : ''), L.x + 40, 18, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, L, { xmin: -60, xmax: 60, ymin: 0, ymax: 1.15, xlabel: 'score', yticks: [], grid: true });
+        VZ.fn(ctx, P, function (x) { return Math.exp(-x * x / (2 * sd * sd)); }, { color: C.blue, width: 2, fill: VZ.alpha(C.blue, 0.14), n: 400 });
+        scores.forEach(function (v, j) {
+          var x = P.X(VZ.clamp(v, -59, 59)), top = P.Y(0.16 + (j % 4) * 0.09);
+          VZ.line(ctx, x, P.Y(0), x, top, { color: C.amber, width: 2 }); VZ.circle(ctx, x, top, 4.5, { fill: C.amber });
+        });
+        VZ.label(ctx, 'typical spread ≈ ' + (st.scaled ? '1 at every d' : '√' + d + ' = ' + VZ.fmt(Math.sqrt(d), 1)), P.x + P.w - 10, P.y + 18, { align: 'right', color: C.blue, size: 12 });
+        VZ.text(ctx, 'Attention weights after softmax', R.x, R.y - 24 + (narrow ? 0 : -6), { size: 13, weight: 600 });
+        var mx = VZ.max(p);
+        VZ.bars(ctx, p, R, { vertical: true, max: 1, labels: VZ.range(n).map(function (i) { return 'k' + (i + 1); }), color: function (i) { return p[i] === mx ? C.amber : C.blue; }, fmt: function (v) { return v >= 0.995 ? '1.0' : v < 0.005 ? '0' : VZ.fmt(v, 2); } });
+        VZ.label(ctx, 'largest weight ' + VZ.fmt(mx, 3) + (mx > 0.9 ? '  (saturated)' : ''), R.x + R.w, R.y + 4, { align: 'right', color: mx > 0.9 ? C.rose : C.green, size: 12 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'In self-attention over a sentence of 6 tokens, what is the shape of the matrix of attention weights, and what sums to 1?',
+      options: ['6 × 6, and each row sums to 1', '6 × 6, and each column sums to 1', '6 × \\(d_k\\), and each row sums to 1', '6 × 6, and the whole matrix sums to 1'],
+      answer: 0, why: 'There is one weight for every (asking token, attended token) pair, so the matrix is \\(n \\times n\\). Softmax is applied along each row, so row \\(i\\) is a distribution over the tokens that token \\(i\\) attends to. See “Attention is a weighted average”.' },
+    { q: 'Why does the mechanism use separate query, key and value projections in place of the raw embeddings?',
+      options: ['To make the scores matrix symmetric', 'Because what a token looks for, what it offers and what it passes on are different jobs, and the projections give the model parameters to learn each one', 'Because softmax needs three inputs', 'To make the output shorter than the input'],
+      answer: 1, why: 'With raw embeddings there is nothing to learn and every token mostly attends to itself. Three learned matrices separate the roles and make the attention pattern trainable. See “Queries, keys and values”.' },
+    { q: 'Two random vectors with \\(d_k = 256\\) entries of spread 1 are dotted together. Roughly how large is a typical score, before any scaling?',
+      options: ['About 1', 'About 16', 'About 256', 'About 65,000'],
+      answer: 1, why: 'The variance of a sum of 256 independent terms is 256, so the standard deviation is \\(\\sqrt{256} = 16\\). Dividing by \\(\\sqrt{d_k}\\) brings this back to 1. See “Why divide by the square root of d”.' },
+    { q: 'You shuffle the order of the tokens in the input to a self-attention layer (with no positional information added). What happens to the output?',
+      options: ['It is unchanged, row for row', 'Its rows are shuffled in the same way, with the same values', 'It changes unpredictably', 'It becomes all zeros'],
+      answer: 1, why: 'Nothing in the formula uses position, so each token gets the same contextual vector wherever it sits; the rows simply move with their tokens. This is why positional information has to be added (week 19).' },
+    { q: 'The scores for one token are [2.0, 2.0, 2.0, 2.0]. What are its attention weights?',
+      options: ['[2, 2, 2, 2]', '[1, 0, 0, 0]', '[0.25, 0.25, 0.25, 0.25]', 'It cannot be determined without the values'],
+      answer: 2, why: 'Softmax of equal scores is the uniform distribution: each weight is \\(e^{2} / (4e^{2}) = 0.25\\). Only the differences between scores matter to softmax.' }
+  ]);
+})();
+</script>
+</body>
+</html>

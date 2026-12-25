@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industry week 44 · Observability, LLMOps and cost · Token by Token</title>
+<meta name="description" content="See what an LLM system is doing and what it costs: traces and spans, cost accounting, versioned prompts, evaluation gates, canary releases, drift detection and incidents.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="i44">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Observability, LLMOps and cost</h1>
+  <p class="lede">On Tuesday a customer gets a wrong answer. On Friday the bill is twice what it was. Nobody changed anything, or so they say. This week you learn to build a system that can tell you what happened, what it cost and which change caused it.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You can design a system (week 41), serve it (week 42) and measure whether its answers are good (week 43). What remains is the daily work of running it. <span class="term">Observability</span> means recording enough that you can answer a new question about past behavior without changing the code first. <span class="term">LLMOps</span> is the set of habits around that for language-model systems: versioning, testing, releasing, watching and repairing.</p>
+  <p>We stay with Harbor’s support assistant, now an agent that can look up orders. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Record a request as a trace of nested spans, and read one to find what was slow, costly or wrong.</li>
+    <li>Attribute cost to a feature and a customer from token counts.</li>
+    <li>Version prompts and pin models so that any past answer can be explained.</li>
+    <li>Build an evaluation gate, and release through a shadow run and a canary with a rollback rule.</li>
+    <li>Detect drift with two simple statistics, and set an alert that does not cry wolf.</li>
+    <li>Use an error budget, and run a blameless review after an incident.</li>
+  </ul>
+</section>
+
+<section id="traces">
+  <h2>Traces and spans</h2>
+  <p>An ordinary log line says that something happened. For an agent that makes six calls to answer one question, scattered lines are not enough, because you need to know which calls belong together and which caused which. A <span class="term">span</span> records one piece of work: a name, a start, an end, a status, a set of <span class="term">attributes</span> (named values), and the identifier of its <em>parent</em> span. A <span class="term">trace</span> is all the spans of one request. The parent links make it a tree.</p>
+  <p>The figure shows the trace of one question to Harbor’s agent: “Where is order [ORDER], and can I still return it?” Reading a trace is a skill, so step through it first, and then select spans yourself.</p>
+
+  <figure class="viz" id="v-trace">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One agent request as a trace.</strong> Each bar is a span, placed by its start and length and indented under its parent. The panel shows the selected span: tokens, cost and status. Model times and costs are computed from token counts with the example speeds and prices of week 41; the other durations are set by hand. Click a bar or use the menu to inspect any span.</figcaption>
+  </figure>
+
+  <p>Without the trace you would know one thing: the request was slow. With it you see where the 8.7 seconds went. Writing the answer took more than half, as one would expect. But two seconds were pure waste: a lookup timed out and was tried again. You also see that the last model call is the most expensive, and that its input is long because it carries the instructions, the retrieved pages and the tool result.</p>
+  <h3>What to record</h3>
+  <table>
+    <thead><tr><th>On every</th><th>Record</th><th>Lets you answer</th></tr></thead>
+    <tbody>
+      <tr><td>Trace</td><td>Feature, customer, app version, user feedback</td><td>Which feature costs most? Which release did this?</td></tr>
+      <tr><td>Model call</td><td>Model and exact version, prompt version, settings, input and output tokens, cached tokens, time to first token, finish reason</td><td>Why did it cost this? Was the answer cut off?</td></tr>
+      <tr><td>Retrieval</td><td>Query, document identifiers and scores</td><td>Did it have the facts, or did it ignore them?</td></tr>
+      <tr><td>Tool call</td><td>Name, arguments, status, attempts</td><td>Did the agent act correctly? What was retried?</td></tr>
+    </tbody>
+  </table>
+  <p>The full text of prompts and answers is the most useful thing to have when you investigate, and the most dangerous to keep, since people type private things into chat boxes. So decide on purpose: <span class="term">redact</span> personal data <em>before</em> the span is written, limit who can read the text, and delete it after a fixed time. Many teams keep the numbers for every request and the text for a sample only. Always keep the full trace of requests that failed or received a bad rating.</p>
+<pre><code class="language-python">@contextmanager
+def span(name, **attributes):
+    s = {"id": new_id(), "parent": stack[-1]["id"] if stack else None,
+         "name": name, "start": clock(), "attributes": redact(attributes)}
+    stack.append(s)
+    try:
+        yield s
+        s["status"] = "ok"
+    except Exception as e:
+        s["status"] = "error: " + type(e).__name__
+        raise                                   # record the failure, never hide it
+    finally:
+        s["end"] = clock()
+        stack.pop()
+        finished.append(s)</code></pre>
+  <p>The stack is what creates the tree: whichever span is open when a new one starts becomes its parent.</p>
+</section>
+
+<section id="cost">
+  <h2>Token and cost accounting</h2>
+  <p>The provider’s invoice has one total. A decision needs that total split by feature, customer and version. Since every model call is a span with token counts, and every trace has a feature and a customer, the split is a sum over spans:</p>
+  <div class="math-block">\[ \text{cost of a feature} \;=\; \sum_{\text{its model calls}} \frac{n_{\text{in}}\,p_{\text{in}} + n_{\text{out}}\,p_{\text{out}}}{10^6} \]</div>
+  <p>Store the token counts and the price-table version, and not only the dollars, so that you can recompute when prices change. If the provider charges less for cached input tokens, count those separately. Include retries, abandoned answers and the calls made by your own evaluations. They are on the invoice too.</p>
+
+  <figure class="viz" id="v-cost">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Who spends the money?</strong> Four features with fixed token counts per request, shown on the board, and example prices. The sliders set daily requests. The two thin bars compare each feature’s share of traffic with its share of cost. Change the volumes until the busiest feature is not the most expensive one, then find which single slider moves the total most.</figcaption>
+  </figure>
+
+  <p>At the starting values the order agent handles a small part of the traffic and causes most of the cost, because each request makes several calls to the strong model. That is a common pattern, and it is invisible in a chart of request counts. The useful unit is seldom cost per call. Prefer <strong>cost per successful outcome</strong>, such as dollars per resolved conversation. A cheaper model that resolves fewer cases may cost more by that measure.</p>
+  <p>Set two protections. A <span class="term">budget alert</span> per feature and customer tells you within the hour that spending is unusual. A hard limit per request, on steps and on tokens, stops an agent stuck in a loop from spending a month’s budget in one night.</p>
+</section>
+
+<section id="versions">
+  <h2>Version everything that can change an answer</h2>
+  <p>To explain an answer from last Tuesday you need to know what produced it. That is more than the code:</p>
+  <ul>
+    <li><strong>The prompt.</strong> Treat it as source code. Keep it in the repository or in a <span class="term">prompt registry</span>, a store that gives each version of each prompt a number and keeps it unchanged forever. Identify a version by a <span class="term">content hash</span>: a short fingerprint computed from the text, which changes if one character changes. Two prompts with the same hash are the same prompt.</li>
+    <li><strong>The model.</strong> Hosted models are often offered under a moving name, which points to the newest version, and under fixed, dated names. <span class="term">Pinning</span> means asking for the fixed one. With a moving name, your product can change on a day when you did nothing.</li>
+    <li><strong>The settings</strong>: temperature, length limit, tool definitions, output schema.</li>
+    <li><strong>The data</strong>: which version of the search index, and which price list.</li>
+  </ul>
+  <p>Bundle these into one <span class="term">release</span> with one identifier, and write it on every trace. Then “what changed on Tuesday?” becomes a query and not an argument. Pinned versions are retired in the end, so keep the date in a calendar. A new model version is a release like any other and passes through the same gate.</p>
+</section>
+
+<section id="ci">
+  <h2>Continuous integration for prompts</h2>
+  <p><span class="term">Continuous integration</span> (CI) is the practice of testing every proposed change automatically before it is merged. For a prompt change, three layers run from cheap to costly:</p>
+  <ol>
+    <li><strong>Snapshot tests</strong> (seconds). Fill the template with fixed example values and compare the result with a stored, approved copy. No model is called. They catch accidents: a missing variable, a swallowed line, a doubled section. When a change is intended, a person approves the new copy.</li>
+    <li><strong>Hard checks</strong> (a minute). Run a small set of critical cases and apply exact, schema and must-not-contain checks (week 43). Any failure blocks.</li>
+    <li><strong>The evaluation gate</strong> (minutes). Run the full set with the old and the new release and compare.</li>
+  </ol>
+  <p>The gate needs a rule that takes noise into account. “New score at least as high as the old” would block about half of all harmless changes, because two noisy scores differ in both directions. “Block only if clearly worse” sounds right, but with 50 cases almost nothing is ever clear. A workable rule states a margin: block when the difference may plausibly be worse than, say, 3 points. That is, compute an interval for the paired difference, new minus old on the same cases, and require its lower end to be above −3 points. With too few cases the interval is wide and the gate stays closed, which is honest: you do not know yet.</p>
+  <div class="callout warn"><span class="callout-title">A gate can only see what is in the set</span><p>Passing means “no worse on these cases”. That is why the next step still releases carefully, and why failures found in production go back into the set.</p></div>
+</section>
+
+<section id="release">
+  <h2>Shadow, canary, rollback</h2>
+  <p>In a <span class="term">shadow release</span>, the new version receives a copy of real requests, and its answers are recorded and never shown. You learn about latency, cost, crashes and differences in the answers at no risk to users. It costs a second model call for each copied request, and the tools must be read-only: a shadow that really issues refunds is not a shadow.</p>
+  <p>In a <span class="term">canary release</span>, a small share of real users gets the new version. The share grows in stages while a gate compares the two groups, and drops to zero if the new version is clearly worse. That last move is the <span class="term">rollback</span>. It must be fast and boring: change one release identifier back, with no build and no meeting. Practice it when nothing is wrong.</p>
+
+  <figure class="viz" id="v-canary">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A canary rollout.</strong> The traffic share climbs through 1, 5, 25, 50 and 100%. Each stage ends when the new version has served the chosen number of requests. The lower panel shows the error rate of the new version so far, with its 99% interval, against the old version. The gate rolls back as soon as the interval for the difference lies entirely above zero. Simulated traffic: 1,000 requests per minute in total, old error rate 4%. The minutes counter shows that the smallest stage takes the longest.</figcaption>
+  </figure>
+
+  <p>Give the new version a true error rate of 12% and it is stopped early, after few people were affected. Try 5%, only one point worse. Now the gate often lets it through, because the difference is lost in the noise at these sample sizes. Raise the requests per stage and it catches more, and the rollout takes longer. A canary protects you against large harm quickly. Small harm needs the A/B test from week 43.</p>
+</section>
+
+<section id="drift">
+  <h2>Drift: when the world changes and the code does not</h2>
+  <p>Ordinary software keeps working if nobody touches it. A language-model system can get worse on its own, in three ways:</p>
+  <ul>
+    <li><strong>The inputs change.</strong> Winter comes and people ask about stoves, or a new market writes in another language.</li>
+    <li><strong>The model changes.</strong> A moving model name now points somewhere else.</li>
+    <li><strong>The data goes stale.</strong> The help pages in the index describe last year’s return policy.</li>
+  </ul>
+  <p>All three are called <span class="term">drift</span>. You often cannot measure quality every hour, but you can watch simple numbers whose distribution should be steady: prompt length, answer length, topic shares, retrieval scores, the rate of refusals. Compare this week’s values with a reference period.</p>
+  <p>The <span class="term">population-stability index</span> (PSI) divides the reference values into bins, often ten bins that hold 10% each. With \(p_i\) the reference share of bin \(i\) and \(q_i\) today’s share,</p>
+  <div class="math-block">\[ \text{PSI} = \sum_i (q_i - p_i)\,\ln\frac{q_i}{p_i} \]</div>
+  <p>Every term is zero or positive, because the two factors always have the same sign. A tiny example with two bins: the shares move from 50/50 to 70/30. Then \(\text{PSI} = 0.2 \ln 1.4 + (-0.2) \ln 0.6 = 0.067 + 0.102 = 0.169\). A common rule of thumb reads values below 0.1 as little change and above 0.25 as a large one. Treat these as starting points.</p>
+  <p>The <span class="term">Kolmogorov-Smirnov statistic</span> (KS) needs no bins. It is the largest vertical gap between the two cumulative curves, the curves that say what share of values lies below each point. The notebook implements both.</p>
+
+  <figure class="viz" id="v-drift">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A drift detector.</strong> Above, the ten reference bins hold 10% each by construction (blue); today’s sample is amber. Below are 30 days of PSI: for the first 15 days nothing has changed, and from day 16 your shift applies. The dashed line is the alert threshold. Values are simulated log prompt lengths, measured in reference standard deviations. Try a small daily sample with no shift at all.</figcaption>
+  </figure>
+
+  <p>With no shift and 100 requests per day, the PSI is still well above zero, and a threshold of 0.1 raises an alert on many ordinary days. Sampling noise alone produces a PSI of roughly (number of bins − 1) / (sample size) when the reference is large, here \(9/100 = 0.09\). Use larger samples or a higher threshold. Also remember what an alert means. Drift says that something is <em>different</em>, and not that it is worse. The right response is to look at examples and run the evaluation set on fresh cases.</p>
+</section>
+
+<section id="incidents">
+  <h2>Dashboards, alerts, error budgets and incidents</h2>
+  <p>A useful dashboard fits on one screen and follows the user’s view: requests, errors, p95 to first token and in total, cost per resolved conversation, the pass rate of automatic checks, and the share of negative ratings. Each can be split by release. Mark every release on the time axis, since most sudden changes line up with one.</p>
+  <p>An <span class="term">alert</span> should wake someone only if a person must act now. Alert on what users feel, such as errors, slowness and failed checks, rather than on causes such as high memory use. An alert that is ignored twice a week should be deleted or fixed, because it trains people to ignore the next one.</p>
+  <h3>The error budget</h3>
+  <p>If the objective is that 99% of requests succeed (week 42), then 1% may fail. That 1% is the <span class="term">error budget</span>. With 20,000 requests a day, a 30-day month has 600,000 requests and a budget of 6,000 failures. The <span class="term">burn rate</span> says how fast you are using it: the observed error rate divided by the allowed one. At 5% errors the burn rate is 5, and the month’s budget is gone in 6 days. This gives a rule everyone can accept beforehand: while budget remains, release freely. When it is spent, only fixes go out.</p>
+  <h3>When something goes wrong</h3>
+  <p>In an <span class="term">incident</span>, the order is: <strong>stop the harm, then understand it</strong>. Roll back, or switch to the fallback, or turn the feature off. Tell the people affected. Save the traces. Look for the cause after that. Language-model incidents are often quiet: no crash, only a wrong statement repeated to hundreds of people. So define in advance what counts, for example any promise that violates policy, and who may switch the feature off without asking.</p>
+  <p>Afterwards comes a <span class="term">blameless review</span>. It assumes that people acted sensibly given what they knew, and asks what made the mistake easy and the detection slow. It produces a timeline, the contributing causes, and a short list of changes, each with an owner and a date. At least one is nearly always the same: <strong>add the failing case to the evaluation set.</strong></p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“We log everything, so we have observability.”</strong> Only if you can connect the lines of one request, and slice by release, feature and customer. Unlinked text is hard to question.</li>
+    <li><strong>“Our prompt is in the code, so it is versioned.”</strong> The model, the settings, the tools and the search index change answers too. Record them all under one release identifier.</li>
+    <li><strong>“Drift means that quality dropped.”</strong> It means that a distribution changed. A successful campaign causes drift. Check quality before you react.</li>
+    <li><strong>“The canary passed, so the new version is as good.”</strong> It passed a test that detects large differences. A small decline can slip through.</li>
+    <li><strong>“The feature with most requests costs most.”</strong> Cost follows tokens times price. One agent request can cost as much as dozens of simple ones.</li>
+    <li><strong>“An error budget is permission to be careless.”</strong> It is an agreement about how much risk is acceptable, so that speed and reliability are weighed with one number.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Drift detection is a two-sample test: were these two sets drawn from the same distribution? For one number, PSI and KS do well. For text, one compares embeddings, and the open problem is to tell harmless change from harmful change without labels. Experiment tracking follows the same logic as release tracking: a result you cannot tie to an exact configuration cannot be reproduced.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>If you do only three things, do these. Put a release identifier and a feature name on every model call. Make rollback a one-line change. Turn every incident into a test case. They take a few days at the start of a project and are painful to add after two years. When you evaluate a tool for this, ask first how you get your data out again.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A trace is a tree of spans for one request; with tokens, versions and status on each span, it explains latency, cost and errors.</li>
+    <li>Redact before writing, restrict access and delete on schedule.</li>
+    <li>Attribute cost by feature and customer from token counts, and judge it per successful outcome.</li>
+    <li>Pin the model and version the prompt, settings and data together as one release.</li>
+    <li>Changes pass a snapshot test and an evaluation gate, then a shadow run or canary, with a rollback that takes one step.</li>
+    <li>Drift statistics say that something changed, error budgets say how much failure is allowed, and reviews turn failures into tests.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first, with a pencil for the arithmetic.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  /* example prices (dollars per million tokens) and speeds, the same as in week 41 */
+  var M = { strong: { i: 4, o: 16, wait: 0.3, pre: 6000, tok: 0.02 }, small: { i: 0.4, o: 1.6, wait: 0.15, pre: 20000, tok: 0.007 } };
+  function cost(m, i, o) { return (i * M[m].i + o * M[m].o) / 1e6; }
+  function time(m, i, o) { return M[m].wait + i / M[m].pre + o * M[m].tok; }
+  function thou(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function pc(v, d) { return (v * 100).toFixed(d == null ? 0 : d) + '%'; }
+
+  /* ---------------------------------------------------------------- figure 1: trace waterfall */
+  (function () {
+    var SP = [], t = 0;
+    function add(name, depth, dur, o) { var q = Object.assign({ name: name, depth: depth, a: t, d: dur, status: 'ok' }, o || {}); if (q.m) { q.d = time(q.m, q.i, q.o); q.cost = cost(q.m, q.i, q.o); } SP.push(q); return q; }
+    var root = add('answer request', 0, 0, { kind: 'agent', note: 'release r41, feature: order agent' });
+    var g = add('check input', 1, 0, { kind: 'model', m: 'small', i: 120, o: 3, note: 'prompt guard, version 3' }); t += g.d;
+    var se = add('search help pages', 1, 0, { kind: 'retrieval', note: '4 passages, best score 0.81' }), s0 = t;
+    [['embed question', 0.03, 'one vector'], ['vector search', 0.08, '20 candidates'], ['re-rank', 0.12, 'kept 4 of 20']].forEach(function (q) { add(q[0], 2, q[1], { kind: 'step', note: q[2] }); t += q[1]; }); se.d = t - s0;
+    var m1 = add('model turn 1', 1, 0, { kind: 'model', m: 'strong', i: 1650, o: 28, note: 'prompt agent, version 12; asks for a tool' }); t += m1.d;
+    var tl = add('order lookup', 1, 0, { kind: 'tool', note: 'argument: [ORDER]; 2 attempts' }), t0 = t;
+    add('attempt 1', 2, 2.0, { kind: 'step', status: 'timeout', note: 'no reply within 2.0 s' }); t += 2.0; add('attempt 2', 2, 0.25, { kind: 'step', note: 'shipped, 9 days ago' }); t += 0.25; tl.d = t - t0;
+    var m2 = add('model turn 2', 1, 0, { kind: 'model', m: 'strong', i: 1900, o: 210, note: 'prompt agent, version 12; final answer' }); t += m2.d;
+    add('check output', 1, 0.05, { kind: 'step', note: 'schema and policy rules' }); t += 0.05; root.d = t;
+    root.i = VZ.sum(SP.map(function (q) { return q.m ? q.i : 0; })); root.o = VZ.sum(SP.map(function (q) { return q.m ? q.o : 0; })); root.cost = VZ.sum(SP.map(function (q) { return q.m ? q.cost : 0; }));
+    var COL = { agent: C.violet, model: C.amber, retrieval: C.blue, tool: C.orange, step: C.teal }, rects = [];
+    function idx(n) { for (var i = 0; i < SP.length; i++) if (SP[i].name === n) return i; return 0; }
+    var FOCUS = ['answer request', 'model turn 1', 'attempt 1', 'model turn 2', 'order lookup'];
+    VZ.stage('#v-trace', {
+      height: function (w) { return w < 620 ? 560 : 440; },
+      state: { step: 0, sel: 0 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The root span covers the whole request. On its own it is an ordinary log line: it took this long and cost this much.',
+          'Its direct children show the order of work: check, search, model, tool, model, check. The selected model turn has its own tokens and cost.',
+          'The next level down shows where the time went. The first lookup attempt hit its two-second timeout.',
+          'The most expensive span is the last model call. Its input holds the instructions, the passages and the tool result.',
+          'What was recorded for the tool: the argument is a placeholder, because the order number was redacted before the span was written.'] },
+        { type: 'select', key: 'sel', label: 'Inspect span', options: SP.map(function (q, i) { return [i, q.name]; }) }
+      ],
+      onChange: function (k, v, st) { if (k === 'step') st.sel = idx(FOCUS[st.step]); else if (k === 'sel' && SP[st.sel].depth > maxDepth(st)) st.step = 2; },
+      onPointer: function (type, p, s, st, stage) { var h = -1; rects.forEach(function (r) { if (VZ.inRect(p, r)) h = r.i; }); stage.cursor(h >= 0 ? 'pointer' : ''); if (type === 'down' && h >= 0) st.sel = h; },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, pw = narrow ? s.w - 28 : 236, lw = narrow ? 118 : 134, x0 = lw + 6, W = (narrow ? s.w - 14 : s.w - pw - 30) - x0, top = 30, rh = narrow ? 26 : 30, k = VZ.prog(s.stepT, 0.45), md = maxDepth(st); rects = [];
+        var X = function (v) { return x0 + v / (root.d * 1.02) * W; }, bot = top + rh * SP.length;
+        VZ.ticks(0, root.d, narrow ? 4 : 6).forEach(function (v) { VZ.line(ctx, X(v), top - 4, X(v), bot, { color: C.grid, width: 1 }); VZ.text(ctx, v + ' s', X(v), 14, { size: 11, color: C.dim, align: 'center' }); });
+        SP.forEach(function (q, i) {
+          if (q.depth > md) return; var y = top + i * rh, on = st.sel === i, al = q.depth === md && s.prevStep < st.step && st.step <= 2 ? k : 1, bad = q.status !== 'ok';
+          if (on) VZ.rrect(ctx, 4, y + 1, x0 + W - 2, rh - 2, 6, { fill: C.panel, stroke: C.axis, width: 1 });
+          VZ.text(ctx, q.name, 10 + q.depth * 9, y + rh / 2, { size: 12, color: on ? C.white : C.dim, weight: on ? 700 : 500, alpha: al });
+          VZ.rrect(ctx, X(q.a), y + 6, Math.max(3, q.d / (root.d * 1.02) * W), rh - 12, 4, { fill: bad ? C.rose : COL[q.kind], alpha: al * (q.depth === 0 ? 0.75 : 1) }); rects.push({ x: 0, y: y, w: x0 + W, h: rh, i: i });
+        });
+        var q = SP[st.sel], bx = narrow ? 14 : s.w - pw - 12, by = narrow ? bot + 14 : top - 4, bh = narrow ? s.h - by - 10 : bot - top + 6;
+        VZ.rrect(ctx, bx, by, pw, bh, 10, { fill: C.panel }); VZ.text(ctx, q.name, bx + 14, by + 20, { size: 14.5, weight: 700 }); VZ.text(ctx, q.kind, bx + pw - 14, by + 20, { size: 11.5, color: COL[q.kind], align: 'right' });
+        var L = [['duration', VZ.fmt(q.d, 2) + ' s (' + pc(q.d / root.d) + ')'], ['status', q.status]]; if (q.m) L.push(['model', q.m]); if (q.i) L.push(['tokens in / out', thou(q.i) + ' / ' + q.o]); if (q.cost) L.push(['cost', '$' + VZ.fmt(q.cost, 5) + (q === root ? '' : ' (' + (q.cost / root.cost < 0.01 ? '<1%' : pc(q.cost / root.cost)) + ')')]);
+        var gap = narrow ? 21 : 26, yy = by + 47; L.forEach(function (l) { VZ.text(ctx, l[0], bx + 14, yy, { size: 12, color: C.dim }); VZ.text(ctx, l[1], bx + pw - 14, yy, { size: 12, mono: true, align: 'right', color: l[1] === 'timeout' ? C.rose : C.ink }); yy += gap; });
+        VZ.wrap(ctx, q.note, bx + 14, yy - 4, pw - 28, { size: 12, color: C.dim });
+        if (!narrow) VZ.legend(ctx, [{ label: 'model', color: C.amber }, { label: 'retrieval', color: C.blue }, { label: 'tool', color: C.orange }, { label: 'other step', color: C.teal }, { label: 'failed', color: C.rose }], 14, bot + 24);
+      }
+    });
+    function maxDepth(st) { return st.step === 0 ? 0 : st.step === 1 ? 1 : 2; }
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: cost attribution */
+  (function () {
+    var F = [{ n: 'Help chat', m: 'small', i: 1800, o: 250, c: C.blue }, { n: 'Order agent', m: 'strong', i: 5400, o: 330, c: C.amber }, { n: 'Reply drafts', m: 'strong', i: 2500, o: 400, c: C.green }, { n: 'Call notes', m: 'small', i: 6000, o: 300, c: C.violet }], KEY = ['a', 'b', 'c', 'd'], DEF = [15000, 3000, 1000, 2000];
+    VZ.stage('#v-cost', {
+      height: function (w) { return w < 420 ? 488 : w < 620 ? 470 : 400; },
+      state: {},
+      controls: F.map(function (f, k) { return { type: 'slider', key: KEY[k], label: f.n + ', per day', min: 0, max: 20000, step: 500, value: DEF[k], fmt: thou }; }).concat([{ type: 'slider', key: 'px', label: 'Strong-model price × ', min: 0.25, max: 2, step: 0.25, value: 1, fmt: function (v) { return v.toFixed(2); } }]),
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, N = KEY.map(function (k) { return st[k]; }), p = F.map(function (f) { return f.m === 'strong' ? st.px : 1; });
+        var ci = F.map(function (f, k) { return N[k] * f.i * M[f.m].i / 1e6 * p[k]; }), co = F.map(function (f, k) { return N[k] * f.o * M[f.m].o / 1e6 * p[k]; }), tot = VZ.sum(ci) + VZ.sum(co), nt = VZ.sum(N), mx = Math.max(1, VZ.max(ci.map(function (v, k) { return v + co[k]; })));
+        VZ.text(ctx, '$' + thou(tot) + ' per day', 14, 24, { size: 21, weight: 700 }); VZ.text(ctx, '$' + thou(tot * 30) + ' in 30 days, ' + thou(nt) + ' requests a day', 14, 50, { size: 12, color: C.dim });
+        function strip(y, vals, sum, name) { VZ.text(ctx, name, 14, y + 8, { size: 11.5, color: C.dim }); var x = narrow ? 74 : 110, W = s.w - x - 14, cx = x; VZ.rrect(ctx, x, y, W, 17, 4, { fill: C.panel }); if (sum > 0) vals.forEach(function (v, k) { var w = v / sum * W; if (w > 0) VZ.rrect(ctx, cx, y, w, 17, 2, { fill: F[k].c }); if (w > 34) VZ.text(ctx, pc(v / sum), cx + w / 2, y + 9, { size: 11, weight: 700, align: 'center', color: C.bg }); cx += w; }); }
+        strip(72, N, nt, narrow ? 'traffic' : 'share of traffic'); strip(96, ci.map(function (v, k) { return v + co[k]; }), tot, narrow ? 'cost' : 'share of cost');
+        var top = 130, foot = s.w < 420 ? 60 : s.w < 760 ? 42 : 30, rh = (s.h - top - foot) / 4, bx = 14, W = s.w - 28;
+        F.forEach(function (f, k) {
+          var y = top + k * rh, per = (f.i * M[f.m].i + f.o * M[f.m].o) / 1e6 * p[k], w1 = ci[k] / mx * W, w2 = co[k] / mx * W;
+          VZ.circle(ctx, bx + 5, y + 10, 5, { fill: f.c }); VZ.text(ctx, f.n, bx + 17, y + 10, { size: 13, weight: 600 });
+          if (!narrow) VZ.text(ctx, f.m + ' model, ' + thou(f.i) + ' in, ' + f.o + ' out, $' + VZ.fmt(per, 5) + ' each', bx + 120, y + 10, { size: 11.5, color: C.dim }); else VZ.text(ctx, '$' + VZ.fmt(per, 5) + ' each', bx + 112, y + 10, { size: 11.5, color: C.dim });
+          VZ.text(ctx, '$' + VZ.fmt(ci[k] + co[k], 2), s.w - 14, y + 10, { size: 12.5, mono: true, align: 'right' });
+          VZ.rrect(ctx, bx, y + 22, W, Math.min(20, rh - 32), 4, { fill: C.panel }); if (w1 > 0.5) VZ.rrect(ctx, bx, y + 22, w1, Math.min(20, rh - 32), 2, { fill: f.c }); if (w2 > 0.5) VZ.rrect(ctx, bx + w1, y + 22, w2, Math.min(20, rh - 32), 2, { fill: VZ.mix(f.c, C.bg, 0.45) });
+        });
+        VZ.wrap(ctx, 'Bright: input tokens. Dark: output tokens. Example prices: strong $' + VZ.fmt(4 * st.px, 2) + ' in, $' + VZ.fmt(16 * st.px, 2) + ' out; small $0.40, $1.60 per million.', 14, s.h - foot + 6, s.w - 28, { size: 11.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: canary */
+  (function () {
+    var SH = [0.01, 0.05, 0.25, 0.5, 1], OLD = 0.04, R = null, head = 0, hold = 0;
+    function run(st) {
+      var r = VZ.rng(st.seed * 101 + 3), P = [], t = 0, n = 0, bad = 0, on = 0, obad = 0, stage = 0, inst = 0, state = 'running', k = Math.max(10, Math.round(st.q / 30));
+      function draw(m, p) { var x = 0; if (m * p > 30) return VZ.clamp(Math.round(m * p + r.normal() * Math.sqrt(m * p * (1 - p))), 0, m); for (var i = 0; i < m; i++) if (r() < p) x++; return x; }
+      while (state === 'running') {
+        var DT = k / (1000 * SH[stage]), o = Math.round(1000 * DT) - k, sh = SH[stage];
+        n += k; inst += k; bad += draw(k, st.err); on += o; obad += draw(o, OLD); t += DT;
+        var a = n ? bad / n : 0, b = on ? obad / on : 0, se = Math.sqrt((n ? a * (1 - a) / n : 0) + (on ? b * (1 - b) / on : 0)), lo = a - b - 2.576 * se;
+        if (n >= 100 && lo > 0) state = 'rolled back'; else if (inst >= st.q) { if (stage === SH.length - 1) state = 'released'; else { stage++; inst = 0; } }
+        P.push({ t: t, share: sh, a: a, b: b, h: n ? 2.576 * Math.sqrt(a * (1 - a) / n) : 0, n: n, bad: bad });
+      }
+      R = { P: P, N: n, state: state, n: n, bad: bad };
+    }
+    VZ.stage('#v-canary', {
+      height: function (w) { return w < 620 ? 500 : 430; }, animate: true,
+      state: { seed: 1 },
+      controls: [
+        { type: 'slider', key: 'err', label: 'True error rate of the new version', min: 0.02, max: 0.15, step: 0.01, value: 0.05, fmt: function (v) { return pc(v); } },
+        { type: 'slider', key: 'q', label: 'Requests per stage', min: 100, max: 2000, step: 100, value: 300, fmt: thou },
+        { type: 'button', label: 'Run again with new luck', onClick: function (st) { st.seed++; run(st); head = VZ.reduced ? 1 : 0; hold = 0; } }
+      ],
+      init: function (st) { run(st); if (VZ.reduced) head = 1; }, onChange: function (k, v, st) { run(st); hold = 0; head = VZ.reduced ? 1 : Math.min(head, 1); },
+      tick: function (s) { if (head >= 1) { hold += s.dt; if (hold > 4) { head = 0; hold = 0; } } else head = Math.min(1, head + s.dt / 9); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, P = R.P, k = Math.max(0, Math.min(P.length - 1, Math.floor(head * P.length) - (head >= 1 ? 1 : 0))), q = P[k], end = k === P.length - 1, xs = P.map(function (p) { return p.n; }), up = (k + 1) / P.length;
+        var word = !end ? 'Stage: ' + pc(q.share) + ' of traffic' : R.state === 'released' ? 'Released to everyone' : 'Rolled back at ' + pc(q.share) + ' of traffic', col = !end ? C.amber : R.state === 'released' ? C.green : C.rose;
+        VZ.text(ctx, word, 14, 20, { size: 17, weight: 700, color: col });
+        VZ.text(ctx, 'new version: ' + thou(q.n) + ' requests, ' + thou(q.bad) + ' errors, ' + VZ.fmt(q.t, 0) + ' minutes', 14, 44, { size: 12.5, color: C.dim });
+        if (end) VZ.text(ctx, R.state === 'released' ? (st.err > OLD ? 'The new version is worse, and the gate did not see it.' : 'The new version is no worse than the old one.') : (st.err > OLD ? 'The harm was stopped here.' : 'False alarm: the new version is not worse.'), 14, 65, { size: 12.5, weight: 600, color: (R.state === 'released') === (st.err > OLD) ? C.rose : C.green });
+        var top = 82, h1 = (s.h - top) * 0.38, A = VZ.plot(ctx, { x: 2, y: top + 12, w: s.w - 6, h: h1 - 12 }, { xmin: 0, xmax: R.N, ymin: 0, ymax: 1.05, yticks: [0, 0.25, 0.5, 1], yfmt: function (v) { return pc(v); } });
+        VZ.text(ctx, 'Share of traffic on the new version', A.x, A.y - 9, { size: 12, weight: 600 });
+        VZ.curve(ctx, A, xs, P.map(function (p) { return p.share; }), { color: C.amber, upTo: up, fill: VZ.alpha(C.amber, 0.15) });
+        if (end && R.state !== 'released') { VZ.line(ctx, A.X(R.N) - 1, A.Y(q.share), A.X(R.N) - 1, A.Y(0), { color: C.rose, width: 3 }); }
+        var B = VZ.plot(ctx, { x: 2, y: top + h1 + 20, w: s.w - 6, h: s.h - top - h1 - 22 }, { xmin: 0, xmax: R.N, ymin: 0, ymax: 0.25, xlabel: 'requests served by the new version', yfmt: function (v) { return pc(v); }, yticks: [0, 0.05, 0.1, 0.15, 0.2, 0.25] });
+        VZ.text(ctx, 'Error rate so far', B.x, B.y - 10, { size: 12, weight: 600 }); VZ.legend(ctx, [{ label: narrow ? 'new, 99%' : 'new, with 99% interval', color: C.rose }, { label: 'old', color: C.blue }], B.x + 112, B.y - 10, { size: 11 });
+        ctx.save(); ctx.beginPath(); ctx.rect(B.x, B.y, B.w, B.h); ctx.clip();
+        var pts = [], back = []; for (var j = 0; j <= k; j++) if (P[j].n >= 30) { pts.push([B.X(P[j].n), B.Y(P[j].a + P[j].h)]); back.push([B.X(P[j].n), B.Y(Math.max(0, P[j].a - P[j].h))]); }
+        if (pts.length > 1) VZ.poly(ctx, pts.concat(back.reverse()), { fill: VZ.alpha(C.rose, 0.2) }); ctx.restore();
+        VZ.curve(ctx, B, xs, P.map(function (p) { return p.a; }), { color: C.rose, upTo: up }); VZ.curve(ctx, B, xs, P.map(function (p) { return p.b; }), { color: C.blue, upTo: up });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: drift detector */
+  (function () {
+    /* decile edges of the standard normal distribution */
+    var EDGE = [-1.2816, -0.8416, -0.5244, -0.2533, 0, 0.2533, 0.5244, 0.8416, 1.2816], D = null;
+    function day(r, n, shift, spread) { var c = VZ.range(10).map(function () { return 0; }); for (var i = 0; i < n; i++) { var v = shift + spread * r.normal(), b = 0; while (b < 9 && v > EDGE[b]) b++; c[b]++; } return c.map(function (x) { return Math.max(x, 0.5) / n; }); }
+    function psi(q) { return VZ.sum(q.map(function (v) { return (v - 0.1) * Math.log(v / 0.1); })); }
+    function run(st) { var r = VZ.rng(16), n = Math.round(Math.pow(10, st.ln)); D = { n: n, days: [], last: null }; for (var d = 0; d < 30; d++) { var q = day(r, n, d >= 15 ? st.shift : 0, d >= 15 ? st.spread : 1); D.days.push(psi(q)); D.last = q; } }
+    VZ.stage('#v-drift', {
+      height: function (w) { return w < 620 ? 540 : 460; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'shift', label: 'Shift from day 16', min: -1.5, max: 1.5, step: 0.05, value: 0.4, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'spread', label: 'Spread from day 16 × ', min: 0.5, max: 2, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'ln', label: 'Requests per day', min: 2, max: 4, step: 0.1, value: 3, fmt: function (v) { return thou(Math.pow(10, v)); } },
+        { type: 'slider', key: 'th', label: 'Alert threshold', min: 0.02, max: 0.5, step: 0.01, value: 0.1, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      init: function (st) { run(st); }, onChange: function (k, v, st) { if (k !== 'th') run(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, now = D.days[29], al = D.days.map(function (v) { return v > st.th; }), fa = al.slice(0, 15).filter(Boolean).length, hit = al.slice(15).filter(Boolean).length, changed = st.shift !== 0 || st.spread !== 1;
+        VZ.text(ctx, 'PSI on day 30: ' + VZ.fmt(now, 3), 14, 20, { size: 17, weight: 700, color: now > st.th ? C.rose : C.green });
+        VZ.text(ctx, 'alerts: ' + fa + ' of 15 days before, ' + hit + ' of 15 after', 14, 44, { size: 12.5, color: fa ? C.rose : C.dim });
+        var top = 62, h1 = (s.h - top) * 0.5, A = VZ.plot(ctx, { x: 2, y: top + 14, w: s.w - 6, h: h1 - 14 }, { xmin: 0, xmax: 10, ymin: 0, ymax: Math.max(0.25, VZ.max(D.last) * 1.15), xticks: [], xlabel: 'reference bins, short prompts to long prompts', yfmt: function (v) { return pc(v); } });
+        VZ.legend(ctx, [{ label: 'reference', color: C.blue }, { label: 'day 30', color: C.amber }], A.x, A.y - 11, { size: 11.5 });
+        D.last.forEach(function (q, i) { var w = A.w / 10; VZ.rrect(ctx, A.X(i) + w * 0.12, A.Y(0.1), w * 0.36, A.Y(0) - A.Y(0.1), 2, { fill: C.blue }); VZ.rrect(ctx, A.X(i) + w * 0.52, A.Y(q), w * 0.36, A.Y(0) - A.Y(q), 2, { fill: C.amber }); });
+        var mx = Math.max(st.th * 1.4, VZ.max(D.days) * 1.12, 0.12), B = VZ.plot(ctx, { x: 2, y: top + h1 + 16, w: s.w - 6, h: s.h - top - h1 - 18 }, { xmin: 0.3, xmax: 30.7, ymin: 0, ymax: mx, xlabel: 'day', xticks: [1, 5, 10, 15, 20, 25, 30], yfmt: function (v) { return mx < 0.6 ? v.toFixed(2) : v.toFixed(1); } });
+        VZ.text(ctx, 'PSI, day by day', B.x, B.y - 9, { size: 12, weight: 600 });
+        if (changed) VZ.rrect(ctx, B.X(15.5), B.y, B.x + B.w - B.X(15.5), B.h, 0, { fill: VZ.alpha(C.amber, 0.08) });
+        D.days.forEach(function (v, d) { var w = B.w / 30.4 * 0.7; VZ.rrect(ctx, B.X(d + 1) - w / 2, B.Y(v), w, Math.max(1, B.Y(0) - B.Y(v)), 2, { fill: al[d] ? C.rose : C.teal }); });
+        VZ.line(ctx, B.x, B.Y(st.th), B.x + B.w, B.Y(st.th), { color: C.white, dash: [5, 4] });
+        VZ.text(ctx, 'red bars are above the alert line', B.x + B.w, B.y - 9, { size: 11, color: C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A trace has a root span of 6.0 s. Its children run one after another: search 0.3 s, model 1.2 s, tool 2.4 s, model 2.0 s. The rest is not covered by any span. Which change could save the most time?',
+      options: ['Halving the time of the search', 'Making the tool answer in 0.4 s', 'Halving the time of the last model call', 'Adding a span for the uncovered time'],
+      answer: 1, why: 'The tool drops from 2.4 to 0.4 s and saves 2.0 s. Halving the search saves 0.15 s, and halving the last model call saves 1.0 s. The uncovered 0.1 s is worth a span but not much effort. See “Traces and spans”.' },
+    { q: 'The objective is 99.5% success. Today 2% of requests fail. If this continues, how long does a 30-day error budget last?',
+      options: ['30 days', '15 days', '7.5 days', '1.5 days'],
+      answer: 2, why: 'The allowed rate is 0.5%, so the burn rate is \\(2 / 0.5 = 4\\) and the budget lasts \\(30/4 = 7.5\\) days. See “Dashboards, alerts, error budgets and incidents”.' },
+    { q: 'Quality fell overnight. Your team deployed nothing, and the model is called by a moving name such as “latest”. What would have prevented the surprise?',
+      options: ['Pinning the model to a fixed version and treating an upgrade as a release', 'A larger evaluation set', 'A higher rate limit', 'Snapshot tests of the prompt'],
+      answer: 0, why: 'The moving name can point to a new version at any time. With a pinned version the change happens when you choose, after your gate has run. Snapshot tests see only the prompt text, which did not change. See “Version everything that can change an answer”.' },
+    { q: 'With 100 requests per day and ten bins, the PSI is about 0.09 every day and nothing has changed. What does that tell you?',
+      options: ['The inputs are drifting slowly', 'The bins were chosen wrongly', 'The model has changed', 'That is the size of the sampling noise, so a threshold of 0.1 will often raise false alarms'],
+      answer: 3, why: 'Noise alone gives about (bins − 1) / (sample size) = 9/100. Use a larger window or a higher threshold. See “Drift”.' },
+    { q: 'A canary at 1% of traffic finishes with no alarm after 300 requests. The old error rate is 4%. What may you conclude?',
+      options: ['The new version has an error rate of at most 4%', 'A very large increase in errors is unlikely, and a small one cannot be excluded', 'The new version is better', 'Nothing at all'],
+      answer: 1, why: 'With 300 requests the uncertainty of the error rate is about ±2 to 3 points, so a rise from 4% to 5% would be invisible while a rise to 15% would stand out. See “Shadow, canary, rollback”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

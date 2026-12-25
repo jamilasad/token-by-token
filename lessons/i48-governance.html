@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industry week 48 · Governance and shipping responsibly · Token by Token</title>
+<meta name="description" content="Privacy, licenses, fairness testing, model cards, risk-based regulation, incident response and the interface decisions that make an AI product worth trusting.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="i48">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Governance and shipping responsibly</h1>
+  <p class="lede">A system can be accurate, fast, cheap and secure, and still harm someone, break a promise or be impossible to defend when questions come. This week covers the decisions, tests and records that let you ship an AI product and stand behind it.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>This is the last week of the industry path. You have designed, served, evaluated, monitored, secured and tuned an LLM product. What is left is the question a careful colleague, a customer or a regulator will ask: <em>how do you know this is all right?</em> <span class="term">Governance</span> is the set of rules, roles and records that lets you answer with evidence.</p>
+  <p>Harbor, the parcel company’s assistant, is the example again. It reads customers’ messages, drafts answers, and now flags refund claims that look invalid so that a person can review them. Each of these touches somebody’s rights or money.</p>
+  <div class="callout warn"><span class="callout-title">Not legal advice</span><p>This lesson teaches principles so that you can ask good questions and build sensible controls. Laws differ between countries, change often, and depend on details. Check the current law where you and your users are, and involve a qualified lawyer for real decisions.</p></div>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Apply data minimization and retention limits to an LLM product, and explain how models memorize.</li>
+    <li>Tell open weights from open source, and list the license questions to ask before you ship.</li>
+    <li>Measure a system’s behavior by group, run a counterfactual test, and show why fairness criteria can conflict.</li>
+    <li>Write a model card that a stranger could act on.</li>
+    <li>Match the strength of your controls to the risk of the use.</li>
+    <li>Run an incident from detection to review, and design an interface that earns trust.</li>
+  </ul>
+</section>
+
+<section id="privacy">
+  <h2>Privacy: hold less, for less time</h2>
+  <p><span class="term">Personal data</span> is any information that relates to a person who can be identified, directly or by combining pieces. A name and an email address are clear cases. An order number is one too if your database can link it to a person. Free text is the difficult case, because people type anything into a chat box: health problems, card numbers, other people’s names.</p>
+  <p>Many privacy laws rest on a few shared principles, and they make good engineering rules anywhere:</p>
+  <ul>
+    <li><strong>Purpose.</strong> Say why you collect something, and do not reuse it for something else without a fresh basis. “We have the logs anyway” is not a purpose.</li>
+    <li><strong><span class="term">Data minimization</span>.</strong> Collect and pass on only what the task needs. To answer “where is my parcel?”, the model needs the parcel’s status. It does not need the customer’s date of birth.</li>
+    <li><strong><span class="term">Retention</span>.</strong> Decide in advance how long each kind of data is kept, and let a job delete it. What you no longer hold cannot leak.</li>
+    <li><strong>Rights.</strong> People may be entitled to see, correct or delete their data. You can only do that if you know where it is: the database, the logs, the search index of week 46, the backups, the training sets.</li>
+  </ul>
+  <p>For an LLM product, draw one extra map: where does each message <em>travel</em>? To your provider, to the provider’s logs, to your tracing tool, to a labeling vendor. For each stop, write down what arrives, how long it stays, in which country, and whether it may be used for training. Tell users the answer to that last question in plain words, before they type.</p>
+
+  <h3>Redaction, and its limits</h3>
+  <p><span class="term">Redaction</span> replaces personal details with placeholders before text is stored or sent on. Simple rules catch things that have a fixed shape. An email address contains an @ sign between two parts. A payment card number has 13 to 19 digits and passes the <span class="term">Luhn checksum</span>: starting from the right, double every second digit, subtract 9 from any result above 9, and add everything up; the total must be divisible by 10. The checksum rejects nine out of ten random digit strings, which keeps order numbers from being mistaken for cards.</p>
+
+  <figure class="viz" id="v-redact">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A rule-based detector at work.</strong> Choose an example or type your own text. The upper part marks what the rules find, and the lower part shows what would be stored. The examples are invented. The third and fourth contain personal details that no pattern catches. Everything runs in this page, and nothing you type is sent anywhere.</figcaption>
+  </figure>
+
+  <p>The “Hidden shapes” example shows an address written in words, and it passes untouched. The “No shape at all” example identifies a person completely without one matching pattern. Rules need company: a model trained to spot names and places, a structured form in place of free text where possible, strict access to whatever is stored, and short retention for the rest.</p>
+</section>
+
+<section id="memorization">
+  <h2>Models remember</h2>
+  <p>A language model trained on text can store some of it word for word. This is <span class="term">memorization</span>, and when the stored text comes out again it is called <span class="term">regurgitation</span>. It matters for privacy (a phone number from the training data) and for copyright (a long passage from a book). Research on this question agrees on the main drivers: text that is <strong>repeated</strong> many times is memorized far more, larger models memorize more, and longer prompts from the original draw out more.</p>
+  <p>You can measure it without waiting for an accident. Plant a random secret in the training text, a <span class="term">canary</span> (you met the word in week 45, where it was hidden in a prompt). After training, ask how likely the model finds your secret compared with all the secrets you could have planted. If it ranks first out of 10,000, the model has memorized it. If it ranks in the middle, it has not. The notebook does this with a small neural model: a secret repeated often becomes the model’s first choice, and removing duplicates brings it back into the crowd.</p>
+  <p><span class="term">Differential privacy</span> offers a guarantee in place of a test. The idea: compare two worlds, one where your data was in the training set and one where it was not. If the result comes out nearly equally likely in both worlds, then nobody can learn much about you from it. Formally, for any two datasets that differ in one person and any set of outcomes \(S\),</p>
+  <div class="math-block">\[ P\bigl(M(D) \in S\bigr) \;\le\; e^{\varepsilon}\, P\bigl(M(D') \in S\bigr) \]</div>
+  <p>Here \(M\) is the training or counting procedure and \(\varepsilon\) (epsilon) is the privacy budget. With \(\varepsilon = 0.1\) the two chances differ by at most a factor of 1.11. With \(\varepsilon = 1\) it is 2.72, and with \(\varepsilon = 10\) it is about 22,000, which promises almost nothing. It is achieved by limiting how much any one person can influence the result and adding random noise. The price is accuracy, above all for small groups. For most product teams the practical measures come first: do not train on raw user text, remove duplicates, redact, and test with canaries.</p>
+</section>
+
+<section id="licenses">
+  <h2>Licenses and copyright</h2>
+  <p>A model you can download is not automatically a model you may use as you like. Keep these terms apart:</p>
+  <table>
+    <thead><tr><th>Term</th><th>What you get</th><th>What to check</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Hosted model</strong></td><td>Access through an interface</td><td>Terms of service: allowed uses, training on your data, use of outputs</td></tr>
+      <tr><td><span class="term">Open weights</span></td><td>The trained numbers</td><td>The license: some limit commercial use, company size, certain purposes, or training other models on the outputs</td></tr>
+      <tr><td><span class="term">Open source</span></td><td>In the strict sense, everything needed to study, change and share the system, under a license without limits on who or what for</td><td>Whether code, weights and information about the training data are all included</td></tr>
+    </tbody>
+  </table>
+  <p>Licenses stack. Your product may contain a base model, an adapter, a tuning dataset, an embedding model and code, each with its own terms. A dataset for research only does not become commercial because you trained on it. Keep a list with name, version, source, license and date for every component, sometimes called a <span class="term">bill of materials</span>.</p>
+  <p>Copyright raises two separate questions. The first concerns <em>input</em>: may a model be trained on protected works without permission? Courts and lawmakers in different countries are working on this and have reached different answers, with exceptions, conditions and open cases. The second concerns <em>output</em>: if a system reproduces a substantial part of a protected work, that may be a problem no matter how the training is judged. Whether purely machine-made material can be protected by copyright at all also differs between places. What you can do in any case: know where your data comes from, respect opt-outs and licenses, filter outputs for long exact copies, read what your provider promises if someone makes a claim, and ask a lawyer.</p>
+</section>
+
+<section id="fairness">
+  <h2>Fairness is measured by group</h2>
+  <p>An average can hide a system that works well for most people and badly for some. So the first rule is the slicing rule of week 47 with more at stake: report every important metric per group, with the number of cases and a confidence interval (week 43). A 6-point gap measured on 40 people may be noise. The same gap on 4,000 is not.</p>
+  <h3>Three definitions that sound alike</h3>
+  <p>Harbor flags refund claims for review. Suppose customers fall into two groups, say from two countries. What would “fair” mean? Three common answers:</p>
+  <ul>
+    <li><strong>Equal flag rates</strong> (also called demographic parity): the same share of each group is flagged.</li>
+    <li><strong>Equal error rates</strong> (equalized odds): among people with valid claims, the same share is wrongly flagged in each group, and among invalid claims the same share is caught.</li>
+    <li><strong>Equal precision</strong> (predictive parity): a flag means the same thing in each group, that is, the same share of flagged claims really is invalid.</li>
+  </ul>
+  <p>Each is reasonable. The trouble is that they cannot all hold at once when the groups differ in their <span class="term">base rate</span>, the share of claims that are invalid. You can see it in one line. Let \(p\) be the base rate, \(\text{TPR}\) the share of invalid claims caught and \(\text{FPR}\) the share of valid claims wrongly flagged. The precision is</p>
+  <div class="math-block">\[ \text{precision} \;=\; \frac{p\,\text{TPR}}{p\,\text{TPR} + (1-p)\,\text{FPR}} \]</div>
+  <p>Give both groups the same \(\text{TPR}\) and \(\text{FPR}\), and different values of \(p\). Then the precision must differ, unless the detector makes no false alarms at all. With \(\text{TPR} = 0.8\) and \(\text{FPR} = 0.1\), a base rate of 0.1 gives \(0.08/0.17 \approx 0.47\), and a base rate of 0.3 gives \(0.24/0.31 \approx 0.77\). This is arithmetic, not a flaw in some particular model.</p>
+
+  <figure class="viz" id="v-fair">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Four rates, two groups, and no way to match them all.</strong> In both groups, valid claims score around 0 and invalid ones around 1.8, with a spread of 1 (simulated bell curves), so the detector itself treats both alike. Only the base rates differ. Move the two thresholds, or use the buttons to equalize one criterion exactly, and watch the others. A gap of at most 1 point counts as equal.</figcaption>
+  </figure>
+
+  <p>Press each button in turn. Equal error rates need equal thresholds, and then flag rates and precision differ. Equal flag rates need different thresholds, so error rates differ. Then set both base rates to the same value and the conflict is gone. So no tool will tell you that a system “is fair”. People must choose the criterion that fits the decision, by asking who is hurt by which kind of error, and write down the reason. For a review that costs an honest customer a week of waiting, the share of valid claims wrongly flagged is a natural first choice.</p>
+  <p>One more caution: a recorded base rate is itself a measurement. If one group was checked more often in the past, more of its invalid claims were found, and the “base rate” is partly a record of who was looked at.</p>
+  <h3>Counterfactual tests</h3>
+  <p>For generated text, a direct test works well: take a prompt, change only one personal attribute, such as the name, and compare the outcomes. This is a <span class="term">counterfactual test</span>. Run many pairs, because model outputs vary by themselves, and compare the difference between names with the difference between two runs of the <em>same</em> name. Look at outcomes that matter (refund offered or not, tone, length), not only at whether the texts are identical.</p>
+</section>
+
+<section id="documentation">
+  <h2>Write it down: cards and trails</h2>
+  <p>A <span class="term">model card</span> is a short document that travels with a model and tells a stranger what it is for and where it fails. The idea was set out in a 2019 paper by Mitchell and colleagues. A <span class="term">system card</span> does the same for the whole product: model, prompt, tools, filters and people in the loop. That is usually the more useful one, since users meet the system and not the model. A good card has:</p>
+  <ul>
+    <li><strong>Identity:</strong> name, version, date, owner and contact.</li>
+    <li><strong>Intended use,</strong> and uses that are out of scope, stated concretely.</li>
+    <li><strong>Data:</strong> where training and evaluation data came from, and on what basis.</li>
+    <li><strong>Results</strong> overall <em>and by slice</em>, with sample sizes and intervals.</li>
+    <li><strong>Known limits</strong> and failures, with examples.</li>
+    <li><strong>Controls:</strong> filters, human review, monitoring, how to report a problem.</li>
+  </ul>
+  <p>Generate the numbers from your evaluation run, so that the card cannot drift away from the truth, and let the build fail when a required field is empty. An empty “known limits” section means nobody looked.</p>
+  <p>An <span class="term">audit trail</span> answers a different question: why did the system do <em>that</em>, on <em>that</em> day? For each important decision, keep the versions of model, prompt and policy, references to the inputs, the output, who approved it and when. Weigh this against minimization: store references and hashes where you can, and give the trail its own retention period. Make it append-only, so that it can be trusted.</p>
+</section>
+
+<section id="regulation">
+  <h2>Regulation follows risk</h2>
+  <p>Many countries now regulate AI, by new laws or by applying older ones on privacy, consumer protection, product safety and discrimination. A common pattern is the <span class="term">risk-based approach</span>: obligations depend on what the system is <em>used for</em>, not on how clever it is. The main example is the European Union’s AI Act, adopted in 2024 and taking effect in stages. In outline it separates a small set of prohibited practices, high-risk uses with extensive duties, uses with duties of transparency (such as telling people that they are talking to a machine), and everything else, with separate rules for providers of general-purpose models.</p>
+  <p>The same model can sit in every tier. Sorting holiday photos is one thing, and sorting job applicants is another. Try some uses in the figure, and look at how the controls accumulate.</p>
+
+  <figure class="viz" id="v-risk">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From a use to a tier to a checklist.</strong> Switch on what is true of a planned system. The ladder shows an illustrative tier and the list the controls that go with it. This is a teaching aid with simplified questions. It is not legal advice and not a classification under any law.</figcaption>
+  </figure>
+
+  <p>Three habits keep you ready whatever the rules turn out to be. Keep a register of every AI system in use, with an owner and a tier. Do the assessment <em>before</em> building, when changing the plan is still cheap. Reassess when the use changes: a triage tool whose score starts to influence who gets a refund has moved up the ladder, although not a line of its code has changed.</p>
+</section>
+
+<section id="incidents">
+  <h2>When it goes wrong</h2>
+  <p>An <span class="term">incident</span> is an event in which the system causes or could cause harm: private data in an answer, a wrong policy told to thousands, a sudden bias after an update. Week 44 taught you to notice. Here is the rest of the process, agreed and rehearsed before it is needed:</p>
+  <ol>
+    <li><strong>Declare and grade.</strong> Give it a <span class="term">severity</span> by harm and reach, on a scale fixed in advance. Anyone may declare one, and nobody is blamed for a false alarm.</li>
+    <li><strong>Contain.</strong> Stop the harm before you look for the cause: switch off the feature, roll back, fall back to a person. This requires an off switch that works and that someone on duty is allowed to use.</li>
+    <li><strong>Communicate.</strong> Tell those affected what happened, what it means for them and what they should do. Some laws set short deadlines for reporting, for example for breaches of personal data, so know yours beforehand.</li>
+    <li><strong>Repair.</strong> Correct the wrong decisions already made. A fix for tomorrow does not help yesterday’s customers.</li>
+    <li><strong>Review.</strong> Write down the timeline and the causes without blaming a person, and turn each lesson into a test, an alert or a changed rule, with an owner and a date.</li>
+  </ol>
+  <p>The number of people exposed grows for as long as the problem is live. If \(r\) people an hour receive a bad answer, detection takes \(d\) hours and containment another \(c\) hours, then the exposure is</p>
+  <div class="math-block">\[ E \;=\; r\,(d + c), \qquad r = \text{requests per hour} \times \text{share of traffic on the new version} \times \text{share that go wrong} \]</div>
+
+  <figure class="viz" id="v-incident">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Exposure is a rate times a duration.</strong> The curve counts bad answers given from the moment a faulty version goes live. It stops growing at containment. Change the delays, the size of the rollout and the failure rate. The dashed curve shows the same incident with an automatic alert that detects it after 10 minutes.</figcaption>
+  </figure>
+
+  <p>With the starting values, 1,200 bad answers go out before the switch is thrown. Now find the cheapest way to cut that by ten. A faster fix is not it, since containment is already the short part. Detecting earlier helps a lot, and so does releasing to 5 percent of traffic first. Both are decided long before the incident.</p>
+</section>
+
+<section id="trust">
+  <h2>Interfaces that earn trust</h2>
+  <p>People see an interface, not an evaluation report. Trust should match how reliable the system is: too little and it goes unused, too much and errors pass unchecked. These design decisions help people judge correctly:</p>
+  <ul>
+    <li><strong>Say that it is an AI,</strong> at the start and in plain words, and offer a way to reach a person.</li>
+    <li><strong>Show sources</strong> next to claims, so that checking takes one click. Check that the source really supports the claim (week 38).</li>
+    <li><strong>Show uncertainty in words that lead to action.</strong> “I could not find this in the current price list” is more useful than “confidence 62 percent”. If you show a number, it must be calibrated (week 47).</li>
+    <li><strong>Make undo easy, and confirm what cannot be undone.</strong> Let people see and edit a draft before it is sent.</li>
+    <li><strong>Collect feedback where the problem appears,</strong> and give people a way to contest a decision that affects them, reviewed by a person who can change it.</li>
+    <li><strong>Make it accessible.</strong> It must work with a keyboard and a screen reader, announce streamed text sensibly, not rely on color alone, and use plain language. A chat window that some customers cannot use is a fairness failure too.</li>
+  </ul>
+  <p>Watch out for the opposite: a confident tone over weak evidence, a hidden way out, or a human-sounding persona that invites people to share more than they would otherwise. If a design works only because people misunderstand it, change it.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“We removed the names, so the data is anonymous.”</strong> A postcode, a birth date and a job title together often point to one person. Removing names reduces risk. It rarely makes data anonymous.</li>
+    <li><strong>“The weights are public, so we can use the model for anything.”</strong> Public access and permission are different things. The license decides.</li>
+    <li><strong>“We do not use gender or origin, so the system cannot discriminate.”</strong> Other inputs, such as a name, a postcode or a writing style, carry the same information. And without knowing the groups, you cannot measure the gap.</li>
+    <li><strong>“The model is fair, we checked.”</strong> By which definition, on which data, with how many people per group? When base rates differ, meeting one criterion means missing another.</li>
+    <li><strong>“Our provider is responsible for compliance.”</strong> A provider covers part of it. How you use the model, on whom and with which data is your part.</li>
+    <li><strong>“Governance slows us down.”</strong> A register, a card and a rollback button cost days. Answering a regulator without records, or finding out by hand who was affected, costs months.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Much here is unsettled and open to careful work: removing the influence of one person’s data from a trained model without retraining it, auditing a model when you can only send it prompts, measuring fairness in open-ended text where there is no single right answer, and private training that hurts small groups less. When you publish a dataset or a model, its card is part of the contribution, and the limits you list are a gift to whoever comes next.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Put the controls into the release process you already have. The pipeline that runs your tests can also check that the card is complete, that slice metrics are within limits, that every component has a license entry and that the rollback has been exercised this quarter. A rule that a machine checks on every release survives deadlines. A policy document on a shared drive does not.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Collect less, keep it for less time, and know every place a message travels; pattern-based redaction is one layer, not the whole answer.</li>
+    <li>Models memorize what is repeated; planted canaries measure it, and differential privacy bounds it at a cost in accuracy.</li>
+    <li>Open weights are not the same as open source, and every component brings its own license.</li>
+    <li>Report metrics by group with intervals; with different base rates, equal error rates and equal precision cannot both hold.</li>
+    <li>Cards, registers and audit trails turn “trust us” into evidence, and obligations grow with the risk of the use.</li>
+    <li>Exposure is rate times duration, so small rollouts, fast detection and a tested off switch matter most.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function Phi(z) { var x = Math.abs(z) / Math.SQRT2, t = 1 / (1 + 0.3275911 * x), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return z >= 0 ? 0.5 * (1 + y) : 0.5 * (1 - y); }
+
+  /* ------------------------------------------------ figure 1: redaction */
+  (function () {
+    var EX = {
+      easy: 'I paid with 4111 1111 1111 1111. Write to ana@example.com or call +1 555 010 0199.',
+      order: 'My order number is 1234 5678 9012 3456 and it is late.',
+      hidden: 'Mail me: ana at example dot com. My number is five five five, oh one nine nine.',
+      none: 'I am the only vet on Mill Lane in Eastwick and my daughter Rosa is ill.'
+    };
+    function luhn(d) { var s = 0; for (var i = 0; i < d.length; i++) { var v = +d.charAt(d.length - 1 - i); if (i % 2) { v *= 2; if (v > 9) v -= 9; } s += v; } return s % 10 === 0; }
+    function detect(t) {
+      var hits = [], notes = [], m, re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+      while ((m = re.exec(t))) hits.push({ a: m.index, b: m.index + m[0].length, k: 'EMAIL' });
+      re = /\+?\d(?:[ ().-]{0,2}\d){6,18}/g;
+      while ((m = re.exec(t))) {
+        var d = m[0].replace(/\D/g, ''), a = m.index, b = a + m[0].length;
+        if (hits.some(function (h) { return a < h.b && b > h.a; })) continue;
+        if (d.length >= 13 && luhn(d)) hits.push({ a: a, b: b, k: 'CARD' });
+        else if (d.length <= 12) hits.push({ a: a, b: b, k: 'PHONE' });
+        else notes.push(d.length + ' digits, but the checksum fails: not a card, left as it is.');
+      }
+      hits.sort(function (x, y) { return x.a - y.a; });
+      return { hits: hits, notes: notes };
+    }
+    var COL = { EMAIL: C.blue, PHONE: C.teal, CARD: C.rose };
+    /* draw text on a fixed character grid with word wrapping; paint(i) gives the color behind character i */
+    function grid(ctx, t, x, y, w, size, paint) {
+      var cw = VZ.measure(ctx, 'M', { size: size, mono: true }), cols = Math.max(8, Math.floor(w / cw)), lh = size + 10, col = 0, row = 0, i = 0;
+      while (i < t.length) {
+        var e = i; while (e < t.length && t.charAt(e) !== ' ') e++;
+        if (col > 0 && col + (e - i) > cols && e - i <= cols) { col = 0; row++; }
+        for (; i < e; i++) { if (col >= cols) { col = 0; row++; } put(i); }
+        if (i < t.length) { if (col < cols && col > 0) put(i); i++; }
+      }
+      function put(k) { var c = paint(k); if (c) { ctx.fillStyle = VZ.mix(C.bg, c, 0.35); ctx.fillRect(x + col * cw, y + row * lh, cw + 0.5, lh - 3); } var ch = t.charAt(k); if (ch !== ' ') VZ.text(ctx, ch, x + col * cw, y + row * lh + lh / 2 - 1, { size: size, mono: true, color: c || C.ink }); col++; }
+      return (row + 1) * lh;
+    }
+    VZ.stage('#v-redact', {
+      height: function (w) { return w < 620 ? 400 : 300; },
+      state: { text: EX.easy },
+      controls: [
+        { type: 'select', key: 'ex', label: 'Example', options: [['easy', 'Fixed shapes'], ['order', 'A long order number'], ['hidden', 'Hidden shapes'], ['none', 'No shape at all']] },
+        { type: 'text', key: 'text', label: 'Text', value: EX.easy, maxLength: 110 }
+      ],
+      onChange: function (key, v, st) { if (key === 'ex') st.text = EX[v]; },
+      draw: function (ctx, s, st) {
+        var t = st.text, r = detect(t), size = s.w < 620 ? 13 : 15, x = 16, w = s.w - 32, out = '', at = 0, marks = [];
+        r.hits.forEach(function (h) { out += t.slice(at, h.a); var a = out.length; out += '[' + h.k + ']'; marks.push({ a: a, b: out.length, k: h.k }); at = h.b; }); out += t.slice(at);
+        function painter(list) { return function (i) { for (var j = 0; j < list.length; j++) if (i >= list[j].a && i < list[j].b) return COL[list[j].k]; return null; }; }
+        VZ.text(ctx, 'What the rules see', x, 18, { size: 13, weight: 600, color: C.dim });
+        var y = 34; y += t ? grid(ctx, t, x, y, w, size, painter(r.hits)) : 24;
+        y += 18; VZ.text(ctx, 'What would be stored', x, y, { size: 13, weight: 600, color: C.dim }); y += 16;
+        y += out ? grid(ctx, out, x, y, w, size, painter(marks)) : 24;
+        var n = r.hits.length, msg = n ? n + ' item' + (n > 1 ? 's' : '') + ' found: ' + r.hits.map(function (h) { return h.k.toLowerCase(); }).join(', ') + '.' : 'Nothing found. That does not mean that nothing is there.';
+        y += 16; y += VZ.wrap(ctx, msg, x, y, w, { size: 13, weight: 600, color: n ? C.green : C.amber });
+        r.notes.forEach(function (q) { y += VZ.wrap(ctx, q, x, y + 2, w, { size: 13, color: C.dim }); });
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure 2: fairness criteria */
+  (function () {
+    var D = 1.8;
+    function rates(p, t) { var tpr = 1 - Phi(t - D), fpr = 1 - Phi(t), flag = p * tpr + (1 - p) * fpr; return { flag: flag, fpr: fpr, tpr: tpr, prec: flag > 0 ? p * tpr / flag : 0 }; }
+    /* bisection: every one of these rates moves in one direction as the threshold rises */
+    function solve(key, p, target, rising) { var lo = -4, hi = 7; for (var i = 0; i < 60; i++) { var m = (lo + hi) / 2, v = rates(p, m)[key]; if ((v < target) === rising) lo = m; else hi = m; } return VZ.clamp((lo + hi) / 2, -1.5, 4); }
+    VZ.stage('#v-fair', {
+      height: function (w) { return w < 620 ? 610 : 440; },
+      controls: [
+        { type: 'slider', key: 'ta', label: 'Threshold, group A', min: -1.5, max: 4, step: 0.01, value: 1.2, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'tb', label: 'Threshold, group B', min: -1.5, max: 4, step: 0.01, value: 0.8, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'pa', label: 'Base rate A', min: 0.05, max: 0.6, step: 0.01, value: 0.1, fmt: function (v) { return Math.round(v * 100) + '%'; } },
+        { type: 'slider', key: 'pb', label: 'Base rate B', min: 0.05, max: 0.6, step: 0.01, value: 0.3, fmt: function (v) { return Math.round(v * 100) + '%'; } },
+        { type: 'button', label: 'Equal error rates', onClick: function (st) { st.tb = st.ta; } },
+        { type: 'button', label: 'Equal flag rates', onClick: function (st) { st.tb = solve('flag', st.pb, rates(st.pa, st.ta).flag, false); } },
+        { type: 'button', label: 'Equal precision', onClick: function (st) { st.tb = solve('prec', st.pb, rates(st.pa, st.ta).prec, true); } }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, A = rates(st.pa, st.ta), B = rates(st.pb, st.tb), pw = narrow ? s.w : s.w * 0.44;
+        function dist(y, h, p, t, name, col) {
+          VZ.text(ctx, name + ': ' + Math.round(p * 100) + '% of claims invalid', 14, y + 8, { size: 12.5, weight: 600, color: col });
+          var P = VZ.plot(ctx, { x: 10, y: y + 18, w: pw - 20, h: h - 18 }, { xmin: -3.5, xmax: 5.5, ymin: 0, ymax: 0.4, bare: true });
+          var pdf = function (m, k) { return function (x) { return k * Math.exp(-(x - m) * (x - m) / 2) / 2.5066; }; }, xs = VZ.linspace(t, 5.5, 60);
+          VZ.curve(ctx, P, xs, xs.map(pdf(0, 1 - p)), { color: C.blue, width: 1, fill: VZ.alpha(C.blue, 0.45) }); VZ.curve(ctx, P, xs, xs.map(pdf(D, p)), { color: C.rose, width: 1, fill: VZ.alpha(C.rose, 0.45) });
+          VZ.fn(ctx, P, pdf(0, 1 - p), { color: C.blue }); VZ.fn(ctx, P, pdf(D, p), { color: C.rose });
+          VZ.line(ctx, P.x, P.y + P.h, P.x + P.w, P.y + P.h, { color: C.axis }); VZ.line(ctx, P.X(t), P.y, P.X(t), P.y + P.h, { color: C.amber, width: 2.5 });
+          VZ.text(ctx, 'flagged →', Math.min(P.X(t) + 6, P.x + P.w - 56), P.y + 6, { size: 11.5, color: C.amber });
+        }
+        var h1 = narrow ? 118 : (s.h - 60) / 2; dist(8, h1, st.pa, st.ta, 'Group A', C.teal); dist(8 + h1 + 14, h1, st.pb, st.tb, 'Group B', C.orange);
+        VZ.legend(ctx, [{ label: 'valid', color: C.blue }, { label: 'invalid', color: C.rose }], 14, 8 + 2 * h1 + 28);
+        var rows = [['Flag rate', 'flag'], ['Valid claims wrongly flagged', 'fpr'], ['Invalid claims caught', 'tpr'], ['Flags that are right', 'prec']];
+        var x = narrow ? 14 : pw + 20, y0 = narrow ? 8 + 2 * h1 + 52 : 14, w = s.w - x - 14, rh = (s.h - y0 - 8) / 4, bh = narrow ? 13 : 18;
+        rows.forEach(function (r, i) {
+          var y = y0 + i * rh, a = A[r[1]], b = B[r[1]], gap = Math.abs(a - b), ok = gap <= 0.0105;
+          VZ.text(ctx, r[0], x, y + 8, { size: 13, weight: 600 });
+          VZ.text(ctx, ok ? 'equal' : 'gap ' + (gap * 100).toFixed(0) + ' pts', x + w, y + 8, { size: 13, weight: 700, color: ok ? C.green : C.rose, align: 'right' });
+          [[a, C.teal, 'A'], [b, C.orange, 'B']].forEach(function (q, j) {
+            var yy = y + 20 + j * (bh + 4); VZ.text(ctx, q[2], x, yy + bh / 2, { size: 12, color: q[1], weight: 700 });
+            VZ.rrect(ctx, x + 16, yy, w - 74, bh, 4, { fill: C.panel }); VZ.rrect(ctx, x + 16, yy, Math.max(2, (w - 74) * q[0]), bh, 4, { fill: q[1] });
+            VZ.text(ctx, (q[0] * 100).toFixed(1) + '%', x + w, yy + bh / 2, { size: 12.5, mono: true, color: C.dim, align: 'right' });
+          });
+        });
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure 3: risk tiers */
+  (function () {
+    var TIERS = [['Do not build', C.rose], ['High', C.orange], ['Transparency', C.amber], ['Minimal', C.green]];
+    VZ.stage('#v-risk', {
+      height: function (w) { return w < 620 ? 560 : 420; },
+      controls: [
+        { type: 'select', key: 'use', label: 'Try a use', options: [['chat', 'Customer chat'], ['spam', 'Sorting internal files'], ['hire', 'Ranking job applicants'], ['score', 'Scoring citizens’ behavior'], ['own', 'My own']] },
+        { type: 'toggle', key: 'ban', label: 'Manipulates people or scores their social behavior' },
+        { type: 'toggle', key: 'life', label: 'Affects jobs, credit, schooling, health or essential services' },
+        { type: 'toggle', key: 'talk', label: 'Talks to people or creates media', value: true },
+        { type: 'toggle', key: 'pers', label: 'Uses personal data', value: true },
+        { type: 'toggle', key: 'auto', label: 'Acts without a person checking' }
+      ],
+      onChange: function (key, v, st) {
+        if (key !== 'use') { st.use = 'own'; return; }
+        var P = { chat: [0, 0, 1, 1, 0], spam: [0, 0, 0, 0, 0], hire: [0, 1, 0, 1, 0], score: [1, 1, 0, 1, 1] }[v];
+        if (P) ['ban', 'life', 'talk', 'pers', 'auto'].forEach(function (k, i) { st[k] = !!P[i]; });
+      },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, tier = st.ban ? 0 : st.life ? 1 : st.talk ? 2 : 3, L = [];
+        if (tier === 0) L = ['Stop. Some uses are banned outright in some places, and this one resembles them.', 'Get legal advice before any further work.', 'Ask what need lies behind the idea, and meet it another way.'];
+        else {
+          L.push('Entry in the AI register, with an owner'); L.push('Test set, monitoring and an off switch');
+          if (st.talk) L.push('Tell people it is an AI; label generated media');
+          if (st.pers) L.push('Purpose, minimization, retention, deletion on request');
+          if (tier === 1) L.push('Written risk assessment before building', 'Results by group, with intervals', 'Trained human oversight with power to overrule', 'Audit trail, and a way to contest decisions');
+          if (st.auto) L.push(tier === 1 ? 'Put a person back in the loop, or justify why not' : 'Limits on actions, confirmation for the irreversible');
+        }
+        var lw = narrow ? s.w - 24 : 190, th = narrow ? 30 : (s.h - 74) / 4;
+        VZ.text(ctx, 'Illustrative tier', 12, 16, { size: 13, weight: 600, color: C.dim });
+        TIERS.forEach(function (t, i) {
+          var on = i === tier, y = 30 + i * th, inset = i * (narrow ? 14 : 12);   /* a ladder that narrows toward the strictest tier */
+          var q = (3 * (narrow ? 14 : 12)) - inset;
+          VZ.rrect(ctx, 12 + q / 2, y, lw - q, th - 5, 7, { fill: on ? t[1] : C.panel, stroke: on ? t[1] : C.grid });
+          VZ.text(ctx, t[0], 12 + lw / 2, y + (th - 5) / 2, { size: narrow ? 12.5 : 14, weight: on ? 700 : 500, align: 'center', color: on ? C.bg : C.faint });
+        });
+        var x = narrow ? 14 : lw + 44, y = narrow ? 30 + 4 * th + 22 : 16, w = s.w - x - 14;
+        VZ.text(ctx, tier === 0 ? 'What to do' : 'Controls to plan (' + L.length + ')', x, y, { size: 13, weight: 600, color: C.dim }); y += 18;
+        L.forEach(function (l) { VZ.rrect(ctx, x, y + 3, 12, 12, 3, { stroke: TIERS[tier][1], width: 2 }); y += VZ.wrap(ctx, l, x + 22, y, w - 22, { size: narrow ? 12.5 : 14, lh: narrow ? 17 : 20 }) + (narrow ? 9 : 14); });
+        VZ.text(ctx, 'Teaching aid, not legal advice.', 12, s.h - 14, { size: 11.5, color: C.faint });
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure 4: incident exposure */
+  (function () {
+    function hm(h) { return h < 1 ? Math.round(h * 60) + ' min' : (Math.abs(h - Math.round(h)) < 0.05 ? Math.round(h) : h.toFixed(1)) + ' h'; }
+    var DET = [1 / 6, 0.5, 1, 2, 5.5, 12, 24], n0 = function (v) { return Math.round(v).toLocaleString('en-US'); };
+    VZ.stage('#v-incident', {
+      height: function (w) { return w < 620 ? 460 : 410; },
+      controls: [
+        { type: 'slider', key: 'd', label: 'Detected after', min: 0, max: 6, step: 1, value: 4, fmt: function (v) { return hm(DET[Math.round(v)]); } },
+        { type: 'slider', key: 'c', label: 'Contained after another', min: 0.1, max: 6, step: 0.1, value: 0.5, fmt: hm },
+        { type: 'slider', key: 'share', label: 'Traffic on the new version', min: 0.05, max: 1, step: 0.05, value: 1, fmt: function (v) { return Math.round(v * 100) + '%'; } },
+        { type: 'slider', key: 'bad', label: 'Answers that go wrong', min: 0.01, max: 0.5, step: 0.01, value: 0.1, fmt: function (v) { return Math.round(v * 100) + '%'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var R = 2000, d = DET[Math.round(st.d)], c = st.c, r = R * st.share * st.bad, E = r * (d + c), F = r * (1 / 6 + c), end = (d + c) * 1.25, narrow = s.w < 620;
+        VZ.legend(ctx, [{ label: 'this incident', color: C.rose }, { label: 'alert after 10 min', color: C.green }], 14, 16);
+        var P = VZ.plot(ctx, { x: 0, y: 48, w: s.w - 6, h: s.h - (narrow ? 158 : 136) }, { xmin: 0, xmax: end, ymin: 0, ymax: Math.max(1, E * 1.12), xlabel: 'hours since the faulty version went live', yfmt: function (v) { return v >= 10000 ? v / 1000 + 'k' : String(v); } });
+        [[0, d, C.rose, 'undetected'], [d, d + c, C.amber, 'containing'], [d + c, end, C.green, 'contained']].forEach(function (z) {
+          VZ.rrect(ctx, P.X(z[0]), P.y, P.X(z[1]) - P.X(z[0]), P.h, 0, { fill: VZ.alpha(z[2], 0.1) });
+          VZ.rrect(ctx, P.X(z[0]) + 1, 36, Math.max(2, P.X(z[1]) - P.X(z[0]) - 2), 14, 3, { fill: z[2] });
+          if (P.X(z[1]) - P.X(z[0]) > VZ.measure(ctx, z[3], { size: 11, weight: 700 }) + 8) VZ.text(ctx, z[3], (P.X(z[0]) + P.X(z[1])) / 2, 43.5, { size: 11, weight: 700, color: C.bg, align: 'center' });
+        });
+        VZ.curve(ctx, P, [0, d + c, end], [0, E, E], { color: C.rose, width: 3 }); VZ.curve(ctx, P, [0, 1 / 6 + c, end], [0, F, F], { color: C.green, dash: [6, 5] });
+        var y = s.h - (narrow ? 88 : 66), sz = narrow ? 12.5 : 14;
+        y += VZ.wrap(ctx, 'Rate: 2,000 an hour × ' + st.share.toFixed(2) + ' × ' + st.bad.toFixed(2) + ' = ' + n0(r) + ' bad answers an hour', 14, y, s.w - 28, { size: sz });
+        y += VZ.wrap(ctx, 'Exposure: ' + n0(r) + ' × (' + d.toFixed(2) + ' + ' + c.toFixed(1) + ') = ' + n0(E), 14, y + 1, s.w - 28, { size: sz, weight: 700, color: C.rose });
+        VZ.text(ctx, 'With the 10-minute alert: ' + n0(F), 14, y + 12, { size: sz, color: C.green });
+      }
+    });
+  })();
+
+  TBT.quiz('#quiz', [
+    { q: 'Harbor’s developers want to log every chat in full, forever, “in case it is useful for training later”. Which principles does this break?',
+      options: ['Only accuracy', 'None, if the logs are encrypted', 'Purpose, minimization and retention', 'Only the license of the model'],
+      answer: 2, why: 'There is no defined purpose, more is kept than needed, and there is no end date. Encryption protects the store but answers none of those. See “Privacy: hold less, for less time”.' },
+    { q: 'Two groups have base rates of 10% and 30%. A detector has the same true positive rate and the same false positive rate (above zero) in both. What follows for its precision?',
+      options: ['It is higher in the group with the 30% base rate', 'It is the same in both groups', 'It is higher in the group with the 10% base rate', 'Nothing can be said without the threshold'],
+      answer: 0, why: 'Precision is \\(p\\,\\text{TPR} / (p\\,\\text{TPR} + (1-p)\\,\\text{FPR})\\), which rises with \\(p\\) when the two rates are fixed. Equal error rates force unequal precision. See “Fairness is measured by group”.' },
+    { q: 'You download a model whose weights are public. Before using it in a paid product, what decides whether you may?',
+      options: ['Whether the weights can be downloaded without an account', 'Whether the training code is public as well', 'Whether other companies already use it', 'The license text for those weights, together with the licenses of any data and adapters you add'],
+      answer: 3, why: 'Access is not permission. Open-weight licenses vary, and each added component brings its own terms. See “Licenses and copyright”.' },
+    { q: 'A faulty release runs on all traffic, gives 200 bad answers an hour, is detected after 5.5 hours and contained half an hour later. Which single change reduces exposure most?',
+      options: ['Containing in 15 minutes after detection', 'Releasing to 5% of traffic first', 'Detecting after 3 hours', 'Halving the failure rate'],
+      answer: 1, why: 'Exposure is \\(200 \\times 6 = 1{,}200\\). A 5% rollout cuts it to 60. The others give 1,150, 700 and 600. See “When it goes wrong”.' },
+    { q: 'You replace the first name in 200 prompts, and the refund decision changes in 9 pairs. Before you conclude that the name matters, what do you need?',
+      options: ['How often the decision changes between two runs of the same prompt with the same name', 'A larger model as judge', 'The model card of the base model', 'Proof that no name appears in the training data'],
+      answer: 0, why: 'Outputs vary by themselves. Only a change rate clearly above that background, or a consistent direction, points to the name. See “Counterfactual tests”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

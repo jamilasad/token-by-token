@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 32 · Distillation and synthetic data · Token by Token</title>
+<meta name="description" content="Train a small model with a large one: soft targets, temperature and the T-squared factor, synthetic data pipelines with filters, and model collapse with its guards.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w32">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Distillation and synthetic data</h1>
+  <p class="lede">A large model knows more than you can afford to run. This week you use it as a teacher: first by copying its probabilities, then by having it write the training data. You also see why a model that keeps learning from its own writing slowly loses its memory of everything rare.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>Phase 6 has been about where training signals come from. In week 28 they were labels, in week 29 example answers, and in week 31 comparisons. All of these cost people's time. This week the signal comes from another model. That is cheap and plentiful, and it comes with a risk you will be able to name and measure by the end. Next week starts phase 7, about making models small and fast, and distillation is the bridge to it.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain what a teacher's probabilities contain that a label does not.</li>
+    <li>Write the distillation loss, and say what the temperature and the factor \(T^2\) are for.</li>
+    <li>Design a synthetic-data pipeline: seeds, generation, filters, deduplication, training.</li>
+    <li>Judge a filter by what it removes as well as by what it keeps.</li>
+    <li>Explain model collapse, simulate it, and name the guards against it.</li>
+  </ul>
+</section>
+
+<section id="soft">
+  <h2>What a label leaves out</h2>
+  <p>A model reads “the cat sat on the” and must predict the next word. The training text says “mat”. As a target, that is a 1 for “mat” and a 0 for everything else. Such a target is called a <span class="term">hard label</span>. It says that “rug” is exactly as wrong as “seven”.</p>
+  <p>A large trained model would not agree. It might give “mat” 0.64, “rug” 0.19, “sofa” 0.10, “floor” 0.08, and next to nothing for “moon” and “seven”. Those numbers describe the world: several things can be sat on, and a number is not one of them. One such row tells a learner about six words at once. The hard label tells it about one.</p>
+  <p>Training a small model, the <span class="term">student</span>, to match the outputs of a larger one, the <span class="term">teacher</span>, is called <span class="term">knowledge distillation</span>. The teacher's probabilities, used as targets, are called <span class="term">soft targets</span>. A 2015 paper by Hinton, Vinyals and Dean made the method popular.</p>
+  <h3>Temperature</h3>
+  <p>There is a difficulty. Well-trained teachers are confident. Often the top probability is 0.999 and the interesting part, how the rest is shared out, sits in the third decimal, where it hardly affects a loss. The remedy is the temperature from week 22. Divide the teacher's scores (the logits) by \(T\) before the softmax:</p>
+  <div class="math-block">\[ p_k^{(T)} = \frac{e^{z_k / T}}{\sum_j e^{z_j / T}} \]</div>
+  <p>With \(T\) above 1 the distribution flattens and the small values become visible. The order never changes.</p>
+
+  <figure class="viz" id="v-temp">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Temperature sandbox.</strong> A teacher's scores for six words that could follow “the cat sat on the” (the scores are made up for illustration), and the probabilities at the temperature you choose. The readout gives the share of probability outside the top word, and how many times more likely “moon” is than “seven”. Switch to a more confident teacher to see why temperature is needed at all.</figcaption>
+  </figure>
+
+  <p>Choose the confident teacher at \(T = 1\): it looks exactly like a hard label. Raise \(T\) to 3 or 4 and the ranking appears. Then go to 20. Everything is nearly equal, and the information is drowning again. In practice values from about 1 to 5 are common, and the best one is found by trying.</p>
+</section>
+
+<section id="loss">
+  <h2>The distillation loss</h2>
+  <p>The student should match the teacher at the <em>same</em> temperature. The distance between the two distributions is the KL divergence from week 5. If you also have true labels, mix in the ordinary cross-entropy, at temperature 1. A number \(\lambda\) between 0 and 1 sets the balance:</p>
+  <div class="math-block">\[ L = (1-\lambda)\, \text{CE}(\text{label},\, p_S) \;+\; \lambda\, T^2\, \mathrm{KL}\big(p_{\text{teacher}}^{(T)} \,\|\, p_{S}^{(T)}\big) \]</div>
+  <p>Step through it once with real numbers.</p>
+
+  <figure class="viz" id="v-loss">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One example through the distillation loss.</strong> Four classes, with example scores for a teacher and a student. Each step computes one piece from the previous ones, down to a single number. Change the temperature and λ at any step, and watch the soft part keep a similar size as T grows, thanks to the factor T².</figcaption>
+  </figure>
+
+  <h3>Where does T² come from?</h3>
+  <p>Follow the gradient with respect to a student score \(z_k\). Two things shrink it when \(T\) grows. The score is divided by \(T\) on its way in, which contributes a factor \(1/T\) by the chain rule. And flattened distributions differ less from each other, by roughly another factor \(1/T\). Together: \(1/T^2\). Without a correction, doubling \(T\) would quietly cut the soft part to a quarter, and your \(\lambda\) would no longer mean what you thought. The notebook measures it on random scores. The gradient size falls from 0.029 at \(T=1\) to 0.0018 at \(T=4\), and multiplied by \(T^2\) it stays at 0.029.</p>
+<pre><code class="language-python">def distill_loss(student_logits, teacher_logits, y, T=3.0, lam=0.9):
+    soft = F.kl_div(F.log_softmax(student_logits / T, -1),     # the student's log-probabilities
+                    F.softmax(teacher_logits / T, -1),         # the teacher's probabilities
+                    reduction="batchmean")
+    hard = F.cross_entropy(student_logits, y)
+    return (1 - lam) * hard + lam * T * T * soft</code></pre>
+</section>
+
+<section id="student">
+  <h2>Watching a student learn</h2>
+  <p>Below are two identical students with identical starting weights and the same 36 training points. One is given a label for each point. The other is given the teacher's probabilities. Near the borders between regions a label is partly luck: the teacher itself is unsure, and the label is one draw from its uncertainty.</p>
+
+  <figure class="viz" id="v-train">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Hard labels against soft targets, trained live.</strong> The background shows which of three classes each student predicts across the plane, and the white lines are the teacher's borders. The teacher here is a fixed formula, not a trained network. Both students are networks with 12 hidden units, trained in this page by gradient descent. The percentages say how often each agrees with the teacher over the whole area. Draw new points to see how much luck matters.</figcaption>
+  </figure>
+
+  <p>Let it run a while. The hard-label student bends its borders around the unlucky labels, and its agreement with the teacher peaks and then slips. That is overfitting to noise. The other student has no lucky or unlucky labels to fit, and settles near the teacher's borders. In the notebook's larger version, a student with 200 examples reaches 0.82 with hard labels and 0.90 with teacher probabilities, where the teacher has 0.91.</p>
+  <p>Notice also that soft targets need no labels at all. Any input will do, as long as the teacher can score it. For a language model every position in every text is an input, and the soft target is the teacher's whole distribution over the next token.</p>
+</section>
+
+<section id="text">
+  <h2>Distilling through text: synthetic data</h2>
+  <p>To match probabilities you need the teacher's scores, and a vocabulary that both models share. Often you have neither: the teacher is behind an interface that returns only text. Then let the text carry the knowledge. The teacher writes examples, and the student is fine-tuned on them as in week 29. Training data written by a model is called <span class="term">synthetic data</span>.</p>
+  <p>Ask a model for “1,000 different questions” and you will get the same forty in new clothes, some with wrong answers. So the work is in the pipeline around the model. A well-known pattern, described under the name self-instruct in 2022, goes like this:</p>
+  <ol>
+    <li><strong>Seed.</strong> Start from a small varied set written by people: tasks, topics, styles, difficulty levels. Put a few random ones into each request, so that every generation starts somewhere else.</li>
+    <li><strong>Generate.</strong> Ask for new tasks, then for answers. Use some temperature.</li>
+    <li><strong>Filter by rule.</strong> Drop what is malformed, too short, cut off, or fails a check that can be run. Code can be executed, and sums can be added up.</li>
+    <li><strong>Filter by judge.</strong> Ask a model to score each example against a rubric (week 27), or ask the teacher the same question several times and keep answers that agree.</li>
+    <li><strong>Remove near-duplicates</strong> by measuring overlap: shared word sequences, or closeness of embeddings.</li>
+    <li><strong>Train</strong>, and evaluate on real data that never touched the pipeline.</li>
+  </ol>
+
+  <figure class="viz" id="v-funnel">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The filter funnel.</strong> Six hundred simulated examples pass through three filters. Each has a topic, a hidden correctness and a noisy judge score. In this simulation the judge likes correct examples and, a little, those on common topics. The last filter caps the number per topic, as a stand-in for removing near-duplicates. Bars show how many examples are left after each stage, and the readouts compare the final set on size, correctness and topic coverage.</figcaption>
+  </figure>
+
+  <p>Raise the judge threshold slowly. Correctness improves, and at some point topics start to disappear: the rare ones, which the judge scores a little lower. Next, look at the share of the three biggest topics, and bring down the number of examples kept per topic until they no longer dominate. The best setting is never “as strict as possible”. You are trading correctness, variety and size against each other.</p>
+  <h3>The pipeline on a tiny teacher</h3>
+  <p>The notebook builds the whole thing around a small language model that has read sums, 12 percent of them wrong. It knows 92 percent of the 155 facts. A smaller student is trained on what it writes:</p>
+  <table>
+    <thead><tr><th>Training set</th><th>Lines</th><th>Right answers in the set</th><th>Facts the student then knows</th></tr></thead>
+    <tbody>
+      <tr><td>Free writing, unfiltered</td><td>1,500</td><td>0.85</td><td>0.63</td></tr>
+      <tr><td>Free and seeded writing, unfiltered</td><td>3,000</td><td>0.83</td><td>0.69</td></tr>
+      <tr><td>The same, filtered and deduplicated</td><td>290</td><td>0.88</td><td>0.79</td></tr>
+    </tbody>
+  </table>
+  <p>A tenth of the data teaches the most, because it is cleaner and spreads its attention over all the facts. One more result is worth a pause. After the judge, 98 percent of the lines were right. After removing duplicates, 88 percent were. Deleting repeats made nothing wrong. It removed copies of easy, popular questions, and the mistakes were hiding among the rare ones. A judge that only asks the teacher again cannot find what the teacher is sure about and wrong.</p>
+  <h3>A word about permission</h3>
+  <p>Model licenses and providers' terms of service often say what you may do with a model's output, and some forbid using it to train other models, or models that compete. Personal data can also slip from a teacher into its output. Read the terms before you build on them, and ask someone qualified when it matters. This is a practical step, like checking the license of a library.</p>
+</section>
+
+<section id="collapse">
+  <h2>Model collapse</h2>
+  <p>Suppose the student becomes the next teacher, and its student the one after. Each generation learns only from text the previous one wrote. What happens in the long run?</p>
+  <p>Think about a rare word that makes up one in 5,000 words of real text. Sample 5,000 words from the model. The chance that the word never shows up is \((1 - 1/5000)^{5000} \approx 0.37\). If it does not, the next model is trained on text without it, gives it probability zero, and can never write it again. Common words are safe. So with every generation the rare is lost, and nothing brings it back. The gradual loss of variety, and in the end of sense, when models are trained on their own output again and again is called <span class="term">model collapse</span>.</p>
+
+  <figure class="viz" id="v-collapse">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Copying a copy.</strong> Forty words with realistic, very unequal frequencies. In each generation, words are sampled from the current distribution, and the counts become the next distribution. Blue outlines show the original, and amber bars the current generation. The curve counts the words still alive. Change the sample size, and mix in a share of real data to see it recover.</figcaption>
+  </figure>
+
+  <p>Start with a small sample and no real data. Within a few dozen generations a handful of words remains, and which ones is partly luck. A larger sample only delays the end. Now add 10 percent of real data: lost words come back, because there is a source outside the loop. The notebook does this with a word-pair model. After 12 generations of 4,000 words, the vocabulary fell from 360 words to 162, and the text became much more predictable. With a quarter of real text in each generation, 327 words survived.</p>
+  <p>That gives the guards:</p>
+  <ul>
+    <li><strong>Keep real data in the mix</strong>, in every round. Add synthetic data to it, and do not replace it.</li>
+    <li><strong>Bring in information from outside the loop.</strong> A check that runs the code, a person, a stronger teacher.</li>
+    <li><strong>Measure variety, and not only quality</strong>: distinct words and topics, share of duplicates, entropy. Collapse is invisible in the average quality score, which may even rise.</li>
+    <li><strong>Keep track of where data came from</strong>, so that model-written text is not mistaken for human text in the next round.</li>
+  </ul>
+  <p>The simulation is a worst case. One round of distillation from a stronger model is not a loop, and it does not collapse. What matters is whether new information enters.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Distillation compresses the teacher's weights.”</strong> Nothing is copied from the weights. A new, smaller network is trained to give similar outputs. Shrinking the weights themselves is quantization and pruning, next week.</li>
+    <li><strong>“Raising the temperature makes the teacher less accurate.”</strong> The top answer and the whole ranking stay the same. Only the gaps between the probabilities change.</li>
+    <li><strong>“The student should run at the high temperature too.”</strong> \(T\) is used in the soft loss during training. When the student is used, it goes back to \(T = 1\), or to whatever sampling temperature suits the task.</li>
+    <li><strong>“A student can never beat its teacher.”</strong> In general quality it rarely does. On a narrow task it can, for example when the outputs were filtered by a check the teacher could not perform itself.</li>
+    <li><strong>“Synthetic data always causes collapse.”</strong> Collapse needs a closed loop. Filtered data from a stronger model, mixed with real data, is ordinary practice.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Distillation separates two questions that are easy to confuse: what a small network <em>can represent</em>, and what it <em>can find</em> by training on labels. A student that reaches a level with soft targets which it never reaches alone shows that its size was not the limit. Much of the current work asks which signals carry the most per example: full distributions, selected text, or worked reasoning.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The usual pattern is to launch with a large model behind an interface, collect real requests with permission, and distill the narrow part you need into a small model you can run cheaply. Check the terms of the teacher first. Keep a test set of real, human-checked examples that no model has written, because it is the only thing that can tell you when the pipeline starts talking to itself.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Soft targets tell the student how plausible every option is, so each example teaches more than a hard label does.</li>
+    <li>Temperature makes the small probabilities visible, and the factor \(T^2\) keeps the soft loss at the same strength whatever \(T\) is.</li>
+    <li>When only text is available, the teacher can write the data, and the pipeline around it decides the quality.</li>
+    <li>Seeds give variety, rules and judges remove errors, and deduplication stops favorites from dominating.</li>
+    <li>Training repeatedly on a model's own samples loses rare things first, and a steady share of real data prevents it.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: temperature */
+  (function () {
+    var W = ['mat', 'rug', 'sofa', 'floor', 'moon', 'seven'], Z = { mild: [6, 4.8, 4.1, 3.9, -0.5, -2], sure: [15, 7.5, 6.2, 5.9, 0.5, -2] }, cur = null;
+    VZ.stage('#v-temp', {
+      height: function (w) { return w < 620 ? 400 : 330; },
+      controls: [
+        { type: 'slider', key: 'T', label: 'Temperature T', min: 0.5, max: 20, step: 0.5, value: 1, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'seg', key: 'm', label: 'Teacher', options: [['mild', 'Fairly sure'], ['sure', 'Very confident']] },
+        { type: 'toggle', key: 'hard', label: 'Show the hard label instead' }
+      ],
+      draw: function (ctx, s, st) {
+        var z = Z[st.m], p = st.hard ? [1, 0, 0, 0, 0, 0] : VZ.softmax(z, st.T), nar = s.w < 620, H = 0; p.forEach(function (v) { if (v > 0) H -= v * Math.log(v); });
+        if (!cur) cur = p.slice(); cur = cur.map(function (v, i) { return VZ.follow(v, p[i], s, 10); });
+        VZ.text(ctx, st.hard ? 'Hard label' : 'Teacher probabilities at T = ' + st.T.toFixed(1), 14, 20, { size: 13.5, weight: 600 });
+        var box = nar ? { x: 8, y: 36, w: s.w - 20, h: 210 } : { x: 8, y: 36, w: s.w * 0.62, h: s.h - 52 }, i = 0;
+        VZ.bars(ctx, cur, box, { labels: W.map(function (w, q) { return nar ? w : w + '  z=' + z[q]; }), labelW: nar ? 56 : 116, max: 1, color: function (q) { return q ? C.amber : C.green; }, fmt: function () { var v = p[i++]; return v >= 0.001 || v === 0 ? VZ.fmt(v, 3) : '<.001'; } });
+        var x = nar ? 14 : s.w * 0.62 + 34, y = nar ? 270 : 62, w = s.w - x - 14, ratio = Math.exp((z[4] - z[5]) / st.T);
+        [['Outside the top word', ((1 - p[0]) * 100).toFixed(1) + ' %'], ['“moon” against “seven”', st.hard ? 'no difference' : ratio >= 1.05 ? ratio.toFixed(1) + ' times' : 'about equal'], ['Entropy', H.toFixed(2) + ' of ' + Math.log(6).toFixed(2)]].forEach(function (q, k) {
+          if (nar) { VZ.text(ctx, q[0], x, y + k * 25, { size: 12.5, color: C.dim }); VZ.text(ctx, q[1], x + w, y + k * 25, { size: 13, weight: 700, align: 'right' }); }
+          else { VZ.text(ctx, q[0], x, y + k * 62, { size: 12.5, color: C.dim }); VZ.text(ctx, q[1], x, y + 24 + k * 62, { size: 17, weight: 700 }); }
+        });
+        var top = p[0]; VZ.wrap(ctx, st.hard ? 'One word is right and five are equally wrong.' : top > 0.99 ? 'Practically a hard label: the ranking is hidden.' : 1 - Math.exp(H) / 6 < 0.05 ? 'Nearly uniform: the ranking is drowning.' : 'The ranking of the other words is visible.', x, nar ? y + 72 : y + 190, w, { size: 13, color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: the loss step by step */
+  (function () {
+    var K = ['cat', 'dog', 'fox', 'bus'], zt = [5, 3.5, 2, -3], zs = [2, 0.5, 1.5, 0], y = 0;
+    VZ.stage('#v-loss', {
+      height: function (w) { return w < 620 ? 540 : 400; },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Teacher and student each give four scores. The true class is “cat”.',
+          'Divide both by T and apply softmax. These are the softened distributions the student must match.',
+          'KL divergence: for each class, the teacher’s probability times the difference of the logarithms. Add them up.',
+          'Multiply by T², so that the strength of the soft part does not depend on the temperature.',
+          'The hard part: ordinary cross-entropy of the student at T = 1 with the true label. Mix the two with λ.'] },
+        { type: 'slider', key: 'T', label: 'Temperature T', min: 1, max: 8, step: 0.5, value: 2, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'lam', label: 'λ (soft share)', min: 0, max: 1, step: 0.05, value: 0.7, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, k = VZ.prog(s.stepT, 0.5, 0.05), step = st.step, pt = VZ.softmax(zt, st.T), ps = VZ.softmax(zs, st.T), p1 = VZ.softmax(zs), terms = pt.map(function (p, i) { return p * (Math.log(p) - Math.log(ps[i])); }), kl = VZ.sum(terms), ce = -Math.log(p1[y]), soft = st.T * st.T * kl, L = (1 - st.lam) * ce + st.lam * soft;
+        var lw = nar ? 82 : 150, cw = Math.min(nar ? 58 : 92, (s.w - lw - 24) / 4), x0 = 14 + lw, rh = 34, y0 = 40, rows = [['teacher score', zt, C.blue, 0, 1], ['student score', zs, C.violet, 0, 1], [nar ? 'teacher at T' : 'teacher at T = ' + st.T.toFixed(1), pt, C.blue, 1, 3], [nar ? 'student at T' : 'student at T = ' + st.T.toFixed(1), ps, C.violet, 1, 3], ['KL term', terms, C.rose, 2, 3]];
+        K.forEach(function (c, i) { VZ.text(ctx, c, x0 + i * cw + cw / 2, 22, { size: 13, weight: 600, align: 'center', color: i === y ? C.green : C.ink }); });
+        rows.forEach(function (r, ri) {
+          if (step < r[3]) return; var a = step === r[3] && ri >= 2 ? k : 1, yy = y0 + ri * (rh + 8); VZ.text(ctx, r[0], x0 - 10, yy + rh / 2, { size: 12, color: C.dim, align: 'right', alpha: a });
+          r[1].forEach(function (v, i) { var f = r[4] === 1 ? VZ.mix(C.panel, r[2], 0.25) : ri === 4 ? VZ.div(-v * 3) : VZ.mix(C.panel, r[2], v); if (ri === 4) f = v >= 0 ? VZ.mix(C.panel, C.rose, Math.min(1, v * 2.5)) : VZ.mix(C.panel, C.green, Math.min(1, -v * 2.5)); VZ.rrect(ctx, x0 + i * cw + 2, yy, cw - 4, rh, 6, { fill: f, alpha: a }); VZ.text(ctx, VZ.fmt(v, r[4]), x0 + i * cw + cw / 2, yy + rh / 2, { size: 12, mono: true, align: 'center', color: VZ.on(f), alpha: a }); });
+        });
+        var yy = y0 + 5 * (rh + 8) + 14, W = s.w - 28, lines = [];
+        if (step >= 2) lines.push(['KL = sum of the terms', kl.toFixed(4), C.rose, 2]); if (step >= 3) lines.push(['T² × KL = ' + (st.T * st.T).toFixed(2) + ' × ' + kl.toFixed(4), soft.toFixed(3), C.amber, 3]);
+        if (step >= 4) { lines.push([nar ? 'hard: −log ' + p1[y].toFixed(3) : 'hard part: −log p(cat) at T = 1 = −log ' + p1[y].toFixed(3), ce.toFixed(3), C.green, 4]); lines.push([(1 - st.lam).toFixed(2) + ' × ' + ce.toFixed(3) + ' + ' + st.lam.toFixed(2) + ' × ' + soft.toFixed(3), L.toFixed(3), C.ink, 4]); }
+        lines.forEach(function (l, i) { var a = step === l[3] ? k : 1; VZ.text(ctx, l[0], 14, yy + i * 27, { size: 12.5, color: C.dim, alpha: a }); VZ.text(ctx, l[1], 14 + Math.min(W, 520), yy + i * 27, { size: 14, weight: 700, mono: true, align: 'right', color: l[2], alpha: a }); });
+        if (step === 0) VZ.wrap(ctx, 'The teacher thinks “dog” is a reasonable second choice and “bus” is absurd. The student has not learned that: it puts “fox” second.', 14, y0 + 2 * (rh + 8) + 12, W, { size: 13, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: two students trained live */
+  (function () {
+    var COL = [C.blue, C.amber, C.green], N = 36, HID = 12, G = 26, S, it, grid, tgrid, seed = 5;
+    function tl(x) { return [2.2 * x[0] + 0.8 * Math.sin(2 * x[1]), 2.2 * x[1] - 0.4, -1.7 * (x[0] + x[1])]; }
+    (function () { grid = []; for (var i = 0; i < G; i++) for (var j = 0; j < G; j++) grid.push([-2 + 4 * (j + 0.5) / G, 2 - 4 * (i + 0.5) / G]); tgrid = grid.map(function (g) { return VZ.argmax(tl(g)); }); })();
+    function net() { var r = VZ.rng(77), P = []; for (var i = 0; i < HID * 3 + 3 * (HID + 1); i++) P.push(r.normal() * (i < HID * 3 ? 1.1 : 0.3)); return { P: P, m: P.map(function () { return 0; }), v: P.map(function () { return 0; }) }; }
+    function fwd(P, x, h) { for (var i = 0; i < HID; i++) h[i] = Math.tanh(P[3 * i] * x[0] + P[3 * i + 1] * x[1] + P[3 * i + 2]); var o = [0, 0, 0], b = HID * 3; for (var k = 0; k < 3; k++) { var s = P[b + k * (HID + 1) + HID]; for (i = 0; i < HID; i++) s += P[b + k * (HID + 1) + i] * h[i]; o[k] = s; } return o; }
+    function reset() {
+      var r = VZ.rng(seed * 131 + 7), X = VZ.range(N).map(function () { return [r() * 4 - 2, r() * 4 - 2]; }), soft = X.map(function (x) { return VZ.softmax(tl(x)); }), lab = soft.map(function (p) { return VZ.sample(p, r()); });
+      S = { X: X, lab: lab, T: [lab.map(function (l) { return [0, 1, 2].map(function (k) { return k === l ? 1 : 0; }); }), soft], nets: [net(), net()], map: [null, null], acc: [0, 0], best: 0 }; it = 0; maps();
+    }
+    function step1(q, t) { /* one full-batch Adam step on cross-entropy with the given targets (temperature 1) */
+      var P = q.P, g = P.map(function () { return 0; }), h = [], b = HID * 3;
+      S.X.forEach(function (x, n) { var p = VZ.softmax(fwd(P, x, h)); for (var k = 0; k < 3; k++) { var d = (p[k] - t[n][k]) / N; for (var i = 0; i < HID; i++) { g[b + k * (HID + 1) + i] += d * h[i]; var dh = d * P[b + k * (HID + 1) + i] * (1 - h[i] * h[i]); g[3 * i] += dh * x[0]; g[3 * i + 1] += dh * x[1]; g[3 * i + 2] += dh; } g[b + k * (HID + 1) + HID] += d; } });
+      for (var j = 0; j < P.length; j++) { q.m[j] = 0.9 * q.m[j] + 0.1 * g[j]; q.v[j] = 0.999 * q.v[j] + 0.001 * g[j] * g[j]; P[j] -= 0.02 * (q.m[j] / (1 - Math.pow(0.9, it + 1))) / (Math.sqrt(q.v[j] / (1 - Math.pow(0.999, it + 1))) + 1e-8); }
+    }
+    function maps() { S.nets.forEach(function (q, n) { var h = [], ok = 0; S.map[n] = grid.map(function (g, i) { var c = VZ.argmax(fwd(q.P, g, h)); if (c === tgrid[i]) ok++; return c; }); S.acc[n] = ok / grid.length; }); S.best = Math.max(S.best, S.acc[0]); }
+    function train(k) { for (var i = 0; i < k; i++) { S.nets.forEach(function (q, n) { step1(q, S.T[n]); }); it++; } maps(); }
+    VZ.stage('#v-train', {
+      height: function (w) { return w < 620 ? 700 : 440; }, animate: true, init: reset,
+      controls: [{ type: 'button', label: 'Train 100 steps', onClick: function () { if (it < 3000) train(100); } }, { type: 'button', label: 'Restart', onClick: reset }, { type: 'button', label: 'New points', onClick: function () { seed++; reset(); } }],
+      tick: function () { if (it < 3000) train(4); },
+      draw: function (ctx, s) {
+        var nar = s.w < 620, size = nar ? Math.min(s.w - 60, 290) : Math.min(s.h - 96, (s.w - 70) / 2), xs = nar ? [(s.w - size) / 2, (s.w - size) / 2] : [(s.w - 2 * size - 40) / 2, (s.w - 2 * size - 40) / 2 + size + 40], ys = nar ? [50, 50 + size + 54] : [56, 56];
+        ['Hard labels', 'Teacher probabilities'].forEach(function (t, n) {
+          var x0 = xs[n], y0 = ys[n], c = size / G; VZ.text(ctx, t, x0, y0 - 26, { size: 13, weight: 600 }); VZ.text(ctx, 'agrees with the teacher: ' + (S.acc[n] * 100).toFixed(1) + '%', x0, y0 - 9, { size: 12.5, color: n ? C.green : C.rose });
+          for (var i = 0; i < G * G; i++) { ctx.fillStyle = VZ.mix(C.bg, COL[S.map[n][i]], 0.36); ctx.fillRect(x0 + (i % G) * c, y0 + Math.floor(i / G) * c, c + 0.5, c + 0.5); }
+          for (i = 0; i < G; i++) for (var j = 0; j < G; j++) { var q = i * G + j; if (j < G - 1 && tgrid[q] !== tgrid[q + 1]) VZ.line(ctx, x0 + (j + 1) * c, y0 + i * c, x0 + (j + 1) * c, y0 + (i + 1) * c, { color: C.white, width: 1.5 }); if (i < G - 1 && tgrid[q] !== tgrid[q + G]) VZ.line(ctx, x0 + j * c, y0 + (i + 1) * c, x0 + (j + 1) * c, y0 + (i + 1) * c, { color: C.white, width: 1.5 }); }
+          S.X.forEach(function (x, m) { var X = x0 + (x[0] + 2) / 4 * size, Y = y0 + (2 - x[1]) / 4 * size; if (n === 0) VZ.circle(ctx, X, Y, 5, { fill: COL[S.lab[m]], stroke: C.bg, width: 1.5 }); else { var a = -Math.PI / 2; VZ.circle(ctx, X, Y, 6.5, { fill: C.bg }); S.T[1][m].forEach(function (p, k) { if (p < 0.005) return; ctx.beginPath(); ctx.moveTo(X, Y); ctx.arc(X, Y, 5.5, a, a + p * Math.PI * 2); ctx.closePath(); ctx.fillStyle = COL[k]; ctx.fill(); a += p * Math.PI * 2; }); } });
+        });
+        VZ.text(ctx, 'step ' + it + (it >= 3000 ? '  (finished)' : '') + '.  Best so far with hard labels: ' + (S.best * 100).toFixed(1) + '%', 14, s.h - 14, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: funnel */
+  (function () {
+    var N = 600, TOP = 24, r = VZ.rng(12), pop = VZ.range(TOP).map(function (i) { return 1 / (i + 1); }), zz = VZ.sum(pop), tp = pop.map(function (v) { return v / zz; }), ex = VZ.range(N).map(function () {
+      var t = VZ.sample(tp, r()), ok = r() < 0.72 - 0.012 * t, bad = r() < (ok ? 0.03 : 0.22), j = VZ.sigmoid((ok ? 1.1 : -0.7) - 0.05 * t + 0.9 * r.normal() + 0.3); return { t: t, ok: ok, bad: bad, j: j, u: r() };
+    });
+    function stat(a) { var c = VZ.range(TOP).map(function () { return 0; }); a.forEach(function (e) { c[e.t]++; }); return { n: a.length, ok: a.length ? a.filter(function (e) { return e.ok; }).length / a.length : 0, cov: c.filter(Boolean).length, top3: a.length ? (c[0] + c[1] + c[2]) / a.length : 0, c: c }; }
+    VZ.stage('#v-funnel', {
+      height: function (w) { return w < 620 ? 520 : 400; },
+      controls: [
+        { type: 'toggle', key: 'rule', label: 'Rule filter', value: true },
+        { type: 'slider', key: 'th', label: 'Judge threshold', min: 0, max: 0.95, step: 0.05, value: 0.5, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'cap', label: 'Examples kept per topic', min: 5, max: 200, step: 5, value: 200, fmt: function (v) { return v >= 200 ? 'no limit' : 'at most ' + v; } }
+      ],
+      draw: function (ctx, s, st) {
+        var a0 = ex, a1 = a0.filter(function (e) { return !st.rule || !e.bad; }), a2 = a1.filter(function (e) { return e.j >= st.th; }), seen = {}, a3 = a2.filter(function (e) { seen[e.t] = (seen[e.t] || 0) + 1; return st.cap >= 200 || seen[e.t] <= st.cap; });
+        var S = [a0, a1, a2, a3].map(stat), nar = s.w < 620, NM = ['generated', 'after the rule', 'after the judge', 'after deduplication'], W = nar ? s.w - 28 : s.w * 0.52, cx = 14 + W / 2;
+        VZ.legend(ctx, [{ label: 'correct', color: C.green }, { label: 'wrong', color: C.rose }], 14, 18);
+        S.forEach(function (q, i) { var y = 40 + i * 58, w = Math.max(2, q.n / N * W), g = w * q.ok; VZ.text(ctx, NM[i] + ':  ' + q.n, cx, y + 7, { size: 12.5, align: 'center', color: C.dim }); VZ.rrect(ctx, cx - w / 2, y + 17, w, 28, 5, { fill: C.rose }); if (g > 1) VZ.rrect(ctx, cx - w / 2, y + 17, g, 28, 5, { fill: C.green }); });
+        var x = nar ? 14 : 14 + W + 36, y = nar ? 294 : 40, w = s.w - x - 14, f = S[3];
+        [['Correct', Math.round(S[0].ok * 100) + '% → ' + Math.round(f.ok * 100) + '%', C.green], ['Topics covered, of ' + TOP, S[0].cov + ' → ' + f.cov, f.cov < 18 ? C.rose : C.green], ['Share of the 3 biggest topics', Math.round(S[0].top3 * 100) + '% → ' + Math.round(f.top3 * 100) + '%', C.ink]].forEach(function (q, i) { VZ.text(ctx, q[0], x, y + 10 + i * 25, { size: 12.5, color: C.dim }); VZ.text(ctx, q[1], x + w, y + 10 + i * 25, { size: 13, weight: 700, align: 'right', color: q[2] }); });
+        var by = y + 96, bh = s.h - by - 26, m = Math.max(1, VZ.max(S[0].c)), bw = w / TOP;
+        VZ.text(ctx, 'Examples per topic, common to rare', x, by - 4, { size: 12.5, weight: 600 });
+        for (var i = 0; i < TOP; i++) { var h0 = S[0].c[i] / m * (bh - 14), h1 = f.c[i] / m * (bh - 14); VZ.rrect(ctx, x + i * bw + 1, by + bh - h0, bw - 2, h0, 1, { stroke: C.faint, width: 1 }); if (h1 > 0) VZ.rrect(ctx, x + i * bw + 1, by + bh - h1, bw - 2, h1, 1, { fill: C.amber }); }
+        VZ.line(ctx, x, by + bh, x + w, by + bh, { color: C.axis }); VZ.text(ctx, 'outline: generated,  filled: kept', x, by + bh + 14, { size: 11.5, color: C.dim });
+        if (!nar) VZ.wrap(ctx, 'The last filter here is a cap per topic, a simple stand-in for removing near-duplicates.', 14, 40 + 4 * 58 + 22, W, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: collapse */
+  (function () {
+    var K = 40, g0 = 0, real = VZ.range(K).map(function (i) { return 1 / (i + 1); }), z = VZ.sum(real), p, r, hist, ent, acc; real = real.map(function (v) { return v / z; });
+    function H(q) { var h = 0; q.forEach(function (v) { if (v > 0) h -= v * Math.log(v) / Math.LN2; }); return h; }
+    function reset() { p = real.slice(); r = VZ.rng(3); hist = [K]; ent = [H(p)]; acc = 0; g0 = 0; }
+    reset();
+    function cum(q) { var c = 0; return q.map(function (v) { c += v; return c; }); }
+    function gen(st) {
+      var n = Math.round(Math.pow(10, st.n)), c = VZ.range(K).map(function () { return 0; }), nr = Math.round(n * st.mix), A = cum(p), B = cum(real);
+      for (var i = 0; i < n; i++) { var Q = i < nr ? B : A, u = r() * Q[K - 1], lo = 0, hi = K - 1; while (lo < hi) { var m = (lo + hi) >> 1; if (Q[m] > u) hi = m; else lo = m + 1; } c[lo]++; }
+      p = c.map(function (v) { return v / n; }); hist.push(p.filter(function (v) { return v > 0; }).length); ent.push(H(p)); if (hist.length > 151) { hist.shift(); ent.shift(); g0++; }
+    }
+    VZ.stage('#v-collapse', {
+      height: function (w) { return w < 620 ? 500 : 420; }, animate: true,
+      controls: [
+        { type: 'slider', key: 'n', label: 'Words sampled per generation', min: 1.5, max: 4, step: 0.25, value: 2, fmt: function (v) { return String(Math.round(Math.pow(10, v))); } },
+        { type: 'slider', key: 'mix', label: 'Share of real data', min: 0, max: 0.5, step: 0.05, value: 0, fmt: function (v) { return Math.round(v * 100) + ' %'; } },
+        { type: 'button', label: 'One generation', onClick: function (st) { gen(st); } }, { type: 'button', label: 'Restart', onClick: reset }
+      ],
+      tick: function (s, st) { acc += s.dt * 5; if (acc > 1) { acc = 0; gen(st); } },
+      draw: function (ctx, s) {
+        var h1 = s.h * 0.46, x = 14, w = s.w - 28, bw = w / K, m = Math.max(0.25, VZ.max(p)), base = 40 + h1 - 24, G = hist.length - 1, now = g0 + G, nar = s.w < 620;
+        VZ.text(ctx, 'Generation ' + now + ':  ' + hist[G] + ' of ' + K + ' words alive' + (nar ? '' : ',  entropy ' + ent[G].toFixed(2) + ' bits (at the start ' + H(real).toFixed(2) + ')'), 14, 18, { size: 13, weight: 600 });
+        for (var i = 0; i < K; i++) { var h = p[i] / m * (h1 - 30), h0 = real[i] / m * (h1 - 30); if (h > 0) VZ.rrect(ctx, x + i * bw + 1, base - Math.max(1.5, h), bw - 2, Math.max(1.5, h), 1, { fill: C.amber }); VZ.rrect(ctx, x + i * bw + 1, base - h0, bw - 2, h0, 1, { stroke: C.blue, width: 1.2 }); if (!p[i]) VZ.text(ctx, '×', x + i * bw + bw / 2, base + 8, { size: 11, color: C.rose, align: 'center' }); }
+        VZ.line(ctx, x, base, x + w, base, { color: C.axis }); VZ.text(ctx, 'common words', x, base + 22, { size: 11.5, color: C.dim }); VZ.text(ctx, 'rare words   (× = lost)', x + w, base + 22, { size: 11.5, color: C.dim, align: 'right' });
+        var y = base + 40, P = VZ.plot(ctx, { x: 4, y: y, w: s.w - 8, h: s.h - y - 4 }, { xmin: g0, xmax: Math.max(40, now), ymin: 0, ymax: K + 2, xlabel: 'generation', ylabel: 'words alive' });
+        VZ.curve(ctx, P, hist.map(function (_, i) { return g0 + i; }), hist, { color: C.amber }); VZ.circle(ctx, P.X(now), P.Y(hist[G]), 4.5, { fill: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'For a photo of a wolf, the teacher gives wolf 0.90, husky 0.09, teapot 0.0001. What does a student learn from this row that the label “wolf” cannot teach it?',
+      options: ['That the photo might be mislabeled', 'That wolves look much more like huskies than like teapots', 'That the teacher is wrong 10 percent of the time', 'Nothing, since the top class is the same'],
+      answer: 1, why: 'The probabilities of the other classes describe how similar the classes are. A hard label treats husky and teapot as equally wrong. See “What a label leaves out”.' },
+    { q: 'You raise the distillation temperature from 2 to 4 and forget the factor \\(T^2\\) in the loss. What happens to the balance between the soft and the hard part?',
+      options: ['It does not change', 'The soft part becomes about 4 times stronger', 'The soft part’s gradients shrink to about a quarter, so the hard labels dominate more', 'The hard part disappears'],
+      answer: 2, why: 'The soft gradients scale roughly as \\(1/T^2\\). From 2 to 4 that is a factor of 4 smaller. Multiplying by \\(T^2\\) cancels it. See “Where does T² come from?”.' },
+    { q: 'After a strict judge filter, your synthetic set has 98 percent correct examples in place of 85. The student trained on it does worse on real requests. What is the most likely reason?',
+      options: ['The filter removed unusual topics and hard examples, so the set no longer covers real requests', 'Correct examples are harder to learn from', 'The judge should have used a higher temperature', 'Students always do worse with less data, whatever its quality'],
+      answer: 0, why: 'Judges tend to prefer typical text, and the rare cases go first. Compare coverage before and after each filter. Less data is not worse by itself: the notebook’s best student used a tenth of the lines. See “Distilling through text”.' },
+    { q: 'A word makes up 1 in 1,000 words of a model’s output. You sample 1,000 words to train the next model. Roughly what is the chance that the word is lost for good?',
+      options: ['0.1 percent', '50 percent', 'Almost certain', '37 percent'],
+      answer: 3, why: '\\((1 - 1/1000)^{1000} \\approx e^{-1} \\approx 0.37\\). If it is not sampled, the next model gives it probability zero, and no later generation can bring it back without outside data. See “Model collapse”.' },
+    { q: 'Which plan carries the greatest risk of model collapse?',
+      options: ['Fine-tuning a small model once on filtered output of a larger one', 'Retraining a model each month only on text that it wrote the month before', 'Adding synthetic examples to a large set of human-written ones', 'Distilling a teacher’s probabilities on real text'],
+      answer: 1, why: 'Collapse needs a closed loop in which each generation sees only the last one’s output. The other three bring in information from outside: a stronger teacher, or real text. See “Model collapse”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

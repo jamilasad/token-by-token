@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 25 · Compute and scaling laws · Token by Token</title>
+<meta name="description" content="Work out the memory, operations, time and cost of a training run before it starts, train across several GPUs, and use scaling laws to decide how large a model a budget deserves.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w25">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Compute and scaling laws</h1>
+  <p class="lede">A large training run is paid for once, and there is rarely money for a second try. So the people who run them calculate first. This week you learn the arithmetic: how much memory a model needs, how many operations a run takes, what that costs, and how large the model should be in the first place.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You have clean data (week 23) and a training recipe (week 24). The recipe works at any size. So which size should you choose, how long will it take, and does it fit on the hardware you can get? These questions have surprisingly good answers on the back of an envelope.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Estimate the memory needed to run a model and to train it, and name the parts.</li>
+    <li>Estimate the operations in a training run and turn them into GPU-hours and money.</li>
+    <li>Explain how several GPUs train one model together, and why their copies stay identical.</li>
+    <li>Fit a power law to losses, and say when not to trust it.</li>
+    <li>Decide how to split a fixed budget between a larger model and more tokens.</li>
+  </ul>
+</section>
+
+<section id="memory">
+  <h2>Memory: count the bytes</h2>
+  <p>Start with a model that only has to <em>run</em>. Each parameter is one number, and a number in a 16-bit format takes 2 bytes. A model with 7 billion parameters therefore needs \(7 \times 10^9 \times 2 = 14\) billion bytes, or 14 GB. In 32-bit it would be 28 GB.</p>
+  <p>Training needs more, because four things must be in memory at the same time:</p>
+  <table>
+    <thead><tr><th>What</th><th>Numbers</th><th>Bytes per parameter in 32-bit</th></tr></thead>
+    <tbody>
+      <tr><td>Weights</td><td>1 per parameter</td><td>4</td></tr>
+      <tr><td>Gradients</td><td>1 per parameter</td><td>4</td></tr>
+      <tr><td>Optimizer state: the two running averages of AdamW</td><td>2 per parameter</td><td>8</td></tr>
+      <tr><td>Activations saved for the backward pass</td><td>depends on the batch</td><td>not per parameter</td></tr>
+    </tbody>
+  </table>
+  <p>The first three add up to <strong>16 bytes per parameter</strong>. Our 7-billion model needs 112 GB before it has read one token, which is more than most single GPUs have.</p>
+  <p><span class="term">Activations</span> are the intermediate results of the forward pass. Backpropagation needs them again (week 8), so they wait in memory until the backward pass reaches their layer. Their size grows with the batch. For the standard block it is roughly 16 numbers for every token, layer and unit of width: \(16 \times L \times d\) per token. You measure that factor in the notebook. For GPT-2 small, with \(L = 12\) and \(d = 768\), one sequence of 1,024 tokens takes about 150 million numbers, or 300 MB in 16-bit. If memory runs out, a smaller micro-batch with gradient accumulation (week 24) shrinks this part. So does <span class="term">activation checkpointing</span>, which stores only some activations and computes the others again when needed.</p>
+</section>
+
+<section id="flops">
+  <h2>Operations: the rule of six</h2>
+  <p>A <span class="term">FLOP</span> is one floating-point operation, a single addition or multiplication. Nearly all the work in a transformer is matrix multiplication, and this makes counting manageable.</p>
+  <ol>
+    <li>Applying a matrix with \(P\) weights to one token takes \(P\) multiplications and about \(P\) additions: \(2P\) FLOPs. Summed over all the matrices of the model, the forward pass costs about \(2P\) per token, with \(P\) now the number of parameters.</li>
+    <li>The backward pass computes gradients for the weights and for the inputs of every layer. Each costs as much as the forward pass, so together \(4P\).</li>
+    <li>In total, training on \(N\) tokens costs about</li>
+  </ol>
+  <div class="math-block">\[ C \approx 6 \, P \, N. \]</div>
+  <p>This is the standard approximation. It leaves out the attention scores, whose cost grows with the context length, and it is close when the context is not very long. For GPT-2 small on 10 billion tokens: \(6 \times 1.24 \times 10^8 \times 10^{10} \approx 7.5 \times 10^{18}\) FLOPs.</p>
+  <p>To turn operations into time, divide by speed. Data sheets state a peak speed. Real training code reaches only a part of it, because of memory traffic, communication and waiting for data. That fraction is called <span class="term">utilization</span>, and between a third and a half is a sensible planning value. Speed after this correction is the <em>sustained</em> speed. To turn time into money, multiply GPU-hours by a price.</p>
+
+  <figure class="viz" id="v-calc">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Training budget calculator.</strong> Set the size of the model, the number of training tokens and the hardware. Memory is split into its parts and compared with one GPU of the chosen size. The sustained speed, the memory size and the price per hour are example values for you to replace. The activation estimate assumes 16-bit activations and a model whose width is 64 times its number of layers.</figcaption>
+  </figure>
+
+  <p>Set 7 billion parameters and look at the memory bar: the optimizer alone outgrows the weights. Now move the number of GPUs. The days fall and the cost stays the same, because in this idealized calculation you rent the same number of GPU-hours either way. In reality more GPUs lose a little to communication, which is the next topic.</p>
+<pre><code class="language-python">def plan(P, N, sustained, gpus, price):
+    flops = 6 * P * N
+    gpu_hours = flops / sustained / 3600
+    return gpu_hours / gpus / 24, gpu_hours * price      # days, money
+
+plan(P=7e9, N=1e12, sustained=1.5e14, gpus=512, price=2.0)
+# about 6.3 days and 156,000, with these example values</code></pre>
+</section>
+
+<section id="parallel">
+  <h2>Many GPUs, one model</h2>
+  <p>The most common way to use several GPUs is <span class="term">data-parallel training</span>. Every GPU, called a <span class="term">worker</span>, holds a complete copy of the model, a <span class="term">replica</span>. Each step then goes like this: split the batch, let every worker compute gradients on its part, average the gradients over all workers, and let every worker apply the same update.</p>
+
+  <figure class="viz" id="v-ddp">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One data-parallel step.</strong> Sixteen examples are shared out over the workers. The model has three weights, drawn as colored cells, and the gradients below them are really computed from a small linear regression. The bottom row computes the same gradient on one machine with all sixteen examples, for comparison. Choose the number of workers and step through.</figcaption>
+  </figure>
+
+  <p>Why does averaging give the right answer? The loss is a mean over examples, and the gradient of a mean is the mean of the gradients. With equal shares, the average of the workers’ averages is the average over the whole batch. It is the same fact that made gradient accumulation exact last week, spread over space where accumulation was spread over time.</p>
+  <p>The replicas start equal and apply equal updates, so they stay equal. Only gradients ever travel over the network. The operation that leaves every worker with the average is called <span class="term">all-reduce</span>. Done well, each worker sends less than twice the size of the gradient, however many workers there are. You write such an algorithm in the practice notebook.</p>
+  <p>With 8 workers and 32 sequences each, the <span class="term">effective batch size</span> is 256. Usually the micro-batch per GPU stays fixed and the effective batch grows with the number of workers. Two limits appear. Communication takes a share of each step. And beyond some batch size the gradient is already so accurate that extra examples add little, so more GPUs bring less.</p>
+  <p>Data parallelism assumes that the model fits on one GPU. If it does not, the model itself is cut up: each matrix is split between GPUs (<span class="term">tensor parallelism</span>), or different layers live on different GPUs (<span class="term">pipeline parallelism</span>), or the optimizer state is shared out. Large runs combine all of these.</p>
+</section>
+
+<section id="power">
+  <h2>Loss falls along a curve you can predict</h2>
+  <p>Train the same architecture at several sizes, each with enough data, and plot the final loss. In 2020 Kaplan and colleagues at OpenAI reported that over many orders of magnitude the loss of language models falls as a <span class="term">power law</span> in the number of parameters, in the amount of data, and in the compute. A power law has the form</p>
+  <div class="math-block">\[ L(x) = E + a\,x^{-b}, \]</div>
+  <p>where \(x\) is the size, the data or the compute, \(b\) says how fast loss falls, and \(E\) is a floor. The floor exists because text is not fully predictable: even a perfect model cannot know which word a writer will choose. (Some studies fit without \(E\), which works only while the loss is far above it.)</p>
+  <p>Take the logarithm of \(L - E\):</p>
+  <div class="math-block">\[ \log(L - E) = \log a - b \log x. \]</div>
+  <p>That is a straight line in \(\log x\), with slope \(-b\). So a power law is a straight line on <span class="term">log-log axes</span>, where each step to the right multiplies \(x\) by the same factor. A slope of \(b = 0.1\) sounds harmless. It means that to halve \(L - E\) you must multiply \(x\) by \(2^{1/0.1} = 1024\).</p>
+
+  <figure class="viz" id="v-power">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Fit a power law, then extrapolate.</strong> The dots are synthetic measurements, generated from a known curve with a floor of 2.0 plus noise. Drag a dot up or down, or choose one and move it with the slider. The blue line is a straight-line fit through the measured dots on log-log axes. The dashed green curve is the truth, which you would not know in real life. The number shows how wrong the fit is at the far right.</figcaption>
+  </figure>
+
+  <p>Look at the fitted range first: the line passes neatly through the dots. Then look to the right, where the fit goes through the floor and promises a loss that no model can reach. Now turn on “Subtract the floor” and the line follows the truth. Then raise the noise. Small errors in the dots become large errors a thousand times further out. This is the danger of <span class="term">extrapolation</span>, predicting outside the range you measured. Use scaling fits to plan the next step, up to perhaps ten times beyond your data, and measure again.</p>
+</section>
+
+<section id="optimal">
+  <h2>How large should the model be?</h2>
+  <p>Now put cost and loss together. A budget \(C\) fixes the product \(6PN\). You can spend it on a large model that reads little or on a small model that reads a lot. Write the loss as a floor, plus a term that falls with model size, plus a term that falls with data:</p>
+  <div class="math-block">\[ L(P, N) = E + \frac{A}{P^{\alpha}} + \frac{B}{N^{\beta}}, \qquad N = \frac{C}{6P}. \]</div>
+  <p>Too small a model, and the first term dominates. Too large, and there is no budget left for tokens, so the second term does. The best size lies between.</p>
+
+  <figure class="viz" id="v-frontier">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One budget, every way to spend it.</strong> The curve shows the loss for each model size when the rest of the budget goes to tokens. The two thin curves are the model-size term and the data term, each drawn on top of the floor. The formula is illustrative: E = 1.8, A = 300, B = 737 and both exponents 0.3. We chose these constants so that the best ratio is about 20 tokens per parameter. They are not measurements.</figcaption>
+  </figure>
+
+  <p>Move the budget. The minimum slides to the right and down, and the ratio at the minimum stays put: a budget 100 times larger should buy a model 10 times larger <em>and</em> 10 times more tokens. Then move your own size away from the best one. Within a factor of two the loss barely changes. The curve is flat at the bottom, so being roughly right is enough.</p>
+  <p>Hoffmann and colleagues at DeepMind carried out this study in 2022 by training hundreds of transformers on text. They found that, for a fixed compute budget, parameters and tokens should grow in about equal proportion, at around twenty tokens per parameter. They tested the result by training a model of 70 billion parameters on 1.4 trillion tokens. It did better than an earlier model of 280 billion parameters that had used a similar amount of compute and about 300 billion tokens. Many large models of the time had been too big for the data they were given.</p>
+  <p>Report this result with care. It is an empirical finding for one family of architectures, data and training recipes, not a law of nature. It also optimizes only the cost of <em>training</em>. A model that will answer many requests is often made smaller than this optimum and trained on more tokens, since every answer costs operations in proportion to its size.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“If a model fits on my GPU for generating text, I can train it there.”</strong> Training in 32-bit takes 16 bytes per parameter plus activations. Running takes 2 in 16-bit. That is a factor of eight or more.</li>
+    <li><strong>“FLOPs and FLOP/s are the same.”</strong> FLOPs are an amount of work, like kilometers. FLOP/s is a speed, like kilometers per hour. Divide the first by the second to get seconds.</li>
+    <li><strong>“Eight GPUs train eight times faster.”</strong> They process almost eight times as many tokens per second. The learning is eight times faster only if the larger batch is as useful per example as the small one.</li>
+    <li><strong>“Replicas send each other their weights.”</strong> They average gradients. The weights stay equal because equal copies apply equal updates.</li>
+    <li><strong>“Scaling laws say that ability grows smoothly.”</strong> They describe the loss. A particular skill, scored as right or wrong, can stay flat for a long time and then rise. Week 27 is about measuring that.</li>
+    <li><strong>“Twenty tokens per parameter is a rule for my project.”</strong> It answers one question: how to get the lowest loss from a fixed training budget when text is unlimited. With little data or heavy use, the answer is different.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>A scaling law turns one expensive question (is the big model worth it?) into several cheap ones. Compare two methods at a <em>range</em> of small sizes, not at one. If the lines have different slopes, the winner at small scale may lose at large scale. When you read such a study, look for how the floor was estimated, whether hyperparameters were tuned at each size, and how far the headline claim lies beyond the last measured point.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The arithmetic on this page decides projects before any code is written. Four numbers fit on an index card: 2 bytes per parameter to run, 16 to train, \(6PN\) operations, and your provider’s price per GPU-hour. With them you can tell in a meeting whether a plan is off by a factor of ten. It usually ends with the conclusion that you should not pretrain at all, but fine-tune an existing model (weeks 28 to 31), at a tiny fraction of the cost.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Running a model takes 2 bytes per parameter in 16-bit. Training with AdamW in 32-bit takes 16, plus activations that grow with the batch.</li>
+    <li>Training costs about \(6PN\) operations, and dividing by the sustained speed gives time and money.</li>
+    <li>In data-parallel training, identical replicas average their gradients and therefore stay identical.</li>
+    <li>Loss above its floor falls roughly as a power of size, data and compute: a straight line on log-log axes, which is safe only near the data.</li>
+    <li>For a fixed budget there is a best model size. In the 2022 study it was near twenty tokens per parameter.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  function big(n) { var u = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'k']]; for (var i = 0; i < u.length; i++) if (n >= u[i][0] * 0.9995) { var v = n / u[i][0]; return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(0) : v.toFixed(1).replace('.0', '')) + u[i][1]; } return n >= 10 ? n.toFixed(0) : n.toFixed(1); }
+  function sci(n) { var e = Math.floor(Math.log(n) / Math.LN10 + 1e-9); return (n / Math.pow(10, e)).toFixed(1) + ' × 10^' + e; }
+  function pow10(v) { return Math.pow(10, v); }
+
+  /* ---------------------------------------------------------------- figure 1: calculator */
+  (function () {
+    VZ.stage('#v-calc', {
+      height: function (w) { return w < 620 ? 560 : 400; },
+      controls: [
+        { type: 'slider', key: 'p', label: 'Parameters', min: 7, max: 12, step: 0.01, value: Math.log(7e9) / Math.LN10, fmt: function (v) { return big(pow10(v)); } },
+        { type: 'slider', key: 'n', label: 'Training tokens', min: 9, max: 14, step: 0.05, value: 12, fmt: function (v) { return big(pow10(v)); } },
+        { type: 'slider', key: 'mb', label: 'Tokens per micro-batch', min: 10, max: 16, step: 1, value: 13, fmt: function (v) { return String(Math.pow(2, v)); } },
+        { type: 'slider', key: 'speed', label: 'Sustained TFLOP/s per GPU', min: 20, max: 1000, step: 10, value: 150 },
+        { type: 'slider', key: 'g', label: 'GPUs', min: 0, max: 14, step: 1, value: 9, fmt: function (v) { return String(Math.pow(2, v)); } },
+        { type: 'slider', key: 'price', label: 'Example price per GPU-hour', min: 0.5, max: 10, step: 0.5, value: 2, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'seg', key: 'mem', label: 'GPU memory', value: 80, options: [[24, '24 GB'], [80, '80 GB'], [192, '192 GB']] }],
+      draw: function (ctx, s, st) {
+        var P = pow10(st.p), N = pow10(st.n), G = Math.pow(2, st.g), L = Math.max(1, Math.round(Math.pow(P / 49152, 1 / 3))), act = 16 * L * 64 * L * Math.pow(2, st.mb) * 2 / 1e9, w = 4 * P / 1e9;
+        var parts = [['weights', w, C.amber], ['gradients', w, C.rose], ['optimizer', 2 * w, C.violet], ['activations', act, C.teal]], tot = VZ.sum(parts.map(function (q) { return q[1]; }));
+        var nar = s.w < 620, x0 = 14, W = s.w - 28, mx = Math.max(tot, st.mem) * 1.04, gb = function (v) { return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + ' GB'; };
+        VZ.text(ctx, 'Memory to train: ' + gb(tot), x0, 20, { size: 15, weight: 700 });
+        if (!nar) VZ.text(ctx, 'to run it in 16-bit: ' + gb(2 * P / 1e9), s.w - 14, 20, { size: 13, color: C.dim, align: 'right' });
+        VZ.rrect(ctx, x0, 40, W, 34, 5, { fill: C.panel }); var x = x0; parts.forEach(function (q) { var ww = q[1] / mx * W; if (ww > 0.6) VZ.rrect(ctx, x, 40, Math.max(1, ww - 1.5), 34, 4, { fill: q[2] }); x += ww; });
+        var gx = x0 + st.mem / mx * W; VZ.line(ctx, gx, 34, gx, 84, { color: C.white, width: 2 }); VZ.text(ctx, 'one GPU: ' + st.mem + ' GB', VZ.clamp(gx, x0 + 58, s.w - 72), 94, { size: 12, align: 'center' });
+        parts.forEach(function (q, i) { var xx = nar ? x0 + (i % 2) * W / 2 : x0 + i * W / 4, yy = 120 + (nar ? Math.floor(i / 2) * 42 : 0); VZ.rrect(ctx, xx, yy - 5, 10, 10, 3, { fill: q[2] }); VZ.text(ctx, q[0], xx + 16, yy, { size: 12.5, color: C.dim }); VZ.text(ctx, gb(q[1]), xx + 16, yy + 18, { size: 13, mono: true, weight: 600 }); });
+        var y = nar ? 212 : 168, fits = tot <= st.mem; VZ.wrap(ctx, fits ? 'Fits on one GPU, so plain data parallelism works.' : 'Does not fit on one GPU: at least ' + Math.ceil(tot / st.mem) + ' are needed to hold it, so the model or its optimizer state must be split.', x0, y - 6, W, { size: 12.5, weight: 600, color: fits ? C.green : C.rose });
+        var F = 6 * P * N, hrs = F / (st.speed * 1e12) / 3600, days = hrs / G / 24, cards = [
+          ['Operations', sci(F) + ' FLOPs', '6 × ' + big(P) + ' × ' + big(N)], ['GPU-hours', big(hrs), 'at ' + st.speed + ' trillion per second'],
+          ['Time on ' + G + (G > 1 ? ' GPUs' : ' GPU'), days >= 730 ? big(days / 365) + ' years' : days >= 1 ? days.toFixed(1) + ' days' : (days * 24).toFixed(1) + ' hours', 'if scaling were perfect'], ['Cost', big(hrs * st.price) + ' at the example price', 'tokens per parameter: ' + (N / P >= 10 ? (N / P).toFixed(0) : (N / P).toFixed(1))]];
+        var cy = nar ? 256 : 200, cwid = nar ? W : (W - 12) / 2, chh = nar ? 68 : 86;
+        cards.forEach(function (c, i) { var xx = nar ? x0 : x0 + (i % 2) * (cwid + 12), yy = cy + (nar ? i : Math.floor(i / 2)) * (chh + 8); VZ.rrect(ctx, xx, yy, cwid, chh, 8, { fill: C.panel }); VZ.text(ctx, c[0], xx + 14, yy + 16, { size: 12, color: C.dim }); VZ.text(ctx, c[1], xx + 14, yy + (nar ? 36 : 42), { size: nar ? 16 : 19, weight: 700, color: C.amber }); VZ.text(ctx, c[2], xx + 14, yy + chh - (nar ? 13 : 17), { size: 11.5, color: C.dim, mono: true }); });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: data parallel */
+  (function () {
+    var N = 16, r = VZ.rng(8), X = [], Y = [], w0 = [0.6, -0.4, 0.2], LR = 0.4;
+    for (var i = 0; i < N; i++) { var x = [r.normal(), r.normal(), r.normal()]; X.push(x); Y.push(1.0 * x[0] + 0.7 * x[1] - 0.8 * x[2] + 0.5 * r.normal()); }
+    function grad(idx) { var g = [0, 0, 0]; idx.forEach(function (i) { var e = VZ.dot(w0, X[i]) - Y[i]; for (var k = 0; k < 3; k++) g[k] += e * X[i][k] / idx.length; }); return g; }
+    var full = grad(VZ.range(N)), after = w0.map(function (v, k) { return v - LR * full[k]; });
+    VZ.stage('#v-ddp', {
+      height: function (w) { return w < 620 ? 470 : 430; },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Every worker holds an identical copy of the weights.',
+          'The batch of sixteen examples is dealt out in equal shares.',
+          'Each worker runs forward and backward on its own share. The gradients disagree, because the examples differ.',
+          'All-reduce: the workers average their gradients. Now everyone holds the same numbers, and they equal the gradient of the full batch.',
+          'Every worker applies the same update to the same weights, so the copies are still identical.'] },
+        { type: 'seg', key: 'W', label: 'Workers', value: 4, options: [[1, '1'], [2, '2'], [4, '4']] }],
+      draw: function (ctx, s, st) {
+        var W = st.W, nar = s.w < 620, gap = nar ? 6 : 14, cw = Math.min(260, (s.w - 24 - gap * (W - 1)) / W), x0 = (s.w - cw * W - gap * (W - 1)) / 2, k = VZ.prog(s.stepT, 0.7, 0), cell = Math.min(46, (cw - 16) / 3 - 3), vals = cell >= 30, share = N / W;
+        VZ.text(ctx, 'The batch', 14, 16, { size: 12.5, color: C.dim });
+        var sq = Math.min(20, (s.w - 28) / N - 3), bx = (s.w - N * (sq + 3)) / 2, top = 84;
+        for (var w = 0; w < W; w++) {
+          var x = x0 + w * (cw + gap), idx = VZ.range(N).filter(function (i) { return i % W === w; }), g = grad(idx);
+          VZ.rrect(ctx, x, top, cw, 230, 10, { fill: C.panel }); VZ.text(ctx, nar && W === 4 ? 'GPU ' + (w + 1) : 'Worker ' + (w + 1), x + cw / 2, top + 16, { size: 12.5, weight: 600, align: 'center' });
+          var vx = x + (cw - 3 * (cell + 3) + 3) / 2, ww = st.step === 4 ? w0.map(function (v, q) { return VZ.lerp(v, after[q], k); }) : w0;
+          VZ.text(ctx, 'weights', x + cw / 2, top + 88, { size: 11.5, color: C.dim, align: 'center' }); VZ.vec(ctx, ww, vx, top + 98, { cell: cell, gap: 3, scale: 1.6, values: vals, digits: 2 });
+          if (st.step >= 2) { var gg = st.step === 2 ? g : st.step === 3 ? g.map(function (v, q) { return VZ.lerp(v, full[q], k); }) : full, al = st.step === 2 ? k : 1;
+            VZ.text(ctx, st.step === 2 ? 'gradient' : 'average', x + cw / 2, top + 162, { size: 11.5, color: st.step === 2 ? C.dim : C.green, align: 'center', alpha: al }); VZ.vec(ctx, gg, vx, top + 172, { cell: cell, gap: 3, scale: 1.6, values: vals, digits: 2, alpha: al }); }
+          if (st.step === 3 && w < W - 1) { VZ.line(ctx, x + cw - 2, top + 172 + cell / 2, x + cw + gap + 2, top + 172 + cell / 2, { color: C.green, width: 3 }); }
+        }
+        for (var i = 0; i < N; i++) {
+          var wk = i % W, j = Math.floor(i / W), per = Math.min(8, Math.max(2, Math.floor((cw - 8) / (sq + 3)))), cols = Math.min(per, share), sx = bx + i * (sq + 3), sy = 30, tx = x0 + wk * (cw + gap) + (cw - cols * (sq + 3)) / 2 + (j % cols) * (sq + 3), ty = top + 32 + Math.floor(j / cols) * (sq + 3), f = st.step === 0 ? 0 : st.step === 1 ? k : 1;
+          VZ.rrect(ctx, VZ.lerp(sx, tx, f), VZ.lerp(sy, ty, f), sq, sq, 4, { fill: VZ.series[[0, 1, 5, 4][wk]] });
+        }
+        var y = top + 262; VZ.text(ctx, 'One machine, all sixteen examples:', nar ? s.w / 2 : s.w / 2 - 20, y + (nar ? -8 : 23), { size: 12.5, color: C.dim, align: nar ? 'center' : 'right' });
+        var c2 = 44; VZ.vec(ctx, full, nar ? s.w / 2 - 70 : s.w / 2, y + (nar ? 4 : 0), { cell: c2, gap: 3, scale: 1.6, values: true, digits: 2 });
+        if (st.step >= 3) VZ.text(ctx, 'equal to the average', nar ? s.w / 2 : s.w / 2 + 152, y + (nar ? 62 : 23), { size: 12.5, weight: 600, color: C.green, align: nar ? 'center' : 'left', alpha: st.step === 3 ? k : 1 });
+        if (!nar) VZ.text(ctx, 'effective batch size: ' + W + ' × ' + share + ' = ' + N, s.w / 2, y + 66, { size: 12.5, color: C.amber, align: 'center' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: power law */
+  (function () {
+    var E = 2, A = 40, B = 0.25, NP = 6, X = VZ.range(NP).map(function (i) { return 5 + i * 0.6; }), z = null, ys = null, P = null, grab = -1;
+    function truth(x) { return E + A * Math.pow(10, -B * x); }
+    function make(st) { if (!z) { var r = VZ.rng(st.seed * 31 + 4); z = X.map(function () { return r.normal(); }); } ys = X.map(function (x, i) { return truth(x) * Math.exp(st.noise / 100 * z[i]); }); st.move = 0; }
+    var base = null;
+    function fit(st) { var f = st.floor ? E : 0, ly = ys.map(function (y) { return Math.log(Math.max(0.01, y - f)) / Math.LN10; }), mx = VZ.mean(X), my = VZ.mean(ly), n = 0, d = 0; X.forEach(function (x, i) { n += (x - mx) * (ly[i] - my); d += (x - mx) * (x - mx); }); var m = n / d; return { b: -m, f: function (x) { return f + Math.pow(10, my + m * (x - mx)); } }; }
+    VZ.stage('#v-power', {
+      height: function (w) { return w < 620 ? 400 : 420; }, drag: true, state: { seed: 1 },
+      controls: [
+        { type: 'slider', key: 'noise', label: 'Noise', min: 0, max: 6, step: 0.5, value: 1, fmt: function (v) { return v.toFixed(1) + '%'; } },
+        { type: 'toggle', key: 'floor', label: 'Subtract the floor' },
+        { type: 'seg', key: 'sel', label: 'Dot', options: [[0, '1'], [1, '2'], [2, '3'], [3, '4'], [4, '5'], [5, '6']] },
+        { type: 'slider', key: 'move', label: 'Move it', min: -20, max: 20, step: 1, value: 0, fmt: function (v) { return (v > 0 ? '+' : '') + v + '%'; } },
+        { type: 'button', label: 'New noise', onClick: function (st) { st.seed++; z = null; make(st); base = ys.slice(); } }],
+      init: function (st) { make(st); base = ys.slice(); },
+      onChange: function (k, v, st) { if (k === 'noise') { make(st); base = ys.slice(); } else if (k === 'sel') { base = ys.slice(); st.move = 0; } else if (k === 'move') ys[st.sel] = base[st.sel] * (1 + v / 100); },
+      onPointer: function (type, p, s, st) {
+        if (!P) return; if (type === 'up' || type === 'leave') { grab = -1; return; }
+        if (type === 'down') { X.forEach(function (x, i) { if (Math.hypot(p.x - P.X(x), p.y - P.Y(Math.log(ys[i]) / Math.LN10)) < 24) { grab = i; st.sel = i; } }); }
+        if (grab >= 0) { ys[grab] = VZ.clamp(Math.pow(10, P.invY(p.y)), 1.6, 9); base = ys.slice(); st.move = 0; }
+      },
+      draw: function (ctx, s, st) {
+        var f = fit(st), nar = s.w < 620, lg = function (v) { return Math.log(v) / Math.LN10; };
+        P = VZ.plot(ctx, { x: 4, y: 30, w: s.w - 10, h: s.h - 76 }, { xmin: 4.6, xmax: 12, ymin: lg(1), ymax: lg(9), xlabel: 'parameters (log scale)', ylabel: 'loss (log scale)', xticks: nar ? [5, 7, 9, 11] : [5, 6, 7, 8, 9, 10, 11, 12], xfmt: function (v) { return big(pow10(v)); }, yticks: [1, 1.5, 2, 3, 4, 6, 8].map(lg), yfmt: function (v) { return String(Math.round(pow10(v) * 10) / 10); }, zero: false });
+        ctx.save(); ctx.fillStyle = VZ.alpha(C.amber, 0.07); ctx.fillRect(P.x, P.y, P.X(8.2) - P.x, P.h); ctx.restore(); VZ.text(ctx, 'measured', P.x + 8, P.y + P.h - 12, { size: 12, color: C.amber }); VZ.text(ctx, 'extrapolated', P.x + P.w - 8, P.y + P.h - 12, { size: 12, color: C.dim, align: 'right' });
+        VZ.line(ctx, P.x, P.Y(lg(E)), P.x + P.w, P.Y(lg(E)), { color: C.dim, dash: [3, 5] }); VZ.text(ctx, 'floor 2.0', P.x + 8, P.Y(lg(E)) + 12, { size: 12, color: C.dim });
+        VZ.fn(ctx, P, function (x) { return lg(truth(x)); }, { color: C.green, dash: [7, 6], width: 2 }); VZ.fn(ctx, P, function (x) { return lg(f.f(x)); }, { color: C.blue });
+        X.forEach(function (x, i) { VZ.circle(ctx, P.X(x), P.Y(lg(ys[i])), i === st.sel ? 8 : 6, { fill: C.amber, stroke: i === st.sel ? C.white : null, width: 2 }); });
+        VZ.legend(ctx, [{ label: 'fit', color: C.blue }, { label: 'truth', color: C.green }, { label: 'measurements', color: C.amber }], 14, 14);
+        var a = f.f(12), t = truth(12), bad = Math.abs(a - t) > 0.15;
+        VZ.wrap(ctx, 'Slope b = ' + VZ.fmt(f.b, 3) + '.  At 1T parameters the fit says ' + VZ.fmt(a) + ' and the truth is ' + VZ.fmt(t) + (a < E ? ': an impossible loss.' : '.'), 14, s.h - 40, s.w - 28, { size: 12.5, weight: 600, color: bad ? C.rose : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: compute-optimal */
+  (function () {
+    var E = 1.8, A = 300, B = 737, al = 0.3;
+    /* the minimum in closed form: with equal exponents the two terms are equal there, so N / P = (B / A)^(1 / 0.3) */
+    var RATIO = Math.pow(B / A, 1 / al); function best(lc) { return (lc - Math.log(6 * RATIO) / Math.LN10) / 2; }
+    function loss(p, lc) { var n = lc - Math.log(6) / Math.LN10 - p, m = A * pow10(-al * p), d = B * pow10(-al * n); return { l: E + m + d, m: E + m, d: E + d, n: n }; }
+    var cb = null;
+    VZ.stage('#v-frontier', {
+      height: function (w) { return w < 620 ? 460 : 420; },
+      controls: [
+        { type: 'slider', key: 'c', label: 'Budget (FLOPs)', min: 20, max: 26, step: 0.1, value: 22, fmt: function (v) { return sci(pow10(v)); } },
+        { type: 'slider', key: 'p', label: 'Your model size', min: 7, max: 12, step: 0.05, value: 10.8, fmt: function (v) { return big(pow10(v)); } }],
+      draw: function (ctx, s, st) {
+        cb = VZ.follow(cb, st.c, s); var nar = s.w < 620, bp = best(st.c), b = loss(bp, st.c), y = loss(st.p, st.c);
+        var P = VZ.plot(ctx, { x: 4, y: 28, w: s.w - 10, h: s.h - (nar ? 122 : 96) }, { xmin: 7, xmax: 12, ymin: 1.6, ymax: 5.2, xlabel: nar ? 'parameters (log scale)' : 'parameters (log scale); the rest of the budget buys tokens', ylabel: 'loss', xticks: [7, 8, 9, 10, 11, 12], xfmt: function (v) { return big(pow10(v)); } });
+        VZ.line(ctx, P.x, P.Y(E), P.x + P.w, P.Y(E), { color: C.dim, dash: [3, 5] });
+        VZ.fn(ctx, P, function (x) { return loss(x, cb).m; }, { color: C.violet, width: 1.5, dash: [6, 5] }); VZ.fn(ctx, P, function (x) { return loss(x, cb).d; }, { color: C.teal, width: 1.5, dash: [6, 5] });
+        VZ.fn(ctx, P, function (x) { return loss(x, cb).l; }, { color: C.blue, width: 3 });
+        var tx = [], ty = []; for (var c = 20; c <= 26.01; c += 0.5) { var q = best(c); tx.push(q); ty.push(loss(q, c).l); } VZ.curve(ctx, P, tx, ty, { color: VZ.alpha(C.green, 0.5), width: 1.5 }); VZ.dots(ctx, P, tx, ty, { color: VZ.alpha(C.green, 0.6), r: 2.5 });
+        VZ.legend(ctx, [{ label: 'loss', color: C.blue }, { label: 'size term', color: C.violet }, { label: 'data term', color: C.teal }, { label: nar ? 'best' : 'best size for each budget', color: C.green }], 14, 13, { size: 11.5 });
+        if (y.l < 5.2) VZ.circle(ctx, P.X(st.p), P.Y(y.l), 7, { fill: C.amber, stroke: C.white }); VZ.circle(ctx, P.X(bp), P.Y(b.l), 7, { fill: C.green, stroke: C.white });
+        function row(name, p, o, yy, col) { var t = name + big(pow10(p)) + ' parameters, ' + big(pow10(o.n)) + ' tokens, '; var rat = pow10(o.n - p); VZ.wrap(ctx, t + (rat >= 10 ? rat.toFixed(0) : rat >= 0.1 ? rat.toFixed(1) : rat.toFixed(3)) + ' per parameter: loss ' + VZ.fmt(o.l, 3), 14, yy, s.w - 28, { size: 12.5, weight: 600, color: col }); }
+        row('Best: ', bp, b, s.h - (nar ? 86 : 58), C.green); row('Yours: ', st.p, y, s.h - (nar ? 44 : 32), C.amber);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A model has 3 billion parameters. Roughly how much memory does the training state (weights, gradients, AdamW averages, all in 32-bit) take, without activations?',
+      options: ['6 GB', '12 GB', '24 GB', '48 GB'],
+      answer: 3, why: 'Four numbers per parameter at 4 bytes each make 16 bytes, and \\(3 \\times 16 = 48\\) GB. The 6 GB answer is what it takes to run the model in 16-bit. See “Memory: count the bytes”.' },
+    { q: 'You double both the parameters and the training tokens. How do the total operations change, and the time on twice as many GPUs (assuming perfect scaling)?',
+      options: ['4 times the operations, twice the time', 'Twice the operations, the same time', '4 times the operations, 4 times the time', '6 times the operations, 3 times the time'],
+      answer: 0, why: '\\(C = 6PN\\), so doubling both factors gives 4 times the work. Twice the GPUs do it at twice the speed, which leaves twice the time.' },
+    { q: 'In data-parallel training, why do the copies of the model stay identical without exchanging weights?',
+      options: ['Because each worker sees the same examples', 'Because one worker computes the update and the others are idle', 'Because they start equal and every copy applies the same averaged gradient', 'Because the learning rate is small'],
+      answer: 2, why: 'Equal weights plus equal updates stay equal. The workers see different examples, and the all-reduce makes their gradients the same before the step. See “Many GPUs, one model”.' },
+    { q: 'Loss above its floor follows \\(a P^{-0.2}\\). By what factor must you increase the parameters to halve it?',
+      options: ['2', '5', '10', '32'],
+      answer: 3, why: 'Solve \\(k^{-0.2} = 1/2\\): \\(k = 2^{1/0.2} = 2^5 = 32\\). Small exponents make progress expensive.' },
+    { q: 'On the compute-optimal curve for a fixed budget, a team picks a model 30 times larger than the best size. What limits its loss?',
+      options: ['The model is too small to represent language', 'Too few tokens are left for it, so the data term dominates', 'The floor of the loss', 'The number of GPUs'],
+      answer: 1, why: 'With \\(6PN\\) fixed, 30 times the parameters means a thirtieth of the tokens. The loss is then dominated by the term that falls with data. See “How large should the model be?”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

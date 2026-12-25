@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 37 · Embeddings and semantic search · Token by Token</title>
+<meta name="description" content="Find text by meaning: sentence embeddings and pooling, contrastive training with in-batch negatives, cosine and dot product, exact and approximate nearest-neighbor search, rerankers, and the metrics recall at k, MRR and nDCG.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w37">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Embeddings and semantic search</h1>
+  <p class="lede">Someone asks for “my couch is late” and the answer sits in a page titled “Delayed furniture deliveries”. No word matches. This week you build a search that finds it anyway, make it fast, and learn to measure how good it is.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 14 you gave every <em>token</em> a vector, and similar words ended up close together. In week 17 attention made those vectors depend on the sentence. What we need now is one vector for a whole <em>text</em>, placed so that texts with similar meaning are neighbors. Then search becomes geometry: turn the question into a point, and return the points nearest to it.</p>
+  <p>This is worth doing because of last week’s conclusion. A model answers better when the prompt contains the right context. Somebody has to find that context among thousands of documents, and week 38 will feed what you find here to a language model.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Turn token vectors into one text vector by pooling, and say what the choices are.</li>
+    <li>Compute the contrastive loss for a small batch, and explain what the temperature does.</li>
+    <li>Decide between cosine, dot product and distance, and know when they agree.</li>
+    <li>Explain how clustered search and graph search save work, and which neighbors they miss.</li>
+    <li>Combine a fast first stage with a careful second stage.</li>
+    <li>Calculate recall at k, reciprocal rank and nDCG for a ranked list, and pick the one that fits a question.</li>
+  </ul>
+</section>
+
+<section id="pooling">
+  <h2>One vector for a whole text</h2>
+  <p>A text of nine tokens goes into a transformer, and nine vectors come out. Search needs a single vector of fixed size, whatever the length of the text. Reducing many vectors to one is called <span class="term">pooling</span>, and the result is a <span class="term">sentence embedding</span>, even if the text is a paragraph. Three kinds of pooling are common:</p>
+  <ul>
+    <li><strong>Mean pooling:</strong> average the vectors of all real tokens. Leave the padding out of the average, or short texts in a batch are dragged towards the padding vector. Forgetting this is a classic bug.</li>
+    <li><strong>A special token:</strong> add a token that stands for nothing, as in BERT (week 26), and use its final vector. Through attention it can collect information from everywhere.</li>
+    <li><strong>The last token:</strong> in a left-to-right model with a causal mask, only the last token has seen the whole text, so its vector is the natural choice.</li>
+  </ul>
+  <p>None of these gives good search results on its own. A model trained to predict tokens has never been asked to place whole texts so that their distances reflect meaning. Averages of its vectors tend to lie close together, with everything looking somewhat similar to everything else. The arrangement has to be trained.</p>
+</section>
+
+<section id="contrastive">
+  <h2>Contrastive training: pull together, push apart</h2>
+  <p>How do you train “similar meaning, similar place”? You do not need anyone to grade similarity. Pairs that belong together are enough: a question and its answer, a title and its article, two wordings of the same request. Such a pair is called a <span class="term">positive</span> pair.</p>
+  <p>Pulling pairs together is not sufficient, though. The laziest solution would put every text at the same point, where all pairs are perfectly close. We need a second force that pushes texts apart if they do <em>not</em> belong together. Training with both forces is called <span class="term">contrastive learning</span>, and the texts that are pushed away are <span class="term">negatives</span>.</p>
+  <p>Where do negatives come from? From the same batch. Take \(N\) pairs of a request and a document. For request \(i\), document \(i\) is the right one, and the other \(N-1\) documents serve as <span class="term">in-batch negatives</span>, at no extra cost. Compute the similarity of every request with every document, and ask: which of these \(N\) documents belongs to me? That is a classification problem, and you already know the loss for it, cross-entropy after a softmax:</p>
+  <div class="math-block">\[ L = -\frac{1}{N} \sum_{i=1}^{N} \log \frac{\exp(q_i \cdot d_i / \tau)}{\sum_{j=1}^{N} \exp(q_i \cdot d_j / \tau)}. \]</div>
+  <p>This is the <span class="term">InfoNCE</span> loss. Here \(q_i\) and \(d_j\) are vectors of length 1, so each dot product lies between −1 and 1. The <span class="term">temperature</span> \(\tau\) stretches that narrow range, just as it did in sampling (week 22). In code the loss takes three lines:</p>
+<pre><code class="language-python">def info_nce(q, d, temperature):               # q, d: (N, dim), rows of length 1
+    sims = q @ d.T / temperature               # (N, N): every request against every document
+    right = torch.arange(len(q))               # the right answers are on the diagonal
+    return F.cross_entropy(sims, right)</code></pre>
+
+  <figure class="viz" id="v-contrast">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Contrastive training, live.</strong> Eight pairs of points on a circle, starting at random. Circles are requests, squares are documents, and a pair shares its color. Gradient descent on the InfoNCE loss, in both directions, moves the points along the circle. The table shows the softmax of each row, so a bright diagonal means that every request finds its own document. For simplicity the points move freely; in a real encoder, the weights of the network are trained instead. Try different temperatures and starting positions.</figcaption>
+  </figure>
+
+  <p>At the default temperature the pairs find each other and then spread out evenly around the circle. Now set the temperature to 0.05 and start over a few times. Often some pairs get stuck, with a stranger in between. A low temperature makes the softmax attend to the nearest negatives only, so a point that meets an obstacle is pushed back hard and does not get past. At 1.0 the opposite happens: everything finds its place, but the diagonal stays pale, since the forces from all negatives are nearly equal. Real systems have hundreds of dimensions and much more room to get around obstacles, and they typically work with low temperatures, below 0.1. The trade-off you see here is the reason why this number is tuned with care.</p>
+  <p>Two practical consequences. Larger batches provide more negatives and make the task harder and more instructive. And the most valuable negatives are the <span class="term">hard negatives</span>, texts that look similar and are wrong, for example an answer about a different product. Many training recipes search for them on purpose.</p>
+</section>
+
+<section id="similarity">
+  <h2>Cosine, dot product or distance?</h2>
+  <p>You can compare two vectors in three ways: the <strong>dot product</strong>, which grows with agreement in direction <em>and</em> with length; the <strong>cosine</strong>, the dot product after both have been scaled to length 1, so that only direction counts; and the <strong>Euclidean distance</strong>, the straight line between the two tips. They can disagree about which document is best.</p>
+
+  <figure class="viz" id="v-sim">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Three measures, one question.</strong> The query is blue, and A and B are two documents. A points almost in the direction of the query, B is further off. Change the length of B and see which document each measure prefers. Then switch on normalization, which scales every vector to length 1.</figcaption>
+  </figure>
+
+  <p>Make B long. The dot product now prefers it, although it points in a worse direction. Now shorten A to 0.3 and set B to about 0.8: the distance prefers B as well, although B still points further away from the query. After normalization all three agree, and you can see why by expanding the square:</p>
+  <div class="math-block">\[ \lVert a - b \rVert^2 = \lVert a \rVert^2 + \lVert b \rVert^2 - 2\, a \cdot b = 2 - 2\, a \cdot b \quad \text{if both have length 1.} \]</div>
+  <p>A larger dot product means a smaller distance, so the rankings are the same. The practical rule: use the measure with which the encoder was trained. Most text encoders are trained on normalized vectors. Then normalize once when you store a vector, and use the dot product, which is the cheapest of the three.</p>
+</section>
+
+<section id="ann">
+  <h2>Searching fast: approximate nearest neighbors</h2>
+  <p>With \(n\) stored vectors, <span class="term">exact search</span> computes \(n\) dot products per question and keeps the best \(k\). For ten thousand documents that takes a blink. For a hundred million vectors of 1,000 numbers each, one question needs 100 billion multiplications. So large systems use <span class="term">approximate nearest-neighbor search</span> (ANN): look at a small part of the collection, chosen cleverly, and accept that you will miss a neighbor now and then.</p>
+  <h3>Clusters: the inverted file</h3>
+  <p>Before any question arrives, group the vectors into clusters with <span class="term">k-means</span>: choose some centers, assign each vector to its nearest center, move each center to the middle of its members, and repeat. For every center, store the list of its members. This structure is called an <span class="term">inverted file</span> index, IVF for short. A question is first compared with the centers alone. Then only the few nearest clusters are opened, and their members are compared exactly. The number of clusters opened is the <span class="term">probe count</span>.</p>
+
+  <figure class="viz" id="v-search">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Clustered search in two dimensions.</strong> There are 260 documents in 12 clusters found by k-means. The blue cross is your query: click anywhere, or use the sliders. Bright points belong to the opened clusters and are compared with the query, gray points are never looked at. Green rings mark true nearest neighbors that were found, rose rings those that were missed. The search returns the five nearest.</figcaption>
+  </figure>
+
+  <p>With one probe, put the query in the middle of a cluster: all five neighbors are found, and only a small part of the collection was compared. Now move it to a border between clusters. Some true neighbors live across the border, and the search never sees them. A second or third probe brings them in. This is the trade between <strong>recall</strong> (how many of the true neighbors you find) and <strong>work</strong>. In the notebook, on 20,000 vectors in 32 dimensions, 8 probes out of 128 found 85 percent of the true neighbors with 7 percent of the comparisons, and 32 probes found 97 percent with 26 percent.</p>
+
+  <h3>Graphs: HNSW</h3>
+  <p>The second idea resembles asking for directions. Connect each vector to a handful of its near neighbors. To search, begin somewhere, look at the neighbors of the current vector, step to the one closest to the query, and repeat until no neighbor is closer. This is a greedy walk, and it has two weaknesses. If all links are short, crossing the collection takes many steps. And it can stop at a point that is better than all its neighbors without being the best overall.</p>
+  <p><span class="term">HNSW</span> (hierarchical navigable small world graphs) treats the first weakness with layers. The top layer holds a few vectors with long links, each layer below holds more, and the bottom holds all of them. The walk crosses the collection in a few large steps at the top, then goes down and refines. Against the second weakness, the bottom layer keeps a list of several good candidates and explores from all of them. The length of that list plays the role of the probe count.</p>
+
+  <figure class="viz" id="v-graph">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A greedy walk through layers.</strong> There are 90 vectors. The top layer has 6 of them, the middle layer 24, the bottom layer all. Press “Step” to compare the current vector with its neighbors and move to the closest one, or down a layer if none is closer. The counter shows how many vectors have been compared with the query so far. Switch the layers off to walk on the bottom layer only. This version keeps a single candidate, so it can stop early at a point that is not the true nearest.</figcaption>
+  </figure>
+
+  <p>Walk the first query with layers, then switch them off and walk it again. With layers it arrives at the true nearest vector. Without them it stops half way, at a point whose neighbors all lie further from the query than it does: look at the links around it. Then try new queries and compare the number of moves with and without layers.</p>
+  <p>A third technique concerns memory. <span class="term">Product quantization</span> cuts each vector into short pieces and stores, for each piece, only the number of the most similar entry in a small table of typical pieces. It is week 33’s idea applied to whole groups of numbers, and it is often combined with clusters.</p>
+</section>
+
+<section id="rerank">
+  <h2>Two stages: retrieve, then rerank</h2>
+  <p>The encoder so far has one structural handicap. It must turn a document into a vector <em>before</em> it knows any question. Whatever did not fit into that vector is lost. In the notebook you will meet a clear case: the small encoder averages word vectors, so “from Rome to Oslo” and “from Oslo to Rome” come out the same, and in about half of the searches the wrong direction lands in first place.</p>
+  <p>A model that embeds query and document separately is called a <span class="term">bi-encoder</span>. The alternative, a <span class="term">cross-encoder</span>, puts both into one input and outputs a single relevance score. Every word of the question can attend to every word of the document, so it catches order, negation and exact numbers much better. The price is that nothing can be prepared: each pair of query and document needs a complete pass through the network.</p>
+  <table>
+    <thead><tr><th></th><th>Bi-encoder</th><th>Cross-encoder</th></tr></thead>
+    <tbody>
+      <tr><td>Input</td><td>one text at a time</td><td>query and document together</td></tr>
+      <tr><td>Output</td><td>a vector per text</td><td>a score per pair</td></tr>
+      <tr><td>Documents prepared in advance</td><td>yes</td><td>no</td></tr>
+      <tr><td>Work per question, \(n\) documents</td><td>one encoding, then a fast vector search</td><td>\(n\) full passes</td></tr>
+      <tr><td>Best used for</td><td>finding 50 candidates among millions</td><td>putting those 50 in the right order</td></tr>
+    </tbody>
+  </table>
+  <p>The table suggests the solution: use both. The bi-encoder retrieves a short list, and the cross-encoder, now in the role of a <span class="term">reranker</span>, sorts it. In the notebook, a slow pairwise scorer on the top 20 lifts the share of right answers in first place from 0.51 to 1.00. A toy world makes that perfect score possible, but the direction of the effect is typical. Remember the limit: a reranker cannot rescue a document that the first stage did not deliver.</p>
+</section>
+
+<section id="metrics">
+  <h2>How good is a ranking?</h2>
+  <p>To improve a search system you need test questions for which you know the relevant documents, and a number that summarizes a ranked list. Three numbers answer three different questions.</p>
+  <ul>
+    <li><span class="term">Recall@k</span>: of all relevant documents, what share is among the first \(k\)? It asks whether the material was <em>found</em>, and does not care about the order within the first \(k\).</li>
+    <li><span class="term">Mean reciprocal rank</span> (MRR): for each question take 1 divided by the position of the first relevant document, so 1, 1/2, 1/3 and so on, and average over the questions. It asks how soon the user meets a <em>first</em> good result.</li>
+    <li><span class="term">nDCG@k</span>: normalized discounted cumulative gain. Every document earns credit equal to its degree of relevance, divided by \(\log_2(\text{position} + 1)\). The sum is divided by the sum for the best possible order. It judges the <em>whole order</em>, and can handle “very relevant” and “somewhat relevant”.</li>
+  </ul>
+  <div class="math-block">\[ \text{nDCG@}k = \frac{\sum_{i=1}^{k} g_i / \log_2(i+1)}{\sum_{i=1}^{k} g^{*}_i / \log_2(i+1)} \qquad (g^{*}: \text{the grades in the ideal order}) \]</div>
+
+  <figure class="viz" id="v-metrics">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Metric calculator.</strong> A search returned these eight documents in this order. Two are very relevant (grade 2), one is somewhat relevant (grade 1), and the others are not relevant. Select a document by clicking or with the slider, and move it up or down. The metrics are recalculated at once, with recall and nDCG looking only at positions above the cut-off \(k\). For recall and reciprocal rank, any grade above 0 counts as relevant.</figcaption>
+  </figure>
+
+  <p>Try two moves. Swap two documents that are both above the line: recall does not change, and nDCG may. Then move a relevant document from position 5 to position 4 with \(k = 4\): recall jumps, and reciprocal rank stays the same if another relevant document stands higher. Which number should you watch? If a language model will read all of the top 5, recall@5 is what matters. If a person looks at the first result only, MRR. If people scan a page of results, nDCG.</p>
+  <p>Be careful with one word. In the section on fast search, recall compared the approximate search with the exact one. Here it compares the results with human judgments of relevance. An index can have perfect recall of the first kind while the encoder places the wrong documents nearby. Measure the two separately, and you know which part to repair.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“A cosine of 0.8 means that the texts are 80 percent similar.”</strong> The scale depends on the encoder. For some models, unrelated texts score 0.7. Only comparisons within the same encoder mean something, and any threshold has to be set with your own data.</li>
+    <li><strong>“The nearest document is relevant.”</strong> There is always a nearest one, even if the collection contains nothing about the question. The system needs a way to say “not found”.</li>
+    <li><strong>“Semantic search makes keyword search obsolete.”</strong> Embeddings are weak at part numbers, rare names and error codes, where an exact match is right. Week 38 combines the two.</li>
+    <li><strong>“Vectors from two encoders can go into the same index.”</strong> Each encoder arranges its space in its own way. Even with equal dimensions the coordinates are unrelated. If you change the encoder, embed everything again.</li>
+    <li><strong>“HNSW always finds the nearest vector.”</strong> It is an approximation. Its recall depends on the number of links and on the length of the candidate list, and has to be measured against exact search.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The contrastive loss defines similarity through data: whatever you call a positive pair becomes “the same”. Pair questions with answers, and the space is organized by topic and need. Pair translations, and it is organized by meaning across languages. The same loss reappears in week 40 with images and their captions. Interesting questions remain about what a single vector can hold at all, and whether keeping several vectors per text, one for each token, is worth the extra memory.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Start simple. Up to some tens of thousands of vectors, exact search is fast enough and has nothing to tune. Collect 100 real questions with known answers before you compare encoders, since rankings on public benchmarks may not hold for your documents. Store the encoder’s name and version next to the vectors, and plan for the day when you have to embed everything again.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Pooling turns the token vectors of a text into one vector, and training is needed to make distances reflect meaning.</li>
+    <li>Contrastive training pulls matching pairs together and pushes the rest of the batch apart, with a temperature that decides how much the nearest negatives count.</li>
+    <li>On vectors of length 1, the dot product, the cosine and the distance give the same ranking.</li>
+    <li>Clustered indexes open a few lists and graph indexes walk greedily from neighbor to neighbor; both trade a little recall for a large saving.</li>
+    <li>A bi-encoder finds candidates quickly, and a cross-encoder reads each candidate together with the question and fixes the order.</li>
+    <li>Recall@k asks whether it was found, MRR how soon the first good result comes, and nDCG how good the whole order is.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure: contrastive training on a circle */
+  (function () {
+    var N = 8, PAL = [C.blue, C.amber, C.green, C.rose, C.violet, C.teal, C.orange, C.white], a, b, L, P, right, steps;
+    function forward(tau) {
+      var S = a.map(function (x) { return b.map(function (y) { return Math.cos(x - y) / tau; }); }); P = S.map(function (r) { return VZ.softmax(r); });
+      var Q = VZ.transpose(S).map(function (r) { return VZ.softmax(r); }); L = 0; right = 0;
+      for (var i = 0; i < N; i++) { L -= (Math.log(Math.max(P[i][i], 1e-30)) + Math.log(Math.max(Q[i][i], 1e-30))) / 2 / N; if (VZ.argmax(S[i]) === i) right++; }
+      return Q;
+    }
+    function reset(st) { var r = VZ.rng(st.seed); a = []; b = []; for (var i = 0; i < N; i++) { a.push(r() * 2 * Math.PI); b.push(r() * 2 * Math.PI); } steps = 0; forward(st.tau); }
+    function step(st) {
+      var Q = forward(st.tau), ga = VZ.zeros(1, N)[0], gb = VZ.zeros(1, N)[0], lr = 0.2 * Math.max(st.tau, 0.1), i, j;
+      for (i = 0; i < N; i++) for (j = 0; j < N; j++) { var c = ((P[i][j] - (i === j)) + (Q[j][i] - (i === j))) / 2 / N / st.tau, d = -Math.sin(a[i] - b[j]); ga[i] += c * d; gb[j] -= c * d; }
+      for (i = 0; i < N; i++) { a[i] -= lr * ga[i]; b[i] -= lr * gb[i]; } steps++; forward(st.tau);
+    }
+    VZ.stage('#v-contrast', {
+      height: function (w) { return w < 620 ? 690 : 390; }, animate: true,
+      state: { tau: 0.2, seed: 1 },
+      controls: [
+        { type: 'seg', key: 'tau', label: 'Temperature', options: [[0.05, '0.05'], [0.1, '0.1'], [0.2, '0.2'], [0.5, '0.5'], [1, '1.0']] },
+        { type: 'button', label: '20 steps', onClick: function (st, stage) { stage.pause(); for (var i = 0; i < 20; i++) step(st); } },
+        { type: 'button', label: 'Start over', onClick: function (st) { reset(st); } },
+        { type: 'button', label: 'New positions', onClick: function (st) { st.seed++; reset(st); } }
+      ],
+      init: reset, onChange: function (k, v, st) { forward(st.tau); },
+      tick: function (s, st) { if (steps < 3000) { step(st); step(st); } },
+      draw: function (ctx, s) {
+        var small = s.w < 620, R = small ? Math.min(118, s.w * 0.36) : Math.min(s.h / 2 - 42, s.w * 0.2), cx = small ? s.w / 2 : s.w * 0.25, cy = small ? R + 44 : s.h / 2 + 4;
+        VZ.text(ctx, 'Requests ● and documents ■', small ? 14 : cx, 16, { size: 12.5, weight: 600, align: small ? 'left' : 'center' });
+        VZ.circle(ctx, cx, cy, R, { stroke: C.axis, width: 1.5 });
+        for (var i = 0; i < N; i++) {
+          var ax = cx + R * Math.cos(a[i]), ay = cy - R * Math.sin(a[i]), bx = cx + R * Math.cos(b[i]), by = cy - R * Math.sin(b[i]);
+          VZ.line(ctx, ax, ay, bx, by, { color: PAL[i], width: 1.5, alpha: 0.5 });
+          VZ.rrect(ctx, bx - 8, by - 8, 16, 16, 3, { fill: VZ.mix(C.bg, PAL[i], 0.35), stroke: PAL[i], width: 2 }); VZ.circle(ctx, ax, ay, 5.5, { fill: PAL[i] });
+        }
+        var hx = small ? 14 : s.w * 0.52, hw = small ? s.w - 28 : s.w * 0.48 - 16, side = Math.min(hw - 24, small ? 220 : s.h - 160), hy = small ? 2 * R + 108 : 34;
+        VZ.text(ctx, 'Which document does each request pick?', hx, hy - 18, { size: 12.5, weight: 600 });
+        var x0 = hx + 22, cw = side / N;
+        for (i = 0; i < N; i++) {
+          VZ.circle(ctx, hx + 9, hy + 20 + (i + 0.5) * cw, 5, { fill: PAL[i] }); VZ.rrect(ctx, x0 + (i + 0.5) * cw - 5, hy + 3, 10, 10, 2, { fill: PAL[i] });
+          for (var j = 0; j < N; j++) VZ.rrect(ctx, x0 + j * cw + 1, hy + 20 + i * cw + 1, cw - 2, cw - 2, 4, { fill: VZ.seq(P[i][j], i === j ? C.green : C.rose) });
+        }
+        var ty = small ? hy + side + 48 : hy + side + 48, items = [['step', String(steps), C.dim], ['loss', L.toFixed(2), C.rose], ['right picks', right + ' of 8', C.green]];
+        items.forEach(function (it, k) { var x = hx + hw * (k + 0.5) / 3; VZ.text(ctx, it[0], x, ty, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, it[1], x, ty + 21, { size: 17, mono: true, weight: 700, color: it[2], align: 'center' }); });
+        VZ.text(ctx, 'guessing gives a loss of ln 8 = 2.08', hx + hw / 2, ty + 44, { size: 11.5, color: C.dim, align: 'center' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: cosine, dot product, distance */
+  (function () {
+    var qa = 0.62;
+    VZ.stage('#v-sim', {
+      height: function (w) { return w < 620 ? 520 : 340; },
+      state: { la: 0.9, lb: 1.7, off: 40, norm: false },
+      controls: [
+        { type: 'slider', key: 'la', label: 'Length of A', min: 0.3, max: 2, step: 0.05, value: 0.9, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'lb', label: 'Length of B', min: 0.3, max: 2, step: 0.05, value: 1.7, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'off', label: 'Angle from query to B', min: 15, max: 75, step: 1, value: 40, fmt: function (v) { return v + '°'; } },
+        { type: 'toggle', key: 'norm', label: 'Scale all to length 1' }
+      ],
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, box = small ? { x: 10, y: 10, w: s.w - 20, h: 250 } : { x: 10, y: 10, w: s.w * 0.48, h: s.h - 20 }, u = Math.min((box.w - 70) / 2.75, (box.h - 50) / 2.05), ox = box.x + 30 + 0.7 * u, oy = box.y + box.h - 28;
+        function v(len, ang) { return [len * Math.cos(ang), len * Math.sin(ang)]; }
+        var q = v(1, qa), A = v(st.norm ? 1 : st.la, qa - 10 * Math.PI / 180), B = v(st.norm ? 1 : st.lb, qa + st.off * Math.PI / 180);
+        VZ.line(ctx, ox - 0.7 * u, oy, ox + 2 * u, oy, { color: C.grid }); VZ.line(ctx, ox, oy + 14, ox, oy - 2 * u, { color: C.grid });
+        ctx.save(); ctx.strokeStyle = C.axis; ctx.setLineDash([4, 5]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(ox, oy, u, -Math.PI / 2 - 0.3, 0.12); ctx.stroke(); ctx.restore();
+        [[q, C.blue, 'query'], [A, C.green, 'A'], [B, C.amber, 'B']].forEach(function (it) { VZ.arrow(ctx, ox, oy, ox + it[0][0] * u, oy - it[0][1] * u, { color: it[1], width: 3, head: 11 }); });
+        [[A, C.green, 'A', 14, 10], [B, C.amber, 'B', -4, -15], [q, C.blue, 'query', 8, -14]].forEach(function (it) { VZ.text(ctx, it[2], ox + it[0][0] * u + it[3], oy - it[0][1] * u + it[4], { size: 14, weight: 700, color: it[1] }); });
+        var cos = [VZ.cosine(q, A), VZ.cosine(q, B)], dot = [VZ.dot(q, A), VZ.dot(q, B)], dist = [VZ.norm(VZ.sub(q, A)), VZ.norm(VZ.sub(q, B))];
+        var rows = [['dot product', dot, dot[0] - dot[1], 'larger is better'], ['cosine', cos, cos[0] - cos[1], 'larger is better'], ['distance', dist, dist[1] - dist[0], 'smaller is better']];
+        var x0 = small ? 14 : s.w * 0.52, w = s.w - x0 - 14, y0 = small ? 276 : 16, rh = small ? 78 : 100;
+        rows.forEach(function (r, k) {
+          var y = y0 + k * rh, win = Math.abs(r[2]) < 1e-9 ? -1 : r[2] > 0 ? 0 : 1;
+          VZ.text(ctx, r[0], x0, y + 8, { size: 13.5, weight: 700 }); VZ.text(ctx, small ? '' : r[3], x0 + 90, y + 8.5, { size: 11.5, color: C.dim });
+          VZ.text(ctx, win < 0 ? 'tie' : 'prefers ' + (win ? 'B' : 'A'), x0 + w, y + 8, { size: 13, weight: 700, align: 'right', color: win < 0 ? C.dim : win ? C.amber : C.green });
+          VZ.bars(ctx, r[1].map(function (z) { return Math.max(0, z); }), { x: x0, y: y + 20, w: w, h: 44 }, { labels: ['A', 'B'], labelW: 22, max: 2, color: function (i) { return i ? C.amber : C.green; }, values: true, fmt: function (z) { return z.toFixed(2); } });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: clustered search in 2-D */
+  (function () {
+    var K = 12, n = 260, X = [], ctr = [], cl = [], r = VZ.rng(14);
+    (function build() {
+      var seeds = VZ.range(17).map(function () { return [0.08 + r() * 0.84, 0.08 + r() * 0.84]; });
+      while (X.length < n) { var g = seeds[r.int(17)], p = [g[0] + r.normal() * 0.075, g[1] + r.normal() * 0.075]; if (p[0] > 0.02 && p[0] < 0.98 && p[1] > 0.02 && p[1] < 0.98) X.push(p); }
+      ctr = VZ.range(K).map(function (i) { return X[i * 21].slice(); });
+      for (var it = 0; it < 25; it++) { cl = X.map(function (p) { return nearest(p, 1)[0]; }); ctr = ctr.map(function (c, k) { var m = X.filter(function (_, i) { return cl[i] === k; }); return m.length ? [VZ.mean(m.map(function (p) { return p[0]; })), VZ.mean(m.map(function (p) { return p[1]; }))] : c; }); }
+      cl = X.map(function (p) { return nearest(p, 1)[0]; });
+    })();
+    function d2(p, q) { return (p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]); }
+    function nearest(p, k) { return VZ.range(K).sort(function (i, j) { return d2(p, ctr[i]) - d2(p, ctr[j]); }).slice(0, k); }
+    VZ.stage('#v-search', {
+      height: function (w) { return w < 620 ? Math.round(w + 100) : 430; },
+      state: { qx: 0.45, qy: 0.5, probes: 1 },
+      controls: [
+        { type: 'slider', key: 'probes', label: 'Probe count', min: 1, max: 12, step: 1, value: 1, fmt: String },
+        { type: 'slider', key: 'qx', label: 'Query, across', min: 0, max: 1, step: 0.01, value: 0.45, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'qy', label: 'Query, up', min: 0, max: 1, step: 0.01, value: 0.5, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      onPointer: function (type, p, s, st, stage) { var b = box(s); if (type === 'down' && VZ.inRect(p, b)) stage.set({ qx: Math.round((p.x - b.x) / b.w * 100) / 100, qy: Math.round((1 - (p.y - b.y) / b.h) * 100) / 100 }); },
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, b = box(s), PX = function (p) { return b.x + p[0] * b.w; }, PY = function (p) { return b.y + (1 - p[1]) * b.h; }, q = [st.qx, st.qy];
+        var open = nearest(q, st.probes), seen = [], i, g = small ? 34 : 48;
+        for (i = 0; i < g; i++) for (var j = 0; j < g; j++) { var c = nearest([(i + 0.5) / g, 1 - (j + 0.5) / g], 1)[0], on = open.indexOf(c) >= 0; ctx.fillStyle = VZ.mix(C.bg, on ? C.amber : C.axis, on ? 0.2 : 0.1 + (c % 3) * 0.07); ctx.fillRect(b.x + i * b.w / g, b.y + j * b.h / g, b.w / g + 0.6, b.h / g + 0.6); }
+        X.forEach(function (p, i) { var on = open.indexOf(cl[i]) >= 0; if (on) seen.push(i); VZ.circle(ctx, PX(p), PY(p), on ? 3.4 : 2.6, { fill: on ? C.amber : C.faint }); });
+        ctr.forEach(function (c, k) { VZ.rrect(ctx, PX(c) - 4, PY(c) - 4, 8, 8, 2, { stroke: open.indexOf(k) >= 0 ? C.white : C.dim, width: 1.5 }); });
+        var by = function (u, v) { return d2(X[u], q) - d2(X[v], q); }, truth = VZ.range(n).sort(by).slice(0, 5), found = seen.slice().sort(by).slice(0, 5), hit = truth.filter(function (t) { return found.indexOf(t) >= 0; }).length;
+        truth.forEach(function (t) { VZ.circle(ctx, PX(X[t]), PY(X[t]), 7.5, { stroke: found.indexOf(t) >= 0 ? C.green : C.rose, width: 2.5 }); });
+        var x = PX(q), y = PY(q); VZ.line(ctx, x - 9, y, x + 9, y, { color: C.blue, width: 3 }); VZ.line(ctx, x, y - 9, x, y + 9, { color: C.blue, width: 3 });
+        var items = [['neighbors found', hit + ' of 5', hit === 5 ? C.green : C.rose], ['vectors compared', seen.length + ' + 12', C.amber], ['share of all 260', Math.round((seen.length + 12) / n * 100) + '%', C.ink]];
+        if (small) items.forEach(function (it, k) { var cx = s.w * (k + 0.5) / 3; VZ.text(ctx, it[0], cx, b.y + b.h + 22, { size: 11.5, color: C.dim, align: 'center' }); VZ.text(ctx, it[1], cx, b.y + b.h + 44, { size: 15, mono: true, weight: 700, color: it[2], align: 'center' }); });
+        else {
+          var rx = b.x + b.w + 24; items.forEach(function (it, k) { VZ.text(ctx, it[0], rx, 34 + k * 62, { size: 12.5, color: C.dim }); VZ.text(ctx, it[1], rx, 58 + k * 62, { size: 19, mono: true, weight: 700, color: it[2] }); });
+          [['□', C.dim, 'cluster center'], ['●', C.amber, 'compared'], ['●', C.faint, 'never looked at'], ['○', C.green, 'true neighbor, found'], ['○', C.rose, 'true neighbor, missed']].forEach(function (l, k) { VZ.text(ctx, l[0], rx, 240 + k * 23, { size: 14, color: l[1], weight: 700 }); VZ.text(ctx, l[2], rx + 20, 240 + k * 23, { size: 12, color: C.dim }); });
+          VZ.wrap(ctx, 'The 12 are the comparisons with the centers.', rx, 366, s.w - rx - 10, { size: 11.5, color: C.dim });
+        }
+        if (small) VZ.text(ctx, 'the 12 are the cluster centers', s.w / 2, b.y + b.h + 68, { size: 11.5, color: C.dim, align: 'center' });
+      }
+    });
+    function box(s) { return s.w < 620 ? { x: 10, y: 10, w: s.w - 20, h: s.w - 20 } : { x: 12, y: 12, w: Math.min(s.w - 226, 560), h: s.h - 24 }; }
+  })();
+
+  /* ---------------------------------------------------------------- figure: greedy walk on a layered graph */
+  (function () {
+    var n = 90, X = [], LV = [], G = [], r = VZ.rng(31), W = null;
+    function d2(a, b) { return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]); }
+    (function build() {
+      var tries = 0; while (X.length < n) { var p = [0.03 + r() * 0.94, 0.05 + r() * 0.9]; if (tries++ > 6000 || X.every(function (q) { return d2(p, q) > 0.0036; })) X.push(p); }
+      LV = [VZ.range(n), VZ.range(24), VZ.range(6)];
+      G = LV.map(function (ids, l) { var g = {}, m = [4, 3, 2][l]; ids.forEach(function (i) { g[i] = {}; }); ids.forEach(function (i) { ids.filter(function (j) { return j !== i; }).sort(function (a, b) { return d2(X[i], X[a]) - d2(X[i], X[b]); }).slice(0, m).forEach(function (j) { g[i][j] = 1; g[j][i] = 1; }); }); return g; });
+    })();
+    function reset(st) {
+      var q = VZ.rng(st.seed * 53 + 2), Q; do { Q = [0.05 + q() * 0.9, 0.08 + q() * 0.84]; } while (d2(Q, X[0]) < 0.12);
+      W = { q: Q, layer: st.layers ? 2 : 0, at: 0, path: [[0, st.layers ? 2 : 0]], seen: { 0: 1 }, count: 1, moves: 0, done: false, msg: 'Start at the entry point. Its neighbors have not been looked at yet.', near: [] };
+      W.best = VZ.range(n).sort(function (a, b) { return d2(X[a], Q) - d2(X[b], Q); })[0];
+    }
+    function step() {
+      if (W.done) return;
+      var nb = Object.keys(G[W.layer][W.at]).map(Number); nb.forEach(function (j) { if (!W.seen[j]) { W.seen[j] = 1; W.count++; } });
+      W.near = nb; var b = nb.slice().sort(function (i, j) { return d2(X[i], W.q) - d2(X[j], W.q); })[0];
+      if (b != null && d2(X[b], W.q) < d2(X[W.at], W.q)) { W.from = W.at; W.at = b; W.moves++; W.path.push([b, W.layer]); W.msg = 'One neighbor is closer to the query: move there.'; }
+      else if (W.layer > 0) { W.layer--; W.near = []; W.msg = 'No neighbor is closer. Go down one layer, where there are more vectors.'; }
+      else { W.done = true; W.msg = W.at === W.best ? 'No neighbor is closer, and this is the true nearest vector.' : 'No neighbor is closer, so the walk stops. The true nearest vector (rose ring) was missed.'; }
+    }
+    VZ.stage('#v-graph', {
+      height: function (w) { return w < 620 ? 480 : 440; },
+      state: { layers: true, seed: 1 },
+      controls: [
+        { type: 'button', label: 'Step', primary: true, testClicks: 24, onClick: function () { step(); } },
+        { type: 'button', label: 'Walk to the end', onClick: function () { var g = 0; while (!W.done && g++ < 99) step(); } },
+        { type: 'button', label: 'Start over', onClick: function (st) { reset(st); } },
+        { type: 'button', label: 'New query', onClick: function (st) { st.seed++; reset(st); } },
+        { type: 'toggle', key: 'layers', label: 'Use layers', value: true }
+      ],
+      init: reset, onChange: function (k, v, st) { reset(st); },
+      draw: function (ctx, s) {
+        var small = s.w < 620, b = { x: 12, y: 40, w: s.w - 24, h: s.h - (small ? 150 : 116) }, PX = function (i) { return b.x + X[i][0] * b.w; }, PY = function (i) { return b.y + (1 - X[i][1]) * b.h; }, g = G[W.layer], ids = LV[W.layer];
+        VZ.text(ctx, ['Bottom layer: all 90 vectors', 'Middle layer: 24 vectors', 'Top layer: 6 vectors'][W.layer], 14, 17, { size: 13.5, weight: 700, color: [C.ink, C.teal, C.violet][W.layer] });
+        VZ.rrect(ctx, b.x, b.y - 8, b.w, b.h + 16, 8, { fill: VZ.mix(C.bg, C.panel, 0.5) });
+        X.forEach(function (_, i) { if (ids.indexOf(i) < 0) VZ.circle(ctx, PX(i), PY(i), 2, { fill: C.axis }); });
+        ids.forEach(function (i) { Object.keys(g[i]).forEach(function (j) { if (i < +j) VZ.line(ctx, PX(i), PY(i), PX(+j), PY(+j), { color: C.axis, width: 1, alpha: 0.8 }); }); });
+        ids.forEach(function (i) { VZ.circle(ctx, PX(i), PY(i), 4, { fill: W.seen[i] ? C.amber : C.dim }); });
+        W.near.forEach(function (j) { VZ.circle(ctx, PX(j), PY(j), 6.5, { stroke: C.amber, width: 1.5 }); });
+        for (var k = 1; k < W.path.length; k++) VZ.arrow(ctx, PX(W.path[k - 1][0]), PY(W.path[k - 1][0]), PX(W.path[k][0]), PY(W.path[k][0]), { color: [C.green, C.teal, C.violet][W.path[k][1]], width: 3, head: 9 });
+        if (W.done && W.at !== W.best) VZ.circle(ctx, PX(W.best), PY(W.best), 9, { stroke: C.rose, width: 2.5 });
+        VZ.circle(ctx, PX(W.at), PY(W.at), 8, { stroke: C.green, width: 3 });
+        var x = b.x + W.q[0] * b.w, y = b.y + (1 - W.q[1]) * b.h; VZ.line(ctx, x - 9, y, x + 9, y, { color: C.blue, width: 3 }); VZ.line(ctx, x, y - 9, x, y + 9, { color: C.blue, width: 3 });
+        var yb = b.y + b.h + 20; VZ.wrap(ctx, W.msg, 14, yb, s.w - 28, { size: 12.5, color: W.done ? (W.at === W.best ? C.green : C.rose) : C.amber });
+        var yr = s.h - 18; VZ.text(ctx, 'compared: ' + W.count + ' of 90', 14, yr, { size: 13, weight: 700, mono: true }); VZ.text(ctx, 'moves: ' + W.moves, s.w - 14, yr, { size: 13, weight: 700, mono: true, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: ranking metrics */
+  (function () {
+    var DOC = { A: 0, B: 2, C: 0, D: 0, E: 1, F: 0, G: 2, H: 0 }, START = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'], rects = [];
+    function grade(d) { return DOC[d]; }
+    function dcg(gs) { var t = 0; gs.forEach(function (g, i) { t += g / Math.log2(i + 2); }); return t; }
+    function move(st, d) { var i = st.sel - 1, j = i + d; if (j < 0 || j > 7) return; var o = st.order.slice(), t = o[i]; o[i] = o[j]; o[j] = t; st.order = o; st.sel = j + 1; }
+    VZ.stage('#v-metrics', {
+      height: function (w) { return w < 620 ? 560 : 390; },
+      state: { order: START.slice(), sel: 5, k: 4 },
+      controls: [
+        { type: 'slider', key: 'sel', label: 'Selected position', min: 1, max: 8, step: 1, value: 5, fmt: String },
+        { type: 'button', label: 'Move up', onClick: function (st) { move(st, -1); } }, { type: 'button', label: 'Move down', onClick: function (st) { move(st, 1); } },
+        { type: 'slider', key: 'k', label: 'Cut-off k', min: 1, max: 8, step: 1, value: 4, fmt: String },
+        { type: 'button', label: 'Best order', onClick: function (st) { st.order = START.slice().sort(function (a, b) { return grade(b) - grade(a); }); } },
+        { type: 'button', label: 'Reset', onClick: function (st) { st.order = START.slice(); st.sel = 5; } }
+      ],
+      onPointer: function (type, p, s, st, stage) { if (type !== 'down') return; rects.forEach(function (r, i) { if (VZ.inRect(p, r)) stage.set({ sel: i + 1 }); }); },
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, w = small ? s.w - 24 : s.w * 0.54, rh = small ? 36 : 43, y0 = 28, x0 = 12; rects = [];
+        VZ.text(ctx, 'Position and document', x0 + 4, 13, { size: 12, color: C.dim }); VZ.text(ctx, 'credit for nDCG', x0 + w - 6, 13, { size: 12, color: C.dim, align: 'right' });
+        st.order.forEach(function (d, i) {
+          var g = grade(d), y = y0 + i * rh, below = i >= st.k, a = below ? 0.45 : 1, r = { x: x0, y: y, w: w, h: rh - 6 }; rects.push(r);
+          VZ.rrect(ctx, r.x, r.y, r.w, r.h, 7, { fill: g === 2 ? VZ.mix(C.panel, C.green, 0.45) : g === 1 ? VZ.mix(C.panel, C.green, 0.2) : C.panel, alpha: a });
+          if (st.sel === i + 1) VZ.rrect(ctx, r.x, r.y, r.w, r.h, 7, { stroke: C.amber, width: 2 });
+          var m = y + r.h / 2 + 0.5; VZ.text(ctx, i + 1, x0 + 14, m, { size: 14, mono: true, weight: 700, color: C.dim, align: 'center' });
+          VZ.text(ctx, small ? 'Doc ' + d : 'Document ' + d, x0 + 34, m, { size: 13.5, weight: 600, alpha: a });
+          VZ.text(ctx, ['not relevant', 'somewhat', 'very relevant'][g], x0 + (small ? 88 : 140), m, { size: 12, color: g ? C.green : C.dim, alpha: a });
+          VZ.text(ctx, below ? '–' : g + '/' + Math.log2(i + 2).toFixed(2) + ' = ' + (g / Math.log2(i + 2)).toFixed(2), x0 + w - 10, m, { size: 12, mono: true, align: 'right', color: g && !below ? C.ink : C.faint });
+        });
+        if (st.k < 8) VZ.line(ctx, x0, y0 + st.k * rh - 3, x0 + w, y0 + st.k * rh - 3, { color: C.rose, width: 2, dash: [6, 5] });
+        var gs = st.order.map(grade), rel = 3, hit = gs.slice(0, st.k).filter(Boolean).length, first = gs.findIndex(function (g) { return g > 0; }) + 1, D = dcg(gs.slice(0, st.k)), I = dcg(gs.slice().sort(function (a, b) { return b - a; }).slice(0, st.k));
+        var xr = small ? 14 : x0 + w + 28, wr = s.w - xr - 14, yr = small ? y0 + 8 * rh + 18 : 40, gap = small ? 62 : 104;
+        [['recall@' + st.k, hit / rel, hit + ' of ' + rel + ' relevant documents', C.blue], ['reciprocal rank', 1 / first, 'first relevant one at position ' + first, C.amber], ['nDCG@' + st.k, D / I, D.toFixed(2) + ' ÷ best possible ' + I.toFixed(2), C.green]].forEach(function (m, i) {
+          var y = yr + i * gap; VZ.text(ctx, m[0], xr, y, { size: 14, weight: 700 }); VZ.text(ctx, m[1].toFixed(2), xr + wr, y, { size: 18, mono: true, weight: 700, color: m[3], align: 'right' });
+          VZ.rrect(ctx, xr, y + 14, wr, 10, 5, { fill: C.panel }); VZ.rrect(ctx, xr, y + 14, Math.max(2, wr * m[1]), 10, 5, { fill: m[3] });
+          VZ.text(ctx, m[2], xr, y + (small ? 36 : 40), { size: 12, color: C.dim });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You train an encoder only by pulling matching pairs together, with no negatives at all. What is the likely result?',
+      options: ['A very precise encoder', 'Training stops with an error', 'Every text gets nearly the same vector, and search returns arbitrary documents', 'Synonyms end up far apart'],
+      answer: 2, why: 'Placing everything at one point makes all pairs perfectly close, so nothing prevents it. The negatives provide the force that keeps different meanings apart. See “Contrastive training”.' },
+    { q: 'With in-batch negatives and a batch of 32 pairs, how many negatives does each request have, and what is the loss if the encoder gives all texts the same vector?',
+      options: ['31 negatives, loss \\(\\ln 32\\)', '32 negatives, loss 0', '31 negatives, loss 1', '1 negative, loss \\(\\ln 2\\)'],
+      answer: 0, why: 'The other 31 documents of the batch are negatives. With equal similarities the softmax gives \\(1/32\\) to the right one, and \\(-\\ln(1/32) = \\ln 32 \\approx 3.47\\). See “Contrastive training”.' },
+    { q: 'A clustered index with probe count 1 misses some true neighbors. Which ones are the most likely to be missed?',
+      options: ['Those with the longest vectors', 'Those that were added to the index first', 'Those in the middle of the opened cluster', 'Those just across the border of the opened cluster'],
+      answer: 3, why: 'Members of clusters that are not opened are never compared, however close they are. A query near a border has neighbors on both sides. More probes help. See “Searching fast”.' },
+    { q: 'Relevant documents are at positions 2 and 5 of the results, and there are 4 relevant documents in total. What are recall@5 and the reciprocal rank?',
+      options: ['0.4 and 0.5', '0.5 and 0.5', '0.5 and 0.2', '1.0 and 0.35'],
+      answer: 1, why: 'Two of the four relevant documents are in the first five: \\(2/4 = 0.5\\). The first relevant one is at position 2: \\(1/2\\). Dividing by \\(k\\) would give precision, a different measure. See “How good is a ranking?”.' },
+    { q: 'Why not use a cross-encoder for the entire collection and leave out the bi-encoder?',
+      options: ['A cross-encoder is less accurate', 'Cross-encoders cannot read long queries', 'It needs a full pass through the network for every pair of query and document, and nothing can be computed in advance', 'Its scores cannot be sorted'],
+      answer: 2, why: 'A million documents would mean a million passes per question. A bi-encoder embeds the documents once, and a short list is all the cross-encoder has to read. See “Two stages: retrieve, then rerank”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

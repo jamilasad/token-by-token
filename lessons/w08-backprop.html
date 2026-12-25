@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 8 · Backpropagation: build an autograd engine · Token by Token</title>
+<meta name="description" content="Computational graphs, local gradients and the backward pass, stepped through number by number, then written as a small automatic-differentiation engine that trains a network.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w08">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Backpropagation: build an autograd engine</h1>
+  <p class="lede">Last week you derived two gradients by hand. A real network has millions of parameters and changes shape whenever someone has an idea. This week you write a small program that finds every gradient of any formula by itself, and then you train a network with it.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 7 you trained one neuron, and most of the work was calculus on paper. One neuron can only draw a straight boundary, so we need several, feeding into each other. Deriving gradients by hand for that would take pages, and a new set of pages after every change to the design. The chain rule from week 4 is mechanical, though, and mechanical work can be given to a computer. The method is called <span class="term">backpropagation</span>, and software that does it is called <span class="term">automatic differentiation</span>, or autograd for short.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Draw the computational graph of a formula and run it forward by hand.</li>
+    <li>Run the backward pass by hand, using only local gradients and the chain rule.</li>
+    <li>Explain why gradients are added, not overwritten, when a value is used more than once.</li>
+    <li>Say what a topological order is, and show what goes wrong without one.</li>
+    <li>Write a working autograd engine in plain Python, check it numerically, and train a small network with it.</li>
+  </ul>
+</section>
+
+<section id="why">
+  <h2>What we need, and what it should cost</h2>
+  <p>You already know one way to get gradients that needs no algebra: nudge a parameter a little, run the model again, and see how much the loss moved (week 4). It works for anything. But it needs at least one extra run of the model <em>for each parameter</em>. With a million parameters, one training step would cost a million runs.</p>
+  <p>Backpropagation gets all of those gradients from a single extra pass, whose cost is similar to that of running the model once. The reason is reuse. Suppose the loss depends on \(s\), and \(s\) depends on a thousand weights. How the loss responds to \(s\) is one number. Compute it once, and all thousand weights can use it. The whole method is a careful way of doing each such calculation once, in the right order.</p>
+</section>
+
+<section id="graph">
+  <h2>Every formula is a graph</h2>
+  <p>Take \(L = (a \cdot b + c)^2\) with \(a = 2\), \(b = -3\), \(c = 4\). To compute it you would work in small steps, and give each result a name:</p>
+  <div class="math-block">\[ q = a \cdot b = -6, \qquad s = q + c = -2, \qquad L = s^2 = 4 \]</div>
+  <p>Draw a box for every value and an arrow from each value to the results that use it. That picture is a <span class="term">computational graph</span>. Values with no incoming arrows (\(a\), \(b\), \(c\)) are the inputs, and in a network they include the weights. Computing the values from the inputs to the result is the <span class="term">forward pass</span>.</p>
+  <p>Any formula, however large, breaks into steps this small: an addition, a multiplication, a power, a simple function. And for a step this small, the derivative is easy to write down.</p>
+
+  <h3>Local gradients</h3>
+  <p>A <span class="term">local gradient</span> is the derivative of one step’s output with respect to one of its direct inputs, ignoring the rest of the graph. For a product \(q = a \cdot b\): nudge \(a\) by a small amount \(h\), and \(q\) becomes \((a+h)b = ab + hb\). It moved by \(b\) times the nudge, so \(\partial q/\partial a = b\). For a sum, a nudge passes straight through, and the local gradient is 1. This short table covers all that a small network needs:</p>
+  <table>
+    <thead><tr><th>Step</th><th>Local gradients</th><th>In words</th></tr></thead>
+    <tbody>
+      <tr><td>\(z = x + y\)</td><td>\(\partial z/\partial x = 1,\; \partial z/\partial y = 1\)</td><td>A sum hands the gradient to both inputs unchanged</td></tr>
+      <tr><td>\(z = x \cdot y\)</td><td>\(\partial z/\partial x = y,\; \partial z/\partial y = x\)</td><td>Each input is scaled by the <em>other</em> one</td></tr>
+      <tr><td>\(z = x^k\)</td><td>\(\partial z/\partial x = k\,x^{k-1}\)</td><td>The power rule from week 4</td></tr>
+      <tr><td>\(z = \tanh x\)</td><td>\(\partial z/\partial x = 1 - z^2\)</td><td>Near 1 when \(x\) is near 0, near 0 when \(x\) is large</td></tr>
+      <tr><td>\(z = \max(0, x)\)</td><td>\(1\) if \(x &gt; 0\), else \(0\)</td><td>An open or closed gate</td></tr>
+    </tbody>
+  </table>
+  <p>The last two are activation functions. <span class="term">Tanh</span> (say “tanch”, the hyperbolic tangent) is an S-shaped curve like the sigmoid that runs from −1 to 1. The last one is called <span class="term">ReLU</span>, for rectified linear unit. Week 9 compares them. Here you need only their slopes.</p>
+</section>
+
+<section id="backward">
+  <h2>The backward pass</h2>
+  <p>We want \(\partial L/\partial a\), \(\partial L/\partial b\) and \(\partial L/\partial c\). The word “gradient” of a box, from here on, means <em>the derivative of the final result \(L\) with respect to that box’s value</em>. Start at the end, where the answer is known for free: \(\partial L/\partial L = 1\). If \(L\) changes by some amount, \(L\) changes by that amount.</p>
+  <p>Then walk backwards. For every arrow, the chain rule gives</p>
+  <div class="math-block">\[ \underbrace{\frac{\partial L}{\partial \text{input}}}_{\text{what we want}} \;=\; \underbrace{\frac{\partial L}{\partial \text{output}}}_{\text{already known}} \;\cdot\; \underbrace{\frac{\partial\, \text{output}}{\partial\, \text{input}}}_{\text{local gradient}} \]</div>
+  <p>That is the <span class="term">backward pass</span>. Each box needs to know only two things: its own gradient, which arrives from the right, and its local gradients, which it could write down during the forward pass. No box needs to understand the whole formula.</p>
+
+  <figure class="viz" id="v-steps">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Forward, then backward.</strong> The formula is L = (a·b + c)², with a = 2, b = −3 and c = 4. Press Next to fill in the values from left to right, then the gradients, in rose, from right to left. The line below the graph shows the multiplication being done at each step.</figcaption>
+  </figure>
+
+  <p>Read the final numbers as predictions. The gradient of \(a\) is 12, so raising \(a\) from 2 to 2.01 should raise \(L\) by about \(12 \times 0.01 = 0.12\). Check: \(q = -6.03\), \(s = -2.03\), \(L = 4.1209\). It rose by 0.1209. The small difference is there because the slope itself changes along the way.</p>
+
+  <h3>Try any inputs</h3>
+  <p>The next figure runs a real engine, a few lines of JavaScript with the same design as the Python you will write. It rebuilds the graph and both passes whenever you move a slider.</p>
+
+  <figure class="viz" id="v-sandbox">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A live autograd engine.</strong> Choose a formula and move the inputs. Every value and every gradient is recomputed. The rows underneath compare the engine’s gradient for each input with the one found by nudging that input by 0.0001 in both directions. They should always agree.</figcaption>
+  </figure>
+
+  <p>Three things to find. In the squared formula, make \(a \cdot b + c\) equal to 0: all gradients vanish, because the bottom of a parabola is flat. In the tanh formula, make the sum large, 4 or more: the output sticks near 1 and the gradients shrink to almost nothing. This is <span class="term">saturation</span>, the same trouble the sigmoid had last week, and it will haunt deep networks in week 11. In either of them, set \(b\) to 0: the gradient of \(a\) becomes 0, since \(a\) is multiplied by nothing.</p>
+</section>
+
+<section id="accumulate">
+  <h2>When a value is used twice</h2>
+  <p>Take \(L = a \cdot b + a\) with \(a = 3\) and \(b = 2\). The value \(a\) reaches \(L\) by two routes: through the product, and directly. Nudge \(a\) and both routes carry the change. The effects add up, so the gradients must add up too:</p>
+  <div class="math-block">\[ \frac{\partial L}{\partial a} = \underbrace{b}_{\text{through the product}} + \underbrace{1}_{\text{directly}} = 3 \]</div>
+  <p>This is the chain rule for several paths: <strong>multiply along each path, and add over the paths.</strong> In code it comes down to two characters. If a box <em>sets</em> its input’s gradient with <code>=</code>, the second route overwrites the first. If it <em>adds</em> with <code>+=</code>, the total is right. That is also why every gradient has to start at zero.</p>
+
+  <figure class="viz" id="v-twice">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One value, two routes.</strong> The formula is L = a·b + a. Step through the backward pass with the rule set to “overwrite” and look at the gradient of a. Then choose “accumulate” and step through again. The last step compares the result with a numerical nudge.</figcaption>
+  </figure>
+
+  <p>Set \(b\) to 0 with the overwrite rule. The engine reports that \(a\) has no influence at all, although \(L\) is equal to \(a\). This bug is easy to miss, because formulas in which each value is used once still come out right. In a network almost everything is used more than once: an input feeds every neuron of a layer, and a weight is used for every example.</p>
+  <p>Accumulation has a second consequence. Gradients from one training step stay in place until you clear them. Forget to reset them to zero before the next backward pass and the old gradients are mixed into the new ones. Everyone makes this mistake once.</p>
+</section>
+
+<section id="order">
+  <h2>The right order</h2>
+  <p>A box may pass its gradient on only when that gradient is complete, that is, when every box that uses it has already made its contribution. So we need an order in which <em>every box comes after all of its users</em>. For the forward direction the matching order puts every box after all of its inputs, and it is called a <span class="term">topological order</span>. Reverse it and you have the order for the backward pass.</p>
+  <p>Finding one takes a few lines. To list a box: first list its inputs, in the same way, then add the box itself. Skip anything already listed. Starting from the result, this visits everything the result depends on, inputs first.</p>
+
+  <figure class="viz" id="v-order">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Order matters.</strong> Here u = 2x, v = u + 1 and L = u·v, so u is used by both v and L. The numbers in circles give the order in which boxes pass their gradients back. In the wrong order, u goes before v has reported. Step through both and compare the gradient that reaches x with the numerical one.</figcaption>
+  </figure>
+
+  <p>In the wrong order \(u\) does end up with the correct gradient, 7, but too late: \(x\) was served when \(u\) had only 4. Nothing crashes, and the answer is wrong. Silent errors of this kind are why the notebook checks every gradient numerically.</p>
+</section>
+
+<section id="engine">
+  <h2>The engine</h2>
+  <p>Now turn this into code. A <code>Value</code> holds a number, its gradient, and a list of its inputs, each paired with the local gradient towards it. Because the local gradients are stored at the moment of the forward step, the backward pass needs no knowledge of which operation made what.</p>
+<pre><code class="language-python">import math
+
+class Value:
+    def __init__(self, number, sources=()):
+        self.number = number
+        self.grad = 0.0
+        self.sources = sources          # pairs: (input Value, local gradient)
+
+    def __add__(self, other):
+        return Value(self.number + other.number, ((self, 1.0), (other, 1.0)))
+
+    def __mul__(self, other):
+        return Value(self.number * other.number,
+                     ((self, other.number), (other, self.number)))
+
+    def tanh(self):
+        t = math.tanh(self.number)
+        return Value(t, ((self, 1 - t * t),))</code></pre>
+  <p>The names <code>__add__</code> and <code>__mul__</code> are special methods, like the <code>__init__</code> you wrote in week 1. You never call them yourself: Python calls <code>__add__</code> when it meets <code>+</code> between two of your objects, and <code>__mul__</code> when it meets <code>*</code>. So writing <code>L = a * b + c</code> computes the number <em>and</em> builds the graph, as a side effect. The backward pass is one function:</p>
+<pre><code class="language-python">def backpropagate(result):
+    order, seen = [], set()
+
+    def visit(v):                       # inputs first, then the box itself
+        if v in seen:
+            return
+        seen.add(v)
+        for source, _ in v.sources:
+            visit(source)
+        order.append(v)
+
+    visit(result)
+    for v in order:
+        v.grad = 0.0
+    result.grad = 1.0
+    for v in reversed(order):           # users before the things they use
+        for source, local in v.sources:
+            source.grad += v.grad * local</code></pre>
+  <p>The last line is the whole of backpropagation: <em>add</em> the gradient that arrived, <em>times</em> the local gradient. Everything else is bookkeeping. In this version the reset to zero is built into the function. Most libraries leave it to you, because adding up gradients over several passes is sometimes useful.</p>
+  <p>The notebook adds subtraction, division, powers and ReLU, makes <code>2 * a</code> work with plain numbers, and tests every operation against finite differences.</p>
+</section>
+
+<section id="train">
+  <h2>Training a network with it</h2>
+  <p>A neuron is a sum of products followed by an activation, and our engine knows all three. A <span class="term">layer</span> is a list of neurons that read the same inputs. A small network is a list of layers in which each reads the outputs of the one before. Nobody has to derive its gradient. Compute the loss, call <code>backpropagate</code>, and every weight knows which way to move:</p>
+<pre><code class="language-python">for step in range(200):
+    loss = Value(0.0)
+    for (x1, x2), target in data:
+        error = network([x1, x2]) - target
+        loss = loss + error * error
+    backpropagate(loss)
+    for p in parameters:
+        p.number -= rate * p.grad</code></pre>
+  <p>Below, this loop runs in your browser on the pattern that defeated a single neuron last week. The network has two inputs, one hidden layer of tanh neurons and one tanh output. The targets are +1 and −1. The loss is the mean squared error, chosen because it needs only the operations we have built. (Week 9 goes back to cross-entropy, for the reasons you saw in week 7.)</p>
+
+  <figure class="viz" id="v-train">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The engine at work.</strong> Blue points have target +1 and amber points −1, and the background shows the network’s output. Every step builds a new graph for 24 points, runs it backwards and updates all weights. The counter shows how many Values one step creates. Compare one hidden neuron with four, and try other starting weights.</figcaption>
+  </figure>
+
+  <p>With one hidden neuron the network cannot solve it. With four it can: each hidden neuron draws one soft line, and the output neuron combines them. Two are enough in principle, but some starting weights get stuck, so press “New starting weights” a few times and watch. The loss may sit on a plateau for a while and then drop. Look also at the number of Values. Even this toy builds a graph of hundreds of boxes at each step, and the backward pass handles it with the same few lines.</p>
+  <p>Our engine works on single numbers, which makes every step visible and also makes it slow. Real libraries use the same algorithm with whole arrays as the boxes, so that one box can stand for a multiplication of two large matrices. In week 10 you switch to such a library, and you will know what it does when you call its backward function.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Backpropagation is how the network learns.”</strong> It only computes gradients. Learning happens when an optimizer (week 6) uses them to change the weights.</li>
+    <li><strong>“The backward pass runs the function in reverse and recovers the inputs.”</strong> It carries derivatives, not values. No input is reconstructed.</li>
+    <li><strong>“Autograd is an approximation, like nudging.”</strong> It applies exact derivative rules at each step. The only error is the usual rounding of computer arithmetic. The nudge is the approximation, and we use it as a check.</li>
+    <li><strong>“For a product, an input’s gradient uses its own value.”</strong> It uses the <em>other</em> input’s value. Swapping them is the most common hand-calculation error.</li>
+    <li><strong>“A gradient of zero means the parameter is useless.”</strong> It means a tiny change has no effect <em>right now</em>. A saturated tanh or a closed ReLU upstream can hide a parameter that matters elsewhere.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Going backwards is a choice. The chain rule can also be multiplied out from the inputs forwards, which is cheap when there are few inputs and many outputs. Training has the opposite shape, millions of parameters and one loss, so backwards wins. The same machinery can also give the gradient with respect to the <em>data</em> or to a value inside the network. Interpretability methods use this to ask which internal numbers an answer depends on (research week 42).</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The backward pass needs values from the forward pass, so training must keep them in memory, while inference can throw them away. This is a main reason why training a model takes far more memory than running it. When a training job runs out of memory, the usual remedies are a smaller batch, or recomputing some values in place of storing them. Both follow directly from this week’s graph.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Any formula is a graph of small steps, and the forward pass fills in the values from inputs to result.</li>
+    <li>The backward pass starts with 1 at the result, and sends each box’s gradient times the local gradient to its inputs.</li>
+    <li>Gradients that arrive by different routes are added, so gradients start at zero and use <code>+=</code>.</li>
+    <li>A box may pass its gradient on only after all of its users have reported, which reverse topological order guarantees.</li>
+    <li>One backward pass gives the gradient for every parameter, at a cost similar to one forward pass, however many parameters there are.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Draw the small graphs on paper. It takes a minute and it is the best practice there is.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- the engine: same design as the Python on this page */
+  function val(n, src) { return { n: n, g: 0, src: src || [] }; }
+  function add(a, b) { return val(a.n + b.n, [[a, 1], [b, 1]]); }
+  function mul(a, b) { return val(a.n * b.n, [[a, b.n], [b, a.n]]); }
+  function pow(a, k) { return val(Math.pow(a.n, k), [[a, k * Math.pow(a.n, k - 1)]]); }
+  function tanh(a) { var t = Math.tanh(a.n); return val(t, [[a, 1 - t * t]]); }
+  function topo(root) { var order = [], seen = new Set(); (function visit(v) { if (seen.has(v)) return; seen.add(v); v.src.forEach(function (e) { visit(e[0]); }); order.push(v); })(root); return order; }
+  function backprop(root) { var o = topo(root); o.forEach(function (v) { v.g = 0; }); root.g = 1; for (var i = o.length - 1; i >= 0; i--) o[i].src.forEach(function (e) { e[0].g += o[i].g * e[1]; }); return o; }
+
+  /* ---------------------------------------------------------------- drawing a graph of labeled boxes */
+  function num(v) { var a = Math.abs(v); if (a < 0.0005) return '0'; return a >= 1000 ? v.toExponential(1) : a >= 100 ? VZ.fmt(v, 0) : a >= 10 ? VZ.fmt(v, 1) : VZ.fmt(v, 2); }
+  /* nodes: {id, name, x, y (0..1), v, g (numbers or null), hi, tag}; edges: [from, to]; back: {'from>to': true} lights an edge backwards */
+  function drawGraph(ctx, box, nodes, edges, back, k) {
+    var bw = Math.min(118, box.w * 0.215), bh = 62, at = {}, fs = bw < 90 ? 11.5 : 13;
+    nodes.forEach(function (n) { at[n.id] = { x: box.x + bw / 2 + n.x * (box.w - bw), y: box.y + bh / 2 + n.y * (box.h - bh) }; });
+    edges.forEach(function (e) {
+      var p = at[e[0]], q = at[e[1]], on = back && back[e[0] + '>' + e[1]], x1 = p.x + bw / 2, x2 = q.x - bw / 2, y2 = q.y + VZ.clamp((p.y - q.y) * 0.12, -18, 18);
+      if (on) VZ.arrow(ctx, x2, y2, VZ.lerp(x2, x1, k), VZ.lerp(y2, p.y, k), { color: C.rose, width: 3 }); else VZ.arrow(ctx, x1, p.y, x2, y2, { color: C.axis, width: 1.8 });
+    });
+    nodes.forEach(function (n) {
+      var p = at[n.id], x = p.x - bw / 2, y = p.y - bh / 2;
+      VZ.rrect(ctx, x, y, bw, bh, 9, { fill: C.panel, stroke: n.hi || C.axis, width: n.hi ? 2.5 : 1.2 });
+      VZ.text(ctx, n.name, p.x, y + 12, { size: fs, align: 'center', color: C.dim, weight: 600 });
+      if (n.v != null) VZ.text(ctx, num(n.v), p.x, y + 30, { size: fs + 1.5, align: 'center', color: C.ink, mono: true, weight: 700 });
+      if (n.g != null) VZ.text(ctx, 'grad ' + num(n.g), p.x, y + 49, { size: fs, align: 'center', color: C.rose, weight: 700 });
+      if (n.tag) { VZ.circle(ctx, x + bw - 4, y + 2, 10, { fill: C.amber }); VZ.text(ctx, n.tag, x + bw - 4, y + 2.5, { size: 12, align: 'center', color: C.bg, weight: 700 }); }
+    });
+    return at;
+  }
+  function msg(ctx, s, str, color) { VZ.wrap(ctx, str, 14, s.h - 66, s.w - 28, { size: s.w < 620 ? 13 : 14.5, color: color || C.amber, weight: 600 }); }
+
+  /* ---------------------------------------------------------------- figure 1: forward and backward, step by step */
+  (function () {
+    var a = val(2), b = val(-3), c = val(4), q = mul(a, b), t = add(q, c), L = pow(t, 2); backprop(L);
+    var N = [['a', 'a', 0, 0, a, 0, 7], ['b', 'b', 0, 0.5, b, 0, 7], ['c', 'c', 0, 1, c, 0, 6], ['q', 'q = a·b', 0.335, 0.25, q, 1, 6], ['s', 's = q + c', 0.667, 0.6, t, 2, 5], ['L', 'L = s²', 1, 0.6, L, 3, 4]];
+    var E = [['a', 'q'], ['b', 'q'], ['q', 's'], ['c', 's'], ['s', 'L']], BACK = { 5: ['s>L'], 6: ['q>s', 'c>s'], 7: ['a>q', 'b>q'] };
+    var MSG = ['', 'q = a · b = 2 · (−3) = −6', 's = q + c = −6 + 4 = −2', 'L = s² = (−2)² = 4', 'dL/dL = 1',
+      'dL/ds = dL/dL · 2s = 1 · (−4) = −4', 'dL/dq = −4 · 1 = −4,   dL/dc = −4 · 1 = −4', 'dL/da = −4 · b = −4 · (−3) = 12,   dL/db = −4 · a = −4 · 2 = −8'];
+    VZ.stage('#v-steps', {
+      height: function (w) { return w < 620 ? 350 : 370; },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'Forward pass. The three inputs are given.',
+        'Multiply a and b. The box also remembers its local gradients: b towards a, and a towards b.',
+        'Add c. Both local gradients of a sum are 1.',
+        'Square. The local gradient is 2s. The forward pass is complete.',
+        'Backward pass. Start at the result: its gradient with respect to itself is 1.',
+        'Through the square: the gradient that arrived, 1, times the local gradient, 2s.',
+        'Through the sum: both inputs receive the same gradient, unchanged.',
+        'Through the product: each input receives the gradient times the other input. Every box now knows how L responds to it.'] }],
+      draw: function (ctx, s, st) {
+        var k = VZ.prog(s.stepT, 0.6), back = {}; (BACK[st.step] || []).forEach(function (e) { back[e] = true; });
+        VZ.text(ctx, st.step < 4 ? 'Forward: values' : 'Backward: gradients', 14, 18, { size: 14, weight: 700, color: st.step < 4 ? C.blue : C.rose });
+        drawGraph(ctx, { x: 10, y: 38, w: s.w - 20, h: s.h - 38 - 80 }, N.map(function (n) {
+          var fresh = n[5] === st.step || n[6] === st.step;
+          return { id: n[0], name: n[1], x: n[2], y: n[3], v: st.step >= n[5] ? n[4].n : null, g: st.step >= n[6] ? n[4].g : null, hi: fresh ? (st.step < 4 ? C.blue : C.rose) : null };
+        }), E, back, k);
+        msg(ctx, s, MSG[st.step]);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: sandbox */
+  (function () {
+    var F = {
+      sq: { mk: function (a, b, c) { var q = mul(a, b), t = add(q, c); return { q: q, s: t, L: pow(t, 2) }; }, nodes: [['a', 'a', 0, 0], ['b', 'b', 0, 0.5], ['c', 'c', 0, 1], ['q', 'q = a·b', 0.335, 0.25], ['s', 's = q + c', 0.667, 0.6], ['L', 'L = s²', 1, 0.6]], edges: [['a', 'q'], ['b', 'q'], ['q', 's'], ['c', 's'], ['s', 'L']] },
+      th: { mk: function (a, b, c) { var q = mul(a, b), t = add(q, c); return { q: q, s: t, L: tanh(t) }; }, nodes: [['a', 'a', 0, 0], ['b', 'b', 0, 0.5], ['c', 'c', 0, 1], ['q', 'q = a·b', 0.335, 0.25], ['s', 's = q + c', 0.667, 0.6], ['L', 'L = tanh s', 1, 0.6]], edges: [['a', 'q'], ['b', 'q'], ['q', 's'], ['c', 's'], ['s', 'L']] },
+      sh: { mk: function (a, b, c) { var p = add(a, b), q = add(a, c); return { p: p, q: q, L: mul(p, q) }; }, nodes: [['b', 'b', 0, 0], ['a', 'a', 0, 0.5], ['c', 'c', 0, 1], ['p', 'p = a + b', 0.5, 0.18], ['q', 'q = a + c', 0.5, 0.82], ['L', 'L = p·q', 1, 0.5]], edges: [['b', 'p'], ['a', 'p'], ['a', 'q'], ['c', 'q'], ['p', 'L'], ['q', 'L']] }
+    };
+    function run(f, x) { var a = val(x[0]), b = val(x[1]), c = val(x[2]), o = F[f].mk(a, b, c); o.a = a; o.b = b; o.c = c; return o; }
+    function sl(k, v) { return { type: 'slider', key: k, label: k, min: -4, max: 4, step: 0.1, value: v, fmt: function (q) { return q.toFixed(1); } }; }
+    VZ.stage('#v-sandbox', {
+      height: function (w) { return w < 620 ? 410 : 420; },
+      controls: [{ type: 'select', key: 'f', label: 'Formula', options: [['sq', 'L = (a·b + c)²'], ['th', 'L = tanh(a·b + c)'], ['sh', 'L = (a + b)·(a + c)']] }, sl('a', 1.5), sl('b', -1), sl('c', 2)],
+      draw: function (ctx, s, st) {
+        var x = [st.a, st.b, st.c], o = run(st.f, x), h = 1e-4; backprop(o.L);
+        drawGraph(ctx, { x: 10, y: 12, w: s.w - 20, h: s.h - 140 }, F[st.f].nodes.map(function (n) { return { id: n[0], name: n[1], x: n[2], y: n[3], v: o[n[0]].n, g: o[n[0]].g }; }), F[st.f].edges);
+        var y = s.h - 102, c1 = Math.min(s.w * 0.56, 330), c2 = Math.min(s.w - 16, 520);
+        VZ.text(ctx, 'input', 16, y, { size: 12, color: C.dim }); VZ.text(ctx, 'engine', c1, y, { size: 12, color: C.dim, align: 'right' }); VZ.text(ctx, 'by nudging', c2, y, { size: 12, color: C.dim, align: 'right' });
+        ['a', 'b', 'c'].forEach(function (k, i) {
+          var up = x.slice(), dn = x.slice(); up[i] += h; dn[i] -= h; var nd = (run(st.f, up).L.n - run(st.f, dn).L.n) / (2 * h), yy = y + 24 * (i + 1), f = function (v) { return VZ.fmt(Math.abs(v) < 5e-5 ? 0 : v, 4); };
+          VZ.text(ctx, 'dL/d' + k, 16, yy, { size: 14, weight: 600 }); VZ.text(ctx, f(o[k].g), c1, yy, { size: 14, mono: true, align: 'right', color: C.rose }); VZ.text(ctx, f(nd), c2, yy, { size: 14, mono: true, align: 'right', color: C.green });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: a value used twice */
+  (function () {
+    VZ.stage('#v-twice', {
+      height: function (w) { return w < 620 ? 340 : 350; },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The forward pass is done, and every gradient is 0. Value a has two outgoing arrows.',
+          'L is a sum, so it sends its gradient, 1, to q and directly to a.',
+          'q is a product. It sends its gradient times a to b, and its gradient times b to a, which already holds something.',
+          'Compare with a nudge of a, which knows nothing about graphs.'] },
+        { type: 'seg', key: 'mode', label: 'Rule', options: [['set', 'Overwrite  ='], ['add', 'Accumulate  +=']] },
+        { type: 'slider', key: 'a', label: 'a', min: -4, max: 4, step: 0.5, value: 3 },
+        { type: 'slider', key: 'b', label: 'b', min: -4, max: 4, step: 0.5, value: 2 }
+      ],
+      draw: function (ctx, s, st) {
+        var a = val(st.a), b = val(st.b), q = mul(a, b), L = add(q, a), acc = st.mode === 'add', before = 0, back = {};
+        function push(v) { v.src.forEach(function (e) { e[0].g = acc ? e[0].g + v.g * e[1] : v.g * e[1]; }); }
+        if (st.step >= 1) { L.g = 1; push(L); before = a.g; }
+        if (st.step >= 2) push(q);
+        if (st.step === 1) back = { 'q>L': true, 'a>L': true }; if (st.step === 2) back = { 'a>q': true, 'b>q': true };
+        var truth = (((st.a + 1e-4) * st.b + st.a + 1e-4) - ((st.a - 1e-4) * st.b + st.a - 1e-4)) / 2e-4, ok = Math.abs(a.g - truth) < 1e-6;
+        drawGraph(ctx, { x: 10, y: 14, w: s.w - 20, h: s.h - 100 }, [
+          { id: 'a', name: 'a', x: 0, y: 0, v: a.n, g: a.g, hi: st.step === 3 ? (ok ? C.green : C.rose) : C.amber }, { id: 'b', name: 'b', x: 0, y: 1, v: b.n, g: b.g },
+          { id: 'q', name: 'q = a·b', x: 0.5, y: 0.8, v: q.n, g: q.g }, { id: 'L', name: 'L = q + a', x: 1, y: 0.35, v: L.n, g: L.g }], [['a', 'q'], ['b', 'q'], ['q', 'L'], ['a', 'L']], back, VZ.prog(s.stepT, 0.6));
+        var t = ['a is used by q and by L.', 'a receives 1 from L.', acc ? 'a held ' + num(before) + ' and receives ' + num(st.b) + ' from q: ' + num(before) + ' + ' + num(st.b) + ' = ' + num(a.g) : 'a held ' + num(before) + ', which is replaced by ' + num(st.b) + ' from q. The first route is lost.',
+          'Engine: ' + num(a.g) + '.  Nudging: ' + num(truth) + '.  ' + (ok ? 'They agree.' : 'The engine is wrong.')][st.step];
+        msg(ctx, s, t, st.step === 3 ? (ok ? C.green : C.rose) : C.amber);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: topological order */
+  (function () {
+    VZ.stage('#v-order', {
+      height: function (w) { return w < 620 ? 340 : 350; },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Values are filled in. The circles show who passes gradients back first, second and third.',
+          'L goes first in both orders. It sends gradients to u and to v.',
+          'The second box passes on what it has.',
+          'The third box passes on what it has.',
+          'Compare the gradient of x with a numerical nudge.'] },
+        { type: 'seg', key: 'ord', label: 'Order', options: [['good', 'L, v, u'], ['bad', 'L, u, v']] },
+        { type: 'slider', key: 'x', label: 'x', min: -3, max: 3, step: 0.5, value: 1.5 }
+      ],
+      draw: function (ctx, s, st) {
+        var x = val(st.x), u = mul(x, val(2)), v = add(u, val(1)), L = mul(u, v), ids = { x: x, u: u, v: v, L: L }, ord = st.ord === 'good' ? ['L', 'v', 'u'] : ['L', 'u', 'v'], IN = { L: ['u', 'v'], v: ['u'], u: ['x'] }, back = {}, m = '';
+        L.g = 1;
+        ord.forEach(function (id, i) {
+          if (st.step < i + 1) return; var g0 = ids[id].g; ids[id].src.forEach(function (e) { e[0].g += ids[id].g * e[1]; });
+          if (st.step === i + 1) { IN[id].forEach(function (k) { back[k + '>' + id] = true; }); m = id === 'L' ? 'L sends v = ' + num(v.n) + ' to u, and u = ' + num(u.n) + ' to v.' : id === 'v' ? 'v sends its gradient ' + num(g0) + ' × 1 to u, which now holds ' + num(u.g) + '.' : 'u sends its gradient ' + num(g0) + ' × 2 = ' + num(2 * g0) + ' to x.' + (st.ord === 'bad' ? ' But v has not reported to u yet.' : ' All users of u had reported.'); }
+        });
+        var f = function (q) { return 2 * q * (2 * q + 1); }, truth = (f(st.x + 1e-4) - f(st.x - 1e-4)) / 2e-4, ok = Math.abs(x.g - truth) < 1e-5;
+        if (st.step === 0) m = 'u is used twice: by v and by L.';
+        if (st.step === 4) m = 'Engine: ' + num(x.g) + '.  Nudging: ' + num(truth) + '.  ' + (ok ? 'They agree.' : 'Wrong: x was served too early.');
+        drawGraph(ctx, { x: 10, y: 20, w: s.w - 20, h: s.h - 106 }, [['x', 'x', 0, 0.2], ['u', 'u = 2·x', 0.335, 0.2], ['v', 'v = u + 1', 0.667, 1], ['L', 'L = u·v', 1, 0.2]].map(function (n) {
+          var i = ord.indexOf(n[0]); return { id: n[0], name: n[1], x: n[2], y: n[3], v: ids[n[0]].n, g: ids[n[0]].g, tag: i >= 0 ? String(i + 1) : null, hi: st.step === i + 1 && i >= 0 ? C.rose : (st.step === 4 && n[0] === 'x') ? (ok ? C.green : C.rose) : null };
+        }), [['x', 'u'], ['u', 'v'], ['u', 'L'], ['v', 'L']], back, VZ.prog(s.stepT, 0.6));
+        msg(ctx, s, m, st.step === 4 ? (ok ? C.green : C.rose) : C.amber);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: train a network with the engine */
+  (function () {
+    var D = [], r0 = VZ.rng(5), MAXN = 300, GN = 26, R = 2.3;
+    [[1.2, 1.2, 1], [-1.2, -1.2, 1], [1.2, -1.2, -1], [-1.2, 1.2, -1]].forEach(function (c) { for (var i = 0; i < 6; i++) D.push([c[0] + 0.32 * r0.normal(), c[1] + 0.32 * r0.normal(), c[2]]); });
+    function build(st) {
+      var r = VZ.rng(st.seed * 101 + 7), H = +st.hid; st.P = []; function p(k) { var v = val(r.normal() * k); st.P.push(v); return v; }
+      st.h = VZ.range(H).map(function () { return [p(0.3), p(0.3), p(0.3)]; }); st.o = VZ.range(H).map(function () { return p(0.3); }); st.ob = p(0.3); st.n = 0; st.hist = []; st.clock = 0; st.size = 0; measure(st); paintGrid(st);
+    }
+    function net(st, x) {
+      var out = st.ob; st.h.forEach(function (w, i) { var a = tanh(add(add(mul(w[0], x[0]), mul(w[1], x[1])), w[2])); out = add(out, mul(a, st.o[i])); }); return tanh(out);
+    }
+    function fast(st, x, y) { var o = st.ob.n; for (var i = 0; i < st.h.length; i++) { var w = st.h[i]; o += st.o[i].n * Math.tanh(w[0].n * x + w[1].n * y + w[2].n); } return Math.tanh(o); }
+    function measure(st) { var L = 0, ok = 0; D.forEach(function (d) { var y = fast(st, d[0], d[1]); L += (y - d[2]) * (y - d[2]) / D.length; if (y * d[2] > 0) ok++; }); st.loss = L; st.acc = ok / D.length; st.hist.push(L); }
+    function paintGrid(st) { st.grid = []; for (var j = 0; j < GN; j++) for (var i = 0; i < GN; i++) st.grid.push(fast(st, -R + 2 * R * (i + 0.5) / GN, R - 2 * R * (j + 0.5) / GN)); }
+    function step(st) {
+      if (st.n >= MAXN) return; var L = val(0);
+      D.forEach(function (d) { var e = add(net(st, [val(d[0]), val(d[1])]), val(-d[2])); L = add(L, mul(e, e)); });
+      L = mul(L, val(1 / D.length)); st.size = backprop(L).length; st.P.forEach(function (p) { p.n -= 0.1 * p.g; }); st.n++; measure(st); paintGrid(st);
+    }
+    VZ.stage('#v-train', {
+      height: function (w) { return w < 620 ? 570 : 400; },
+      animate: true, state: { seed: 1 },
+      controls: [
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(st); } },
+        { type: 'button', label: 'Restart', onClick: function (st, stage) { build(st); stage.play(); } },
+        { type: 'button', label: 'New starting weights', onClick: function (st, stage) { st.seed++; build(st); stage.play(); } },
+        { type: 'seg', key: 'hid', label: 'Hidden neurons', value: 4, options: [[1, '1'], [2, '2'], [4, '4'], [8, '8']] }
+      ],
+      init: function (st) { build(st); },
+      onChange: function (k, v, st, stage) { build(st); stage.play(); },
+      tick: function (s, st, stage) { st.clock += s.dt; if (st.clock > 0.06) { st.clock = 0; step(st); } if (st.n >= MAXN) stage.pause(); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? Math.min(s.w - 76, 288) : Math.min(s.h - 68, s.w * 0.58 - 64), A = { x: narrow ? (s.w - side - 64) / 2 : 6, y: 10, w: side + 64, h: side + 52 }, right = A.x + A.w;
+        var P = VZ.plot(ctx, A, { xmin: -R, xmax: R, ymin: -R, ymax: R, xlabel: 'input x₁', ylabel: 'input x₂' });
+        for (var j = 0; j < GN; j++) for (var i = 0; i < GN; i++) { var o = st.grid[j * GN + i], x0 = Math.round(P.x + P.w * i / GN), y0 = Math.round(P.y + P.h * j / GN); ctx.fillStyle = VZ.alpha(o > 0 ? C.blue : C.amber, Math.abs(o) * 0.42); ctx.fillRect(x0, y0, Math.round(P.x + P.w * (i + 1) / GN) - x0, Math.round(P.y + P.h * (j + 1) / GN) - y0); }
+        D.forEach(function (d) { VZ.circle(ctx, P.X(d[0]), P.Y(d[1]), 5, { fill: d[2] > 0 ? C.blue : C.amber, stroke: C.bg, width: 1.5 }); });
+        var tx = narrow ? 14 : right + 20, ty = narrow ? 370 : 26;
+        VZ.text(ctx, 'step ' + st.n + '   loss ' + VZ.fmt(st.loss, 3), tx, ty, { size: 13.5, weight: 700, color: C.rose });
+        VZ.text(ctx, 'correct: ' + Math.round(st.acc * 100) + '%', narrow ? s.w - 14 : tx, narrow ? ty : ty + 22, { size: 13, weight: 600, color: C.green, align: narrow ? 'right' : 'left' });
+        VZ.text(ctx, st.P.length + ' parameters' + (st.size ? ', ' + st.size.toLocaleString('en-US') + ' Values per step' : ''), tx, narrow ? ty + 22 : ty + 44, { size: 12.5, color: C.dim });
+        var B = narrow ? { x: 6, y: 402, w: s.w - 12, h: s.h - 408 } : { x: right, y: 92, w: s.w - right - 6, h: s.h - 98 };
+        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: MAXN, ymin: 0, ymax: 1.6, xlabel: 'step', ylabel: 'loss' });
+        VZ.curve(ctx, Q, VZ.range(st.hist.length), st.hist, { color: C.rose, width: 2.25 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'In \\(L = x \\cdot y + z\\) with \\(x = 4\\), \\(y = -2\\), \\(z = 1\\), what are the gradients of \\(x\\), \\(y\\) and \\(z\\)?',
+      options: ['4, −2 and 1', '−2, 4 and 1', '−8, −8 and 1', '−2, 4 and 0'],
+      answer: 1, why: 'The sum passes 1 to the product and to \\(z\\). The product then gives each input the value of the other one: \\(y = -2\\) goes to \\(x\\), and \\(x = 4\\) goes to \\(y\\). See “Local gradients”.' },
+    { q: 'An engine uses <code>=</code> where it should use <code>+=</code>. Which formula will it still differentiate correctly?',
+      options: ['\\(a \\cdot a\\)', '\\(a \\cdot b + a\\)', '\\((a + b)(a + c)\\)', '\\((a \\cdot b + c)^2\\), with the square computed as a power'],
+      answer: 3, why: 'In that formula every value is used exactly once, so nothing is overwritten. In the others \\(a\\) is used twice, and one of its two contributions is lost. See “When a value is used twice”.' },
+    { q: 'A network has 1,000,000 parameters and one loss. Roughly how does the cost of getting all gradients compare between backpropagation and nudging each parameter?',
+      options: ['Backpropagation: about one extra pass. Nudging: at least a million passes', 'Both need about a million passes, but backpropagation is more accurate', 'Backpropagation: a million passes. Nudging: two passes', 'Both need one extra pass'],
+      answer: 0, why: 'One backward pass serves every parameter, because shared parts of the calculation are done once. Nudging needs a new run of the model for each parameter. See “What we need, and what it should cost”.' },
+    { q: 'Why must a box wait until all of its users have passed their gradients back?',
+      options: ['Because its value may still change', 'To save memory', 'Because it multiplies its own gradient into what it passes on, and that gradient is incomplete until every user has contributed', 'Because Python evaluates expressions from left to right'],
+      answer: 2, why: 'What a box sends to its inputs is its gradient times the local gradient. If a contribution arrives later, the inputs never hear of it. Reverse topological order prevents that. See “The right order”.' },
+    { q: 'A tanh neuron has the weighted sum \\(z = 6\\). The gradient arriving at its output is 1. What reaches its weights, and what does that mean for training?',
+      options: ['Almost nothing, since the local gradient \\(1 - \\tanh^2 6\\) is close to 0, so the weights barely move', 'Exactly 1 times each input, so training proceeds normally', 'About 6 times each input, so training may diverge', 'Nothing, because tanh has no derivative at 6'],
+      answer: 0, why: '\\(\\tanh 6\\) is very close to 1, so \\(1 - \\tanh^2 6\\) is about 0.00002. Every weight behind a saturated neuron receives a tiny gradient. You can see it in the sandbox with the tanh formula.' }
+  ]);
+})();
+</script>
+</body>
+</html>

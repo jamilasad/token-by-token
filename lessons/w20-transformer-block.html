@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 20 · The Transformer block and full architecture · Token by Token</title>
+<meta name="description" content="Assemble the transformer: the residual stream, layer normalization, the feed-forward network, encoder and decoder stacks, and a parameter count you can do by hand.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w20">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>The Transformer block and full architecture</h1>
+  <p class="lede">You have built attention, masks and positions. This week the remaining parts arrive, and they are short: a normalization step, a small network, and an addition. Put them together and you have the block that is stacked dozens of times in every large language model.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In weeks 17 to 19 you built multi-head attention, hid the future from it and gave it a sense of order. Attention moves information between tokens. It does not do much with that information once it has arrived, and if you stack many attention layers on top of each other, training falls apart. Both problems have solutions you have met before. Week 9 gave you the multilayer perceptron, week 11 gave you residual connections, layer normalization and dropout. This week is about assembly.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Draw a transformer block from memory and say what each part is for.</li>
+    <li>Compute layer normalization by hand and explain which numbers it averages over.</li>
+    <li>Explain the residual stream, and why pre-norm keeps it intact while post-norm does not.</li>
+    <li>Count the parameters of a transformer on paper and say where most of them are.</li>
+    <li>Tell encoder, decoder and encoder-decoder models apart, and walk a translation through the 2017 architecture.</li>
+  </ul>
+</section>
+
+<section id="ffn">
+  <h2>What attention leaves undone</h2>
+  <p>Think about what attention computes once its weights are settled. Each output is a weighted sum of value vectors, and each value vector is a matrix times an embedding. Sums and matrix products: that is a linear operation. In week 9 you saw that stacking linear layers gets you nowhere new, and that a single linear layer cannot even compute “one or the other, but not both”. Something has to add a nonlinearity, and work on what attention has gathered.</p>
+  <p>That something is a small multilayer perceptron, in this setting called the <span class="term">feed-forward network</span>. It takes one token’s vector, expands it to about four times the width, applies a nonlinear function such as GELU, and projects it back:</p>
+  <div class="math-block">\[ \operatorname{FFN}(x) = W_2\,\operatorname{GELU}(W_1 x + b_1) + b_2, \qquad W_1: d \to 4d, \quad W_2: 4d \to d \]</div>
+  <p>The same network, with the same weights, is applied to every position <em>separately</em>. Token 3 gets the same result whether or not its neighbors are there. So the block has a clean division of labor: <strong>attention moves information between tokens, and the feed-forward network computes on each token alone.</strong></p>
+  <p>Why expand first? Each of the \(4d\) hidden units can act as a small detector: it looks for one pattern in the token’s vector, and when it fires it adds something to the output. More units mean more patterns. The factor 4 is a convention from the 2017 paper that has worked well, not a law.</p>
+  <p>The notebook shows the gap with the smallest possible example. A model with attention but no feed-forward network is asked for the XOR of two bits stored in a single token. Its loss stays at \(\ln 2 \approx 0.693\), which is a coin flip. Add the feed-forward network and the loss goes to zero.</p>
+</section>
+
+<section id="stream">
+  <h2>The residual stream</h2>
+  <p>In week 11 you met the residual connection: let a layer compute a <em>change</em> and add it to its input, so that the output is \(x + f(x)\). In a transformer this gives a very useful picture. Each token has one vector that travels from the bottom of the model to the top. Every sub-layer reads it, computes something, and adds the result back. This running vector is called the <span class="term">residual stream</span>.</p>
+  <p>Nothing on the stream is ever replaced, only added to. After all the layers, the vector of a token is</p>
+  <div class="math-block">\[ x_{\text{final}} = x_{\text{embedding}} + \text{attention}_1 + \text{FFN}_1 + \text{attention}_2 + \text{FFN}_2 + \cdots \]</div>
+  <p>This explains two design rules. Every sub-layer must output vectors of the same size \(d_{\text{model}}\), or they could not be added. And the gradient has a direct road back: a sum passes the gradient on unchanged, so even the first layer hears from the loss.</p>
+</section>
+
+<section id="norm">
+  <h2>Layer normalization, by hand</h2>
+  <p>A running sum has one drawback: its size drifts. As more contributions pile up, the numbers grow, and the next sub-layer receives inputs on a scale it was not set up for. <span class="term">Layer normalization</span> puts each vector back on a standard scale before it is used.</p>
+  <p>Take one token’s vector, \(x = [2, 4, 6, 8]\).</p>
+  <ol>
+    <li>Its mean is \(\mu = (2 + 4 + 6 + 8)/4 = 5\).</li>
+    <li>Its variance is \(\sigma^2 = (9 + 1 + 1 + 9)/4 = 5\), so the standard deviation is \(\sigma \approx 2.236\).</li>
+    <li>Subtract and divide: \([-3, -1, 1, 3]/2.236 = [-1.342,\ -0.447,\ 0.447,\ 1.342]\).</li>
+    <li>Multiply each entry by a learned scale and add a learned shift, so the model can undo the normalization where that helps. They start at 1 and 0.</li>
+  </ol>
+  <div class="math-block">\[ \operatorname{LayerNorm}(x) = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta \]</div>
+  <p>The symbol \(\odot\) means entry by entry, and \(\epsilon\) is a tiny number that prevents division by zero. The mean and variance are taken over the entries of <em>one token’s vector</em>. Other tokens and other sentences in the batch play no part, so the result is the same for a batch of 1 and a batch of 1,000. That is why language models use layer norm and not the batch norm of week 11.</p>
+</section>
+
+<section id="block">
+  <h2>One block, one step at a time</h2>
+  <p>Now assemble. The arrangement used by most models today is called pre-norm:</p>
+<pre><code class="language-python">class Block(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        self.norm1, self.attn = nn.LayerNorm(d), CausalSelfAttention(d, h)
+        self.norm2, self.ff = nn.LayerNorm(d), FeedForward(d)
+        self.drop = nn.Dropout(0.1)
+
+    def forward(self, x):                              # x: (batch, n, d)
+        x = x + self.drop(self.attn(self.norm1(x)))    # gather from other tokens
+        x = x + self.drop(self.ff(self.norm2(x)))      # compute on each token
+        return x                                       # (batch, n, d)</code></pre>
+  <p>Two lines do all the work. Follow one token through them with real numbers.</p>
+
+  <figure class="viz" id="v-block">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A vector travels through one block.</strong> The thick line is the residual stream of the chosen token, with \(d = 4\). Each box reads from the stream, and each plus sign adds a result back. The panel shows the arithmetic of the current step. The weights are random, attention has one causal head, and the feed-forward network uses ReLU so that you can see which of its 16 hidden units are switched off.</figcaption>
+  </figure>
+
+  <p>Compare the first and the last vector on the stream. They are related, not replaced: the block added two corrections to what was there. Then choose “the”, the first token. Its attention step can only look at itself, because of the causal mask. Later tokens gather from everything before them.</p>
+  <h3>Where dropout goes</h3>
+  <p>Dropout (week 11) switches off random entries during training to discourage the model from relying on any single one. In a transformer it usually sits in three places: on the sum of token and position embeddings, on the attention weights, and on the output of each sub-layer just before it is added to the stream. The stream itself is left alone. At generation time all dropout is off. Very large models trained on very large corpora often use little or none, because they rarely see the same text twice.</p>
+</section>
+
+<section id="prepost">
+  <h2>Pre-norm or post-norm</h2>
+  <p>The 2017 paper placed the norm elsewhere, after the addition. Side by side:</p>
+  <table>
+    <thead><tr><th>Name</th><th>Formula</th><th>What the norm touches</th></tr></thead>
+    <tbody>
+      <tr><td><span class="term">post-norm</span> (2017)</td><td>\(x \leftarrow \operatorname{Norm}(x + f(x))\)</td><td>the stream itself, after every sub-layer</td></tr>
+      <tr><td><span class="term">pre-norm</span> (GPT-2 and most later models)</td><td>\(x \leftarrow x + f(\operatorname{Norm}(x))\)</td><td>only the copy that the sub-layer reads</td></tr>
+    </tbody>
+  </table>
+  <p>It looks like a detail. In a deep stack it is not. The figure builds three real stacks with random weights and sends vectors through them.</p>
+
+  <figure class="viz" id="v-depth">
+    <div class="viz-stage"></div>
+    <figcaption><strong>What depth does to a vector.</strong> Stacks of up to 32 blocks at initialization, computed in your browser with \(d = 32\) and one attention head. “Size” is the typical magnitude of an entry on a logarithmic scale. “What is left of the input” is the cosine similarity between a token’s vector after each block and the embedding it started from.</figcaption>
+  </figure>
+
+  <p>Look at the size first. Without any norm it explodes: each block’s output is proportional to its input, so growth compounds. Both norms cure that. Now switch to “What is left of the input”. In the post-norm stack, the original embedding is gone after a few blocks, because every norm rescales the whole stream and shrinks everything that came before. The stack without norms loses it too, drowned under ever larger additions. In the pre-norm stack a clear part of it survives to the top. The direct road is open, forward for the signal and backward for the gradient.</p>
+  <p>Post-norm models can be trained, as the original paper proved, but deep ones are touchier and tend to need a careful learning-rate warm-up. One detail to remember with pre-norm: the stream leaves the last block unnormalized, so one extra norm is applied at the very top.</p>
+</section>
+
+<section id="count">
+  <h2>Counting parameters</h2>
+  <p>You can count a transformer’s parameters on paper, and it is worth doing once by hand. Write \(d\) for the width, \(V\) for the vocabulary size, \(T\) for the maximum length and \(L\) for the number of blocks. For a block with biases:</p>
+  <ul>
+    <li><strong>Attention:</strong> four matrices \(d \times d\) with biases, \(4d^2 + 4d\).</li>
+    <li><strong>Feed-forward:</strong> \(d \times 4d\) and \(4d \times d\) with biases, \(8d^2 + 5d\).</li>
+    <li><strong>Two norms:</strong> a scale and a shift each, \(4d\).</li>
+  </ul>
+  <p>Around the blocks there are the token table \(Vd\), the position table \(Td\), a final norm \(2d\), and an output layer that turns each vector into one score per vocabulary entry, another \(Vd\). Many models save that last piece by using the token table a second time, which is called <span class="term">weight tying</span>.</p>
+  <p>Try it with \(d = 768\), \(L = 12\), \(V = 50{,}257\), \(T = 1{,}024\) and a tied output, the published shape of the smallest GPT-2. One block has \(12 \cdot 768^2 + 13 \cdot 768 = 7{,}087{,}872\) parameters. Twelve of them make 85.1 million. The token table adds 38.6 million and the positions 0.8 million. Total: 124,439,808.</p>
+
+  <figure class="viz" id="v-count">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A parameter calculator.</strong> Set the shape of a decoder-only model and see where its parameters are. The formulas are the ones in the text, with biases and learned positions. The button restores the shape of the smallest GPT-2.</figcaption>
+  </figure>
+
+  <p>Try three things. Move the heads slider: nothing changes. Double the width and watch the total grow by nearly four while the token table only doubles. Then make the model small and keep the vocabulary large: the token table takes over, which is why tiny models are often dominated by their embeddings.</p>
+</section>
+
+<section id="architecture">
+  <h2>Encoder, decoder, and both</h2>
+  <p>The block comes in variants, and the variants give the three families of transformer:</p>
+  <table>
+    <thead><tr><th>Family</th><th>Each block contains</th><th>A token can see</th><th>Good for</th></tr></thead>
+    <tbody>
+      <tr><td><span class="term">Encoder</span></td><td>self-attention, feed-forward</td><td>the whole input, both directions</td><td>understanding: classifying, searching, tagging</td></tr>
+      <tr><td><span class="term">Decoder</span></td><td>causal self-attention, feed-forward</td><td>only what came before</td><td>generating text; almost all chat models</td></tr>
+      <tr><td><span class="term">Encoder-decoder</span></td><td>encoder as above; decoder blocks add cross-attention</td><td>the decoder sees the whole source and its own past</td><td>turning one sequence into another: translation, speech to text</td></tr>
+    </tbody>
+  </table>
+  <p>The 2017 model was the third kind, a translator. It had 6 encoder blocks and 6 decoder blocks, width 512, 8 heads, a feed-forward width of 2,048, sinusoidal positions and post-norm. Walk a sentence through it.</p>
+
+  <figure class="viz" id="v-arch">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The encoder-decoder at work.</strong> The model is translating “the black cat is sleeping” into French and has written “le chat” so far. The highlighted boxes are active at the current step, and the panel gives what flows through them and its shape for the 2017 base model. The addition and norm that follow every sub-layer are left out of the drawing. The predicted word is the intended translation, chosen for the example; no trained model is running here.</figcaption>
+  </figure>
+
+  <p>Notice how lopsided the work is. The encoder runs once per sentence. The decoder runs once per output word, each time reading its own words so far through causal self-attention and the source through cross-attention. During training there is no such loop. The correct translation, shifted one place to the right, is fed in whole, and the causal mask makes every position an honest prediction. Feeding the correct previous words is called <span class="term">teacher forcing</span>.</p>
+  <p>Now remove the encoder and the cross-attention. What remains is a stack of causal blocks with a table of embeddings at the bottom and an output layer at the top. That is a GPT, and you write and train one next week.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The feed-forward network mixes tokens.”</strong> It is applied to each token on its own. All movement between tokens happens in attention.</li>
+    <li><strong>“Layer norm averages over the sentence.”</strong> It averages over the entries of one token’s vector. Each token gets its own mean and its own variance.</li>
+    <li><strong>“Attention holds most of the parameters.”</strong> In the standard block the feed-forward network has about \(8d^2\) and attention about \(4d^2\), so two thirds are in the feed-forward part.</li>
+    <li><strong>“Cross-attention needs its own encoder output per decoder layer.”</strong> The encoder produces one output, from its last block, and every decoder block reads that same matrix.</li>
+    <li><strong>“The decoder in a GPT decodes something an encoder made.”</strong> In a GPT there is no encoder. “Decoder” is a leftover name for a stack with causal self-attention.</li>
+    <li><strong>“The final layer outputs a word.”</strong> It outputs one score per vocabulary entry for every position. Turning scores into a word is a separate decision, the topic of week 22.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Because the stream is a sum, the final scores can be split into one part per sub-layer, and you can ask how much each one pushed toward the chosen word. You can also apply the output layer to the stream halfway up and read what the model would say if it stopped there. Both tricks fall out of the additive design, and you use them in research weeks 42 and 43.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>A parameter count is the first number to compute about any model. At 2 bytes per parameter, a 7-billion-parameter model needs about 14 gigabytes for its weights alone, before any text is processed. That one line decides which machines can run it. Weeks 25 and 33 build on it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Attention moves information between tokens; the feed-forward network, wide and nonlinear, computes on each token separately.</li>
+    <li>The residual stream is a running sum: sub-layers read from it and add to it, and nothing is overwritten.</li>
+    <li>Layer norm rescales each token’s vector to mean 0 and standard deviation 1, then applies a learned scale and shift.</li>
+    <li>Pre-norm normalizes only the copy a sub-layer reads, which keeps the direct path open in deep stacks.</li>
+    <li>A block has about \(12d^2\) parameters, two thirds of them in the feed-forward network, and the number of heads does not matter.</li>
+    <li>Encoders see everything, decoders see the past, and encoder-decoders join the two with cross-attention.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Keep pencil and paper at hand for the second and third questions.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function randn(r, rows, cols, k) { return VZ.range(rows).map(function () { return VZ.range(cols).map(function () { return r.normal() * k; }); }); }
+  function ln(x) { var m = VZ.mean(x), v = VZ.mean(x.map(function (a) { return (a - m) * (a - m); })), s = Math.sqrt(v + 1e-5); return { m: m, s: s, y: x.map(function (a) { return (a - m) / s; }) }; }
+  function group(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  /* ---------------------------------------------------------------- figure 1: one block */
+  (function () {
+    var T = ['the', 'river', 'bank'], d = 4, r = VZ.rng(29), X = randn(r, 3, d, 1.1).map(function (row) { return row.map(function (v) { return Math.round(v * 10) / 10; }); });
+    var WQ = randn(r, d, d, 0.6), WK = randn(r, d, d, 0.6), WV = randn(r, d, d, 0.5), WO = randn(r, d, d, 0.5), W1 = randn(r, d, 16, 0.5), W2 = randn(r, 16, d, 0.35), b1 = VZ.range(16).map(function () { return r.normal() * 0.2; });
+    var N1 = X.map(ln), Y = N1.map(function (o) { return o.y; }), Q = VZ.matmul(Y, WQ), K = VZ.matmul(Y, WK), V = VZ.matmul(Y, WV);
+    var A = Q.map(function (q, i) { return VZ.softmax(K.slice(0, i + 1).map(function (k) { return VZ.dot(q, k) / 2; })).concat(VZ.range(2 - i).map(function () { return 0; })); });
+    var AT = VZ.matmul(VZ.matmul(A, V), WO), X1 = X.map(function (x, i) { return VZ.add(x, AT[i]); }), N2 = X1.map(ln);
+    var HID = N2.map(function (o) { return VZ.matmul([o.y], W1)[0].map(function (v, j) { return Math.max(0, v + b1[j]); }); }), FF = VZ.matmul(HID, W2), X2 = X1.map(function (x, i) { return VZ.add(x, FF[i]); });
+    var NODES = [['norm', 'LayerNorm'], ['attn', 'Attention'], ['add', '+'], ['norm', 'LayerNorm'], ['ff', 'Feed-forward'], ['add', '+']];
+    VZ.stage('#v-block', {
+      height: function (w) { return w < 640 ? 640 : 440; },
+      state: { step: 0, i: 2 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The vector of the chosen token arrives on the residual stream: four numbers.',
+          'A copy is read off the stream and normalized: subtract its mean, divide by its standard deviation. The stream is not changed.',
+          'Attention: the normalized token takes a weighted average over the tokens it may see, followed by the output projection.',
+          'Add the attention result to the stream. The original vector is still in there.',
+          'Read a second copy off the updated stream and normalize it.',
+          'Feed-forward: expand to 16 hidden units, set the negative ones to zero, project back to 4 numbers. No other token is involved.',
+          'Add again. This vector leaves the block and enters the next one, which has the same structure and its own weights.'] },
+        { type: 'seg', key: 'i', label: 'Token', options: T.map(function (t, i) { return [i, t]; }) }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 640, i = st.i, k = VZ.prog(s.stepT, 0.5, 0.05), sx = nar ? 34 : 46, dw = nar ? s.w : Math.max(332, Math.min(400, s.w * 0.47)), top = 40, gap = nar ? 53 : 60, bw = 104, cell = 33;
+        var vals = [N1[i].y, AT[i], X1[i], N2[i].y, FF[i], X2[i]], bx = sx + 34, vx = bx + bw + 14;
+        VZ.line(ctx, sx, top - 10, sx, top + gap * 6 + 22, { color: C.axis, width: 5 });
+        VZ.line(ctx, sx, top - 10, sx, st.step === 0 ? top + 12 : top + gap * st.step + (st.step === 3 || st.step === 6 ? 24 : 0), { color: C.blue, width: 5 });
+        VZ.text(ctx, 'stream in', sx + 12, top - 16, { size: 11.5, color: C.dim });
+        VZ.vec(ctx, X[i], vx, top - 28, { cell: cell, scale: 2.5, values: true });
+        NODES.forEach(function (nd, j) {
+          var y = top + gap * (j + 1) - 8, on = st.step === j + 1, done = st.step > j, a = done ? (on ? k : 1) : 0;
+          if (nd[0] === 'add') {
+            VZ.circle(ctx, sx, y, 13, { fill: on ? C.green : C.panel, stroke: done ? C.green : C.axis, width: 2 });
+            VZ.text(ctx, '+', sx, y + 0.5, { size: 17, weight: 700, align: 'center', color: on ? C.bg : done ? C.green : C.dim });
+            VZ.text(ctx, 'stream', bx, y, { size: 12, color: done ? C.dim : C.faint });
+          } else {
+            if (nd[0] === 'norm') VZ.arrow(ctx, sx + 3, y, bx - 2, y, { color: done ? C.blue : C.axis, width: 1.5, head: 7 });
+            else { VZ.line(ctx, bx + 18, y - gap + 16, bx + 18, y - 16, { color: done ? C.blue : C.axis, width: 1.5 }); VZ.line(ctx, bx + 18, y + 16, bx + 18, y + gap - 12, { color: st.step > j + 1 ? C.green : C.axis, width: 1.5 }); VZ.arrow(ctx, bx + 18, y + gap - 12, sx + 15, y + gap - 2, { color: st.step > j + 1 ? C.green : C.axis, width: 1.5, head: 7 }); }
+            VZ.rrect(ctx, bx, y - 16, bw, 32, 7, { fill: on ? VZ.mix(C.panel, C.amber, 0.28) : C.panel, stroke: on ? C.amber : done ? C.dim : C.axis, width: on ? 2 : 1.2 });
+            VZ.text(ctx, nd[1], bx + bw / 2, y + 0.5, { size: 12.5, weight: 600, align: 'center', color: done ? C.ink : C.faint });
+          }
+          if (a > 0) VZ.vec(ctx, vals[j], vx, y - cell / 2, { cell: cell, scale: 2.5, values: true, alpha: a });
+        });
+        /* the arithmetic */
+        var P = nar ? { x: 12, y: 432, w: s.w - 24, h: 196 } : { x: dw + 20, y: 22, w: s.w - dw - 34, h: s.h - 44 }, x = P.x + 14, y = P.y + 22, W = P.w - 28, F = function (v) { return VZ.fmt(v, 2); }, small = nar ? 11.5 : 12.5;
+        VZ.rrect(ctx, P.x, P.y, P.w, P.h, 9, { fill: '#121A2B', stroke: C.grid });
+        function head(t) { VZ.text(ctx, t, x, y, { size: 13.5, weight: 600, color: C.amber }); y += 24; }
+        function rowVec(lab, v, col) { VZ.text(ctx, lab, x, y + 13, { size: small, color: col || C.dim }); VZ.vec(ctx, v, x + (nar ? 104 : 118), y, { cell: 27, scale: 2.5 }); v.forEach(function (q, c) { VZ.text(ctx, VZ.fmt(q, 1), x + (nar ? 104 : 118) + c * 29 + 13.5, y + 13.5, { size: 11, mono: true, align: 'center', color: VZ.on(VZ.div(q / 2.5)) }); }); y += nar ? 31 : 38; }
+        function say(t, col) { y += VZ.wrap(ctx, t, x, y - 4, W, { size: small, color: col || C.dim }) + 6; }
+        if (st.step === 0) { head('x for “' + T[i] + '”'); say('Token embedding plus position information. Its mean is ' + F(N1[i].m) + ' and its standard deviation ' + F(N1[i].s) + '.'); say('In a real model this vector has hundreds or thousands of entries.'); }
+        if (st.step === 1 || st.step === 4) { var inp = st.step === 1 ? X[i] : X1[i], o = st.step === 1 ? N1[i] : N2[i]; head('(x − mean) / std'); rowVec('stream', inp); say('mean = ' + F(o.m) + ',  std = ' + F(o.s), C.ink); rowVec('normalized', o.y); say('Check: the new entries have mean ' + F(Math.abs(VZ.mean(o.y))) + ' and std ' + F(Math.sqrt(VZ.mean(o.y.map(function (v) { return v * v; })))) + '.'); }
+        if (st.step === 2) { head('where “' + T[i] + '” looks'); var bh = nar ? 76 : 92; VZ.bars(ctx, A[i], { x: x, y: y - 6, w: W, h: bh }, { labels: T, labelW: 50, max: 1, color: function (j) { return j > i ? C.faint : C.amber; } }); y += bh + 4; rowVec('result', AT[i], C.green); if (i < 2) say('Later tokens get 0: the causal mask.'); }
+        if (st.step === 3 || st.step === 6) { head(st.step === 3 ? 'x + attention' : 'x + feed-forward'); rowVec('stream', st.step === 3 ? X[i] : X1[i]); rowVec(st.step === 3 ? '+ attention' : '+ feed-forward', st.step === 3 ? AT[i] : FF[i]); rowVec('= new stream', st.step === 3 ? X1[i] : X2[i], C.green); if (st.step === 6 && !nar) { say('Compare with the vector that came in:'); rowVec('stream in', X[i]); } }
+        if (st.step === 5) { head('4 → 16 → 4'); rowVec('normalized in', N2[i].y); var on = HID[i].filter(function (v) { return v > 0; }).length, cw = Math.min(20, W / 16 - 2); VZ.vec(ctx, HID[i], x, y, { cell: cw, scale: 1.6, seq: C.amber }); y += cw + 14; say(on + ' of 16 hidden units are active, ' + (16 - on) + ' are switched off.', C.ink); rowVec('result', FF[i], C.green); }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: depth */
+  (function () {
+    var D = 32, N = 6, L = 32, data = null, lastSeed = null;
+    function run(mode, seed) {
+      var r = VZ.rng(seed * 101 + 7), X = randn(r, N, D, 1), X0 = X, size = [1], sim = [1], sd = 1 / Math.sqrt(D);
+      var norm = function (M) { return M.map(function (x) { return ln(x).y; }); }, plus = function (P, Q) { return P.map(function (x, i) { return VZ.add(x, Q[i]); }); };
+      size[0] = Math.sqrt(VZ.mean([].concat.apply([], X).map(function (v) { return v * v; })));
+      for (var l = 0; l < L; l++) {
+        var WQ = randn(r, D, D, sd), WK = randn(r, D, D, sd), WV = randn(r, D, D, sd), WO = randn(r, D, D, sd), W1 = randn(r, D, 2 * D, sd), W2 = randn(r, 2 * D, D, 1 / Math.sqrt(2 * D));
+        var att = function (M) { var S = VZ.matmul(VZ.matmul(M, WQ), VZ.transpose(VZ.matmul(M, WK))).map(function (row) { return VZ.softmax(VZ.scale(row, 1 / Math.sqrt(D))); }); return VZ.matmul(VZ.matmul(S, VZ.matmul(M, WV)), WO); };
+        var ff = function (M) { return VZ.matmul(VZ.matmul(M, W1).map(function (row) { return row.map(function (v) { return Math.max(0, v); }); }), W2); };
+        if (mode === 'pre') { X = plus(X, att(norm(X))); X = plus(X, ff(norm(X))); }
+        else if (mode === 'post') { X = norm(plus(X, att(X))); X = norm(plus(X, ff(X))); }
+        else { X = plus(X, att(X)); X = plus(X, ff(X)); }
+        size.push(Math.sqrt(VZ.mean([].concat.apply([], X).map(function (v) { return v * v; }))));
+        sim.push(VZ.mean(X.map(function (x, i) { return VZ.cosine(x, X0[i]); })));
+      }
+      return { size: size, sim: sim };
+    }
+    function ensure(st) { if (lastSeed === st.seed) return; lastSeed = st.seed; data = { none: run('none', st.seed), post: run('post', st.seed), pre: run('pre', st.seed) }; }
+    var ROW = [['none', 'no norm', C.dim], ['post', 'post-norm', C.rose], ['pre', 'pre-norm', C.green]];
+    VZ.stage('#v-depth', {
+      height: function (w) { return w < 620 ? 420 : 400; },
+      state: { view: 'size', depth: 32, seed: 1 },
+      controls: [
+        { type: 'seg', key: 'view', label: 'Show', options: [['size', 'Size'], ['sim', 'What is left of the input']] },
+        { type: 'slider', key: 'depth', label: 'Blocks', min: 2, max: 32, step: 1, value: 32, fmt: function (v) { return String(v); } },
+        { type: 'button', label: 'New random weights', onClick: function (st) { st.seed += 1; ensure(st); } }
+      ],
+      init: function (st) { ensure(st); },
+      draw: function (ctx, s, st) {
+        ensure(st);
+        var nar = s.w < 620, size = st.view === 'size', xs = VZ.range(st.depth + 1), B = { x: 4, y: 48, w: s.w - 12, h: s.h - 118 };
+        VZ.legend(ctx, ROW.map(function (q) { return { label: q[1], color: q[2] }; }), 50, 24);
+        var mxl = Math.max(1, Math.ceil(Math.log10(VZ.max(data.none.size.slice(0, st.depth + 1)))));
+        var P = VZ.plot(ctx, B, size ? { xmin: 0, xmax: st.depth, ymin: -0.5, ymax: mxl, xlabel: 'blocks passed', ylabel: 'typical entry size', yticks: VZ.range(mxl + 1), yfmt: function (v) { return v < 4 ? group(Math.pow(10, v)) : '10^' + v; } } : { xmin: 0, xmax: st.depth, ymin: -0.2, ymax: 1.05, xlabel: 'blocks passed', ylabel: 'similarity to the input' });
+        ROW.forEach(function (q) { var ys = data[q[0]][st.view].slice(0, st.depth + 1); if (size) ys = ys.map(function (v) { return Math.log10(v); }); VZ.curve(ctx, P, xs, ys, { color: q[2] }); VZ.dots(ctx, P, [st.depth], [ys[st.depth]], { color: q[2], r: 5 }); });
+        var f = function (v) { return size ? (v >= 1000 ? group(v) : VZ.fmt(v, 1)) : VZ.fmt(v, 2); };
+        VZ.wrap(ctx, 'After ' + st.depth + ' blocks:  ' + ROW.map(function (q) { return q[1] + ' ' + f(data[q[0]][st.view][st.depth]).replace('-', '−'); }).join(',  ') + '.', 16, s.h - (nar ? 56 : 46), s.w - 32, { size: 13, weight: 600 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: parameter calculator */
+  (function () {
+    var VS = [100, 1000, 5000, 10000, 20000, 32000, 50257, 100000, 200000], TS = [128, 256, 512, 1024, 2048, 4096, 8192];
+    VZ.stage('#v-count', {
+      height: function (w) { return w < 620 ? 380 : 340; },
+      state: { v: 6, d: 768, L: 12, h: 12, t: 3, tied: true },
+      controls: [
+        { type: 'slider', key: 'v', label: 'Vocabulary', min: 0, max: VS.length - 1, step: 1, value: 6, fmt: function (v) { return group(VS[Math.round(v)]); } },
+        { type: 'slider', key: 'd', label: 'Width d_model', min: 64, max: 4096, step: 64, value: 768, fmt: function (v) { return group(v); } },
+        { type: 'slider', key: 'L', label: 'Layers', min: 1, max: 80, step: 1, value: 12, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 'h', label: 'Heads', min: 1, max: 64, step: 1, value: 12, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 't', label: 'Context', min: 0, max: TS.length - 1, step: 1, value: 3, fmt: function (v) { return group(TS[Math.round(v)]); } },
+        { type: 'toggle', key: 'tied', label: 'Tie output layer', value: true },
+        { type: 'button', label: 'Smallest GPT-2', onClick: function (st) { st.v = 6; st.d = 768; st.L = 12; st.h = 12; st.t = 3; st.tied = true; } }
+      ],
+      draw: function (ctx, s, st) {
+        var V = VS[Math.round(st.v)], T = TS[Math.round(st.t)], d = st.d, L = st.L, nar = s.w < 620;
+        var parts = [V * d, T * d, L * (4 * d * d + 4 * d), L * (8 * d * d + 5 * d), L * 4 * d + 2 * d, st.tied ? 0 : V * d], tot = VZ.sum(parts);
+        var short = function (n) { return n >= 1e9 ? VZ.fmt(n / 1e9, 2) + 'B' : n >= 1e6 ? VZ.fmt(n / 1e6, 1) + 'M' : n >= 1e3 ? VZ.fmt(n / 1e3, 1) + 'K' : String(n); };
+        VZ.text(ctx, group(tot) + ' parameters', 14, 24, { size: nar ? 17 : 21, weight: 700, color: C.amber });
+        VZ.text(ctx, 'weights alone at 2 bytes each: ' + (tot * 2 >= 1e9 ? VZ.fmt(tot * 2 / 1e9, 1) + ' GB' : VZ.fmt(tot * 2 / 1e6, 1) + ' MB'), 14, 50, { size: 12.5, color: C.dim });
+        var b = { x: 10, y: 74, w: s.w - 20, h: s.h - 118 }, names = nar ? ['tokens', 'positions', 'attention', 'feed-fwd', 'norms', 'output'] : ['token table', 'position table', 'attention', 'feed-forward', 'norms', 'output layer'];
+        VZ.bars(ctx, parts, b, { labels: names, labelW: nar ? 78 : 118, max: VZ.max(parts), fmt: short, color: function (i) { return [C.blue, C.teal, C.amber, C.green, C.dim, C.violet][i]; } });
+        var dh = d / st.h, ok = Math.abs(dh - Math.round(dh)) < 1e-9;
+        var note = ok ? 'each head: ' + dh + ' numbers wide. Heads do not change the count.' : d + ' cannot be split evenly into ' + st.h + ' heads.';
+        VZ.wrap(ctx, note, 14, s.h - (nar ? 38 : 26), s.w - 28, { size: nar ? 11.5 : 12.5, color: ok ? C.dim : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: the full architecture */
+  (function () {
+    /* boxes by column: [id, label] from bottom to top */
+    var ENC = [['es', 'the black cat is sleeping'], ['ee', 'Embedding + position'], ['ea', 'Self-attention'], ['ef', 'Feed-forward'], ['em', 'Encoder output']];
+    var DEC = [['ds', '<s> le chat'], ['de', 'Embedding + position'], ['da', 'Causal self-attention'], ['dc', 'Cross-attention'], ['df', 'Feed-forward'], ['dl', 'Linear + softmax'], ['do', 'noir']];
+    var STEPS = [
+      [['es', 'ee'], 'Source embeddings', '5 tokens × 512', 'Look up a vector for each source word and add its position encoding.'],
+      [['ea'], 'Encoder self-attention', 'weights: 8 heads × 5 × 5', 'Every source word looks at every other, in both directions. No mask: the whole sentence is known.'],
+      [['ef'], 'Encoder feed-forward', '5 × 512 → 5 × 2048 → 5 × 512', 'Each word is processed on its own. Attention and feed-forward form one block, and there are 6 of them.'],
+      [['em'], 'Encoder output', '5 × 512', 'One contextual vector per source word. It is computed once and kept for the whole translation.'],
+      [['ds', 'de'], 'Decoder input', '3 tokens × 512', 'A start token and the words written so far, embedded with their positions.'],
+      [['da'], 'Causal self-attention', 'weights: 8 heads × 3 × 3', 'Each written word looks at itself and at earlier ones, never later.'],
+      [['dc', 'em'], 'Cross-attention', 'weights: 8 heads × 3 × 5', 'Queries from the decoder, keys and values from the encoder output. This is where the source is read.'],
+      [['df'], 'Decoder feed-forward', '3 × 512 → 3 × 2048 → 3 × 512', 'Each position is processed on its own. The three sub-layers form one of 6 decoder blocks.'],
+      [['dl', 'do'], 'Scores for the next word', '3 × 512 → 3 × vocabulary', 'The last position gives a probability for every word in the vocabulary. Say “noir” is chosen.'],
+      [['do', 'ds'], 'Append and repeat', 'next input: 4 tokens', '“noir” joins the decoder input and the decoder runs again. The encoder does not. This ends when the model predicts the end token.']
+    ];
+    VZ.stage('#v-arch', {
+      height: function (w) { return w < 620 ? 620 : 540; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: STEPS.map(function (t, i) { return (i + 1) + '. ' + t[1] + '.'; }) }],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, cur = STEPS[st.step], act = cur[0], k = VZ.prog(s.stepT, 0.4, 0), ph = nar ? 122 : 92, H = s.h - ph - 14, bh = 34, cw = nar ? (s.w - 46) / 2 : Math.min(250, s.w * 0.32), xl = nar ? 10 : s.w / 2 - cw - 50, xr = nar ? s.w - cw - 10 : s.w / 2 + 50, pos = {};
+        var gap = (H - 30 - bh) / 6;
+        function put(list, x, rowOf) { list.forEach(function (b, i) { pos[b[0]] = { x: x, y: H - bh - gap * rowOf(i), w: cw, h: bh, cx: x + cw / 2, t: b[1] }; }); }
+        put(ENC, xl, function (i) { return i === 4 ? 4.15 : i; }); put(DEC, xr, function (i) { return i; });
+        /* frames around the repeated blocks */
+        [['ea', 'ef', '6 encoder blocks'], ['da', 'df', '6 decoder blocks']].forEach(function (g) { var a = pos[g[1]], b = pos[g[0]]; VZ.rrect(ctx, a.x - 7, a.y - 21, a.w + 14, b.y + bh - a.y + 28, 10, { stroke: C.axis, dash: [5, 5] }); });
+        function up(a, b) { var A = pos[a], B = pos[b], on = act.indexOf(b) >= 0; VZ.arrow(ctx, A.cx, A.y, B.cx, B.y + bh + 1, { color: on ? C.amber : C.axis, width: on ? 2.5 : 1.5, head: 8 }); }
+        up('es', 'ee'); up('ee', 'ea'); up('ea', 'ef'); up('ds', 'de'); up('de', 'da'); up('da', 'dc'); up('dc', 'df'); up('df', 'dl'); up('dl', 'do');
+        (function () { var A = pos.ef, B = pos.em, on = act.length === 1 && act[0] === 'em'; VZ.arrow(ctx, A.cx + cw * 0.36, A.y - 21, B.cx + cw * 0.36, B.y + bh + 1, { color: on ? C.amber : C.axis, width: on ? 2.5 : 1.5, head: 8 }); })();
+        [['ef', '6 encoder blocks'], ['df', '6 decoder blocks']].forEach(function (g) { var a = pos[g[0]], w = VZ.measure(ctx, g[1], { size: 11.5 }) + 10; VZ.rrect(ctx, a.cx - w / 2, a.y - 19, w, 15, 3, { fill: C.bg }); VZ.text(ctx, g[1], a.cx, a.y - 11, { size: 11.5, color: C.dim, align: 'center' }); });
+        var on = act.indexOf('dc') >= 0, e = pos.em, c = pos.dc, mx = (e.x + e.w + c.x) / 2, col = on ? C.amber : C.axis;
+        VZ.line(ctx, e.x + e.w, e.y + bh / 2, mx, e.y + bh / 2, { color: col, width: on ? 3 : 1.5 }); VZ.line(ctx, mx, e.y + bh / 2, mx, c.y + bh / 2, { color: col, width: on ? 3 : 1.5 }); VZ.arrow(ctx, mx, c.y + bh / 2, c.x - 1, c.y + bh / 2, { color: col, width: on ? 3 : 1.5, head: 8 });
+        Object.keys(pos).forEach(function (id) {
+          var b = pos[id], a = act.indexOf(id) >= 0, io = id === 'es' || id === 'ds' || id === 'do', t = b.t;
+          if (id === 'ds' && st.step === 9) t = '<s> le chat noir';
+          if (id === 'do' && st.step < 8) t = 'next word: ?'; else if (id === 'do') t = 'next word: noir';
+          var size = nar ? 11 : 13; while (size > 10 && VZ.measure(ctx, t, { size: size, weight: 600, mono: io }) > cw - 8) size -= 0.5;
+          var two = VZ.measure(ctx, t, { size: size, weight: 600, mono: io }) > cw - 8;
+          VZ.rrect(ctx, b.x, b.y, b.w, b.h, 8, { fill: a ? VZ.mix(C.panel, C.amber, 0.3 * k) : C.panel, stroke: a ? C.amber : io ? C.blue : C.axis, width: a ? 2.5 : 1.2 });
+          if (two) { var m = t.lastIndexOf(' ', Math.ceil(t.length / 2) + 1); VZ.text(ctx, t.slice(0, m), b.cx, b.y + 11, { size: 11, weight: 600, mono: io, align: 'center' }); VZ.text(ctx, t.slice(m + 1), b.cx, b.y + 24, { size: 11, weight: 600, mono: io, align: 'center' }); }
+          else VZ.text(ctx, t, b.cx, b.y + bh / 2 + 0.5, { size: Math.max(11, size), weight: 600, mono: io, align: 'center', color: a || io ? C.ink : C.dim });
+        });
+        var py = s.h - ph; VZ.rrect(ctx, 10, py, s.w - 20, ph - 8, 9, { fill: '#121A2B', stroke: C.grid });
+        VZ.text(ctx, cur[1], 22, py + 18, { size: 13.5, weight: 600, color: C.amber });
+        VZ.text(ctx, cur[2], nar ? 22 : s.w - 22, py + (nar ? 38 : 18), { size: nar ? 11.5 : 12.5, mono: true, color: C.green, align: nar ? 'left' : 'right' });
+        VZ.wrap(ctx, cur[3], 22, py + (nar ? 52 : 34), s.w - 44, { size: nar ? 12 : 13, color: C.ink });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You delete every feed-forward network from a transformer and keep the rest. What does the model mainly lose?',
+      options: ['The ability to move information between tokens', 'The nonlinear computation on what each token has gathered', 'The ability to tell positions apart', 'The causal mask'],
+      answer: 1, why: 'Moving information between tokens is attention’s job and still works. Given its weights, attention is a linear mix, so the nonlinear processing inside each token is what disappears. See “What attention leaves undone”.' },
+    { q: 'What does layer norm give for the vector \\([1, 1, 3, 3]\\), before the learned scale and shift?',
+      options: ['[0.125, 0.125, 0.375, 0.375]', '[0, 0, 1, 1]', '[0.5, 0.5, 1.5, 1.5]', '[−1, −1, 1, 1]'],
+      answer: 3, why: 'The mean is 2, the variance is \\((1 + 1 + 1 + 1)/4 = 1\\), so the standard deviation is 1, and \\((x - 2)/1 = [-1, -1, 1, 1]\\). See “Layer normalization, by hand”.' },
+    { q: 'A block has width \\(d = 100\\). Ignoring biases and norms, how many parameters does it have?',
+      options: ['120,000', '40,000', '80,000', '12,000'],
+      answer: 0, why: 'Attention has \\(4d^2 = 40{,}000\\) and the feed-forward network \\(8d^2 = 80{,}000\\), together \\(12d^2 = 120{,}000\\). See “Counting parameters”.' },
+    { q: 'Which line is the pre-norm version of a sub-layer \\(f\\), and why is it preferred in deep stacks?',
+      options: ['\\(x \\leftarrow \\operatorname{Norm}(x + f(x))\\), because the output always has size 1', '\\(x \\leftarrow \\operatorname{Norm}(f(x))\\), because it needs no addition', '\\(x \\leftarrow x + f(\\operatorname{Norm}(x))\\), because the stream itself is never rescaled and a direct path stays open', '\\(x \\leftarrow x + \\operatorname{Norm}(f(x))\\), because it has fewer parameters'],
+      answer: 2, why: 'In pre-norm only the copy read by the sub-layer is normalized, so the stream runs from bottom to top as a plain sum. In post-norm each norm rescales everything that came before. See “Pre-norm or post-norm”.' },
+    { q: 'An encoder-decoder translates a 20-token sentence into 15 tokens, one at a time. How often does each stack run (without teacher forcing)?',
+      options: ['Encoder 20 times, decoder 15 times', 'Encoder once, decoder 15 times', 'Both once', 'Both 15 times'],
+      answer: 1, why: 'The source does not change, so its encoding is computed once and reused by cross-attention. The decoder runs once for each token it writes. See “Encoder, decoder, and both”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

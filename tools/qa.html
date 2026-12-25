@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>QA: real-browser pass over every lesson</title>
+<style>
+  body { font: 14px/1.5 -apple-system, sans-serif; margin: 1rem; }
+  iframe { border: 1px solid #999; display: block; margin: 0.5rem 0; }
+  table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: 2px 8px; text-align: left; font-variant-numeric: tabular-nums; }
+  .bad { background: #fde2e0; } .ok { background: #e4f5ea; }
+</style>
+</head>
+<body>
+<h1>Real-browser pass</h1>
+<p>Serve the course folder over http (python3 -m http.server) and open this page. It loads every lesson at desktop and phone width, runs each
+figure through simulated animation frames, and reports script errors, the time each frame takes to compute and paint, and sideways overflow.
+Query: <code>?only=w17,w18</code> limits the run, <code>?w=375</code> sets the phone width.</p>
+<p id="status">Starting…</p>
+<iframe id="f" width="1200" height="800"></iframe>
+<table id="t"><thead><tr><th>page</th><th>width</th><th>figures</th><th>animated</th><th>slowest avg ms / frame</th><th>longest frame ms</th><th>overflow px</th><th>errors</th></tr></thead><tbody></tbody></table>
+<script src="../assets/js/curriculum.js"></script>
+<script>
+(async function () {
+  'use strict';
+  var q = new URLSearchParams(location.search), only = (q.get('only') || '').split(',').filter(Boolean), phone = +(q.get('w') || 375);
+  var weeks = window.COURSE.weeks.filter(function (w) { return !only.length || only.indexOf(w.id) >= 0; });
+  var f = document.getElementById('f'), status = document.getElementById('status'), tb = document.querySelector('#t tbody'), out = [];
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function load(url, width) { return new Promise(function (res) { f.width = width; f.onload = function () { res(); }; f.src = url; }); }
+  /* Animation frames are throttled when the browser pane is in the background, so time the work directly:
+     run simulated frames and measure how long each one takes to compute and paint. */
+  function cost(win, st, n) {
+    var was = st.S.playing, worst = 0, t0 = win.performance.now(); st.S.playing = true;
+    for (var j = 0; j < n; j++) { var a = win.performance.now(); st._step(1 / 60); worst = Math.max(worst, win.performance.now() - a); }
+    st.S.playing = was; return { avg: (win.performance.now() - t0) / n, worst: worst };
+  }
+  function offenders(doc) {
+    var cw = doc.documentElement.clientWidth, bad = [];
+    function clipped(e) { for (var p = e.parentElement; p && p !== doc.body; p = p.parentElement) { if (doc.defaultView.getComputedStyle(p).overflowX !== 'visible') return true; } return false; }
+    Array.prototype.forEach.call(doc.querySelectorAll('body *'), function (e) { var r = e.getBoundingClientRect(); if (r.width > 0 && r.right > cw + 1 && bad.length < 3 && !clipped(e) && !bad.some(function (b) { return b.el.contains(e); })) bad.push({ el: e, s: e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && e.className.baseVal == null ? '.' + String(e.className).split(' ')[0] : '') + ' +' + Math.round(r.right - cw) + 'px' }); });
+    return bad.map(function (b) { return b.s; });
+  }
+  for (var i = 0; i < weeks.length; i++) {
+    var w = weeks[i], widths = [1440, 960, phone];
+    for (var k = 0; k < widths.length; k++) {
+      var rec = { id: w.id, width: widths[k], figures: 0, animated: 0, fps: null, worst: 0, overflow: 0, errors: [], text: [] };
+      status.textContent = 'Checking ' + w.id + ' at ' + widths[k] + ' px (' + (i + 1) + ' of ' + weeks.length + ')';
+      try {
+        await load('../lessons/' + w.slug + '.html?qa=' + Date.now(), widths[k]); await sleep(700);
+        var win = f.contentWindow, doc = win.document, VZ = win.VZ;
+        if (!VZ) { rec.errors.push('page did not load or has no toolkit'); }
+        else {
+          rec.figures = VZ.stages.length;
+          rec.overflow = Math.max(0, doc.documentElement.scrollWidth - doc.documentElement.clientWidth);
+          if (rec.overflow > 1) rec.errors.push('overflow: ' + offenders(doc).join(', '));
+          for (var s = 0; s < VZ.stages.length; s++) {
+            var st = VZ.stages[s];
+            st.el.scrollIntoView({ block: 'center', behavior: 'instant' }); await sleep(60);
+            if (st.opts.animate) rec.animated++;
+            var m = cost(win, st, st.opts.animate ? 180 : 20);
+            rec.worst = Math.max(rec.worst, Math.round(m.worst));
+            rec.fps = Math.max(rec.fps || 0, Math.round(m.avg * 10) / 10);
+            if (st.canvas.width < 100 || st.canvas.height < 100) rec.errors.push(st.id + ': canvas not sized');
+            if (m.avg > 12) rec.errors.push(st.id + ': slow, ' + m.avg.toFixed(1) + ' ms per frame');
+          }
+          VZ.audit = true; VZ.auditLog = []; VZ._audSeen = {};   /* text audit at the size this window really gives each figure */
+          VZ.stages.forEach(function (st) { try { st._test(); } catch (e) { rec.errors.push(st.id + ' test: ' + e); } });
+          VZ.audit = false; rec.text = VZ.auditLog.slice(0, 40);
+          rec.errors = rec.errors.concat(win.__tbtErrors || []);
+        }
+      } catch (e) { rec.errors.push('qa: ' + e); }
+      out.push(rec);
+      var bad = rec.errors.length || rec.overflow > 1 || rec.worst > 120 || rec.figures < 3;
+      var tr = document.createElement('tr'); tr.className = bad ? 'bad' : 'ok';
+      tr.innerHTML = '<td>' + w.id + '</td><td>' + rec.width + '</td><td>' + rec.figures + '</td><td>' + rec.animated + '</td><td>' + (rec.fps == null ? '' : rec.fps) + '</td><td>' + rec.worst + '</td><td>' + rec.overflow + '</td><td></td>';
+      tr.lastChild.textContent = rec.errors.join(' | ').slice(0, 300); tb.appendChild(tr);
+    }
+  }
+  window.__qa = out;
+  status.textContent = 'Done: ' + out.length + ' runs, ' + out.filter(function (r) { return r.errors.length || r.overflow > 1 || r.worst > 120 || r.figures < 3; }).length + ' flagged.';
+})();
+</script>
+</body>
+</html>

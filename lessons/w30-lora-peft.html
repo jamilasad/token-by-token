@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 30 · Parameter-efficient fine-tuning · Token by Token</title>
+<meta name="description" content="Adapt a large model while training well under one percent of its weights: low rank explained from scratch, LoRA derived and merged, QLoRA, adapters, prompt tuning and DoRA.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w30">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Parameter-efficient fine-tuning</h1>
+  <p class="lede">Fine-tuning a model means storing a gradient and two running averages for every weight it has, and saving a full copy for every job. This week you learn to leave the weights alone and train a small correction beside them, often less than one percent of the size, that you can switch on, off or swap.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In weeks 28 and 29 you fine-tuned models by letting all or some of their weights move. For the tiny models in the notebooks that costs nothing. Take a model with 7 billion parameters. At 2 bytes per weight the model itself fills 14 GB. Full training also needs a gradient per weight and, for AdamW, two running averages. Kept at 4 bytes each, those add 84 GB. And if you tune the model for ten customers, you store ten complete copies.</p>
+  <p><span class="term">Parameter-efficient fine-tuning</span>, or PEFT, is a family of methods that freeze the model and train a small number of new values. The best known is LoRA, and to understand it you need one idea from linear algebra: rank. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain what a low-rank matrix is, and rebuild a matrix from its largest simple pieces.</li>
+    <li>Derive the LoRA update, say why one of its two matrices starts at zero, and count its parameters.</li>
+    <li>Merge a LoRA update into a weight matrix and check that nothing changed.</li>
+    <li>Choose rank, scale and target layers sensibly, and recognize when low rank is not enough.</li>
+    <li>Say where the trainable numbers sit in QLoRA, DoRA, adapters, prefix tuning and prompt tuning.</li>
+  </ul>
+</section>
+
+<section id="rank">
+  <h2>Low-rank matrices</h2>
+  <p>Think of a multiplication table. It has a hundred entries, but you do not need to store a hundred numbers. You need the row labels and the column labels, and every entry is a product of two of them. A matrix that can be written this way, as one column times one row, is called a <span class="term">rank-one</span> matrix. With the column \(u = (1, 2, -1)\) and the row \(v = (3, 0, 1, -2)\):</p>
+  <div class="math-block">\[ u v^{\top} = \begin{pmatrix} 3 & 0 & 1 & -2 \\ 6 & 0 & 2 & -4 \\ -3 & 0 & -1 & 2 \end{pmatrix} \]</div>
+  <p>Every row is a multiple of \(v\). Twelve entries, but only \(3 + 4 = 7\) numbers of real content. Add two rank-one matrices and you can express more; add three, more still. The <span class="term">rank</span> of a matrix is the smallest number of rank-one pieces that add up to it. A matrix with \(m\) rows and \(n\) columns can have rank up to the smaller of \(m\) and \(n\). If its rank \(r\) is far below that, it is called <span class="term">low rank</span>, and it can be stored as \(r\) columns and \(r\) rows: \(r(m+n)\) numbers in place of \(mn\).</p>
+  <p>Most matrices in practice have full rank, because a bit of noise in every entry is enough to spoil an exact pattern. But they may be <em>close</em> to low rank. A tool called the <span class="term">singular value decomposition</span>, or SVD, makes this precise. It takes any matrix and writes it as a sum of rank-one pieces, sorted from the most important to the least:</p>
+  <div class="math-block">\[ M = \sigma_1 u_1 v_1^{\top} + \sigma_2 u_2 v_2^{\top} + \sigma_3 u_3 v_3^{\top} + \cdots \]</div>
+  <p>Each \(u\) and \(v\) has length 1, so the numbers \(\sigma_1 \ge \sigma_2 \ge \dots\), the <span class="term">singular values</span>, carry all the size. Stop after \(r\) terms and you have the closest rank-\(r\) matrix to \(M\) that exists. You need not know how the SVD is computed. Any numerical library has it. What matters is the picture: a stack of simple patterns, biggest first.</p>
+
+  <figure class="viz" id="v-rank">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Rebuilding a matrix from its biggest pieces.</strong> On the left is a matrix, next to it the sum of its first r rank-one pieces, and below are its singular values, with the ones in use in amber. The decomposition is computed in this page. Raise the rank one step at a time, and compare a matrix made of three patterns plus noise, a small picture, and pure noise.</figcaption>
+  </figure>
+
+  <p>With “three patterns plus noise”, watch the error drop steeply until rank 3 and then creep. What is left is noise. With “pure noise” there is no such corner: every piece matters about as much as the next, and no short description exists. The picture lies in between. So “is this matrix low rank?” is really the question “how fast do its singular values fall?”.</p>
+</section>
+
+<section id="lora">
+  <h2>LoRA: train the change, in low-rank form</h2>
+  <p>Fine-tuning takes a weight matrix \(W\) and ends with a slightly different one, \(W + \Delta W\). The weights themselves had to absorb a whole language. The <em>change</em> only has to turn a general model into one that does your job. The bet behind <span class="term">LoRA</span>, short for low-rank adaptation (a 2021 paper by Hu and colleagues), is that this change can be simple: low rank.</p>
+  <p>So do not train \(\Delta W\) as a full matrix and hope. Write it as a product of two thin matrices from the beginning, freeze \(W\), and train only those two:</p>
+  <div class="math-block">\[ W' = W + \frac{\alpha}{r}\, B A, \qquad A \in \mathbb{R}^{r \times n},\; B \in \mathbb{R}^{m \times r} \]</div>
+  <p>Read it as a detour. The input \(x\) goes through \(W\) as always. It also goes through \(A\), which squeezes it down to \(r\) numbers, and then through \(B\), which spreads those out to the output size. The two results are added. \(BA\) can never have a rank above \(r\), because everything passes through that narrow middle.</p>
+
+  <figure class="viz" id="v-path">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The LoRA path, one operation at a time.</strong> An input of four numbers goes through a frozen 3 × 4 weight and through a rank-1 correction, and the last steps fold the correction into the weight. The numbers are small made-up ones, and every result is computed from them. Change the scale with the slider, and set it to zero to get the original model back.</figcaption>
+  </figure>
+
+  <h3>Why B starts at zero</h3>
+  <p>Before training we want the model to behave exactly like the pretrained one. So the correction must start at zero. Setting \(B = 0\) does that, while \(A\) starts as small random numbers. Why not set both to zero? The gradient of \(B\) is multiplied by \(A\), and the gradient of \(A\) is multiplied by \(B\). If both are zero, both gradients are zero, and nothing ever moves. With \(A\) random, \(B\) gets a gradient at the first step, and from the second step on both learn.</p>
+  <h3>What alpha does</h3>
+  <p>The factor \(\alpha / r\) scales the correction. Dividing by \(r\) keeps the size of the update roughly comparable when you change the rank, so that you need not search for a new learning rate each time. Common practice is to fix \(\alpha\) at once or twice the first rank you try and then leave it. It is a volume knob, and it overlaps with the learning rate.</p>
+<pre><code class="language-python">class LoRALinear(nn.Module):
+    def __init__(self, linear, r=8, alpha=16):
+        super().__init__()
+        self.linear = linear
+        for p in linear.parameters():
+            p.requires_grad = False                                   # W is frozen
+        self.A = nn.Parameter(torch.randn(r, linear.in_features) / math.sqrt(linear.in_features))
+        self.B = nn.Parameter(torch.zeros(linear.out_features, r))    # no change at the start
+        self.scale = alpha / r
+
+    def forward(self, x):
+        return self.linear(x) + (x @ self.A.T @ self.B.T) * self.scale</code></pre>
+</section>
+
+<section id="count">
+  <h2>The parameter arithmetic</h2>
+  <p>Take one weight matrix of GPT-2 small, 768 by 768. Full fine-tuning trains \(768 \times 768 = 589{,}824\) numbers. LoRA with rank 8 trains \(8 \times (768 + 768) = 12{,}288\), about 2 percent. The saving improves with size, because the full count grows with the square of the width and the LoRA count only in proportion to it. At width 4,096 the same rank trains 0.4 percent of the matrix.</p>
+
+  <figure class="viz" id="v-count">
+    <div class="viz-stage"></div>
+    <figcaption><strong>How thin is thin?</strong> The frozen square and the two amber strips are drawn to the same scale: B is as tall as W and r wide, and A is as wide as W and r tall. Change the width and the rank, choose which matrices of a block get a correction, and read off the trainable share of a 32-block model with a plain GPT-style block, embeddings left out.</figcaption>
+  </figure>
+
+  <p>Set the width to 4,096 and the rank to 8: the strips nearly vanish. Now push the rank up. When \(r\) reaches half the width, the two strips together hold as many numbers as the square, and the method has lost its point.</p>
+  <p>The count matters mostly because of what training stores <em>per trainable number</em>. In the example at the top, the 84 GB of gradients and averages shrinks to well under 1 GB. And what you save to disk for each job is only \(A\) and \(B\).</p>
+</section>
+
+<section id="merge">
+  <h2>Merging, and choosing the settings</h2>
+  <p>While training, the detour costs a little time at every layer. When you are done you can remove it. Since</p>
+  <div class="math-block">\[ Wx + \tfrac{\alpha}{r} BAx = \left(W + \tfrac{\alpha}{r} BA\right) x, \]</div>
+  <p>you can add the correction to \(W\) once and go back to an ordinary layer. This is <span class="term">merging</span>. The model is then exactly as fast as the original. In the notebook the largest difference in any output score before and after merging is about 0.00001, which is floating-point rounding.</p>
+  <p>Not merging has its own advantage. One frozen base can stay in memory with many small corrections beside it, one per customer or task, chosen per request. In the practice notebook you write the function that serves such a mixed batch.</p>
+  <p>Three settings matter:</p>
+  <ul>
+    <li><strong>Which layers.</strong> The original paper adapted attention projections. Including the feed-forward layers costs more and often helps on harder changes.</li>
+    <li><strong>Rank.</strong> Values from 4 to 64 are usual. The notebook adapts a tiny model to a new style of sentence, on which the untouched base has a loss of 6.80. Attention-only LoRA reaches 0.79 at rank 1, 0.65 at rank 4 and 0.56 at rank 16. Full fine-tuning reaches 0.47. The first rank buys nearly everything.</li>
+    <li><strong>Learning rate.</strong> Often several times higher than for full fine-tuning, since the correction starts from nothing and there are few numbers to move.</li>
+  </ul>
+  <h3>Was the bet right?</h3>
+  <p>The notebook also fine-tunes the same model fully, subtracts the weights before from the weights after, and takes the SVD of the difference. In one attention matrix, the first 4 of 48 pieces hold 61 percent of the change. The first 4 pieces of the weight itself hold 21 percent, and of a random matrix, 18. The change is far more concentrated than the weights. It is not exactly low rank, which is why the full fine-tune still wins by a little.</p>
+</section>
+
+<section id="qlora">
+  <h2>QLoRA: a rough base, a precise correction</h2>
+  <p>With the trainable part so small, the frozen model is what fills the memory. The frozen model is only read, never updated. So it can be stored roughly. Storing weights with fewer bits is called <span class="term">quantization</span>, and it is the topic of week 33. For now: 4 bits can name 16 different values, so each weight is rounded to the nearest of 16 levels, with a scale kept for every small group of weights.</p>
+  <p><span class="term">QLoRA</span> stores the frozen base in 4 bits and puts LoRA corrections in higher precision on top. For 7 billion weights, 14 GB becomes about 3.5 GB plus some bookkeeping, which fits on an ordinary graphics card. During the forward pass, each layer's weights are expanded to higher precision as they are needed. The gradients flow through the rounded base into \(A\) and \(B\), which can even learn to make up for some of the rounding error.</p>
+  <p>Why not train the 4-bit weights directly? A training step changes a weight by a tiny amount, usually far less than the gap between two of the 16 levels. Rounded back, the weight would not move at all.</p>
+</section>
+
+<section id="family">
+  <h2>The rest of the family</h2>
+  <p>LoRA is one answer to the question “where do we put a few trainable numbers?”. There are others, and the differences are easiest to see on a drawing.</p>
+
+  <figure class="viz" id="v-where">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Where the trainable numbers live.</strong> One transformer block, simplified, with its input tokens. Gray parts are frozen, and amber marks everything that is trained under the chosen method. The counts are computed for all 12 blocks of GPT-2 small with the settings written on the board, which are typical choices and not the only ones.</figcaption>
+  </figure>
+
+  <ul>
+    <li><strong>Adapters</strong> (2019) insert a small network after a frozen sublayer: a linear layer down to, say, 64 numbers, a nonlinearity, a linear layer back up, and a skip connection around it. They came before LoRA. Because of the nonlinearity they cannot be merged away, so they always cost some time.</li>
+    <li><strong>Prompt tuning</strong> leaves the network untouched and trains a few made-up token vectors placed in front of the input. They are like a prompt written in vectors in place of words, so no word needs to correspond to them. It is the smallest method, and it can only steer what the model can already do.</li>
+    <li><strong>Prefix tuning</strong> does the same at every layer: it trains extra key and value vectors that all tokens can attend to in each block. It has more reach than prompt tuning, and it uses up part of the context window in the same way.</li>
+    <li><strong>DoRA</strong> refines LoRA. It splits a weight matrix into the <em>length</em> of each of its vectors and their <em>direction</em>, trains the lengths directly, and lets a low-rank update change the directions. It adds one number per output on top of LoRA, and it can be merged too.</li>
+  </ul>
+  <p>The notebook builds most of these and compares them on one toy task. Prompt tuning does badly there (a loss of 5.4, where LoRA has 0.65), for a good reason: the tiny base has never seen the new word order, and steering cannot supply it.</p>
+  <h3>When this is not enough</h3>
+  <p>Low rank is a limit on how complicated the change can be. A new tone, format or narrow task is a simple change. A new language, or a large body of new facts, is not. If raising the rank keeps helping and you are still far from the result of full fine-tuning, the change your job needs is not small. Use full fine-tuning, or continued pretraining on the new text.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“LoRA makes the model smaller or faster.”</strong> It makes <em>training</em> cheaper. The full frozen model is still there and still runs. After merging, the model is the same size and speed as before.</li>
+    <li><strong>“The weight matrices of a language model are low rank.”</strong> The claim is about the <em>change</em> during fine-tuning. The weights themselves are close to full rank, as the notebook's plot shows.</li>
+    <li><strong>“Rank 8 means only 8 numbers can change.”</strong> Every entry of \(W + BA\) can change. The entries cannot change independently of one another.</li>
+    <li><strong>“LoRA prevents forgetting.”</strong> With the correction switched on, the notebook's model forgot its old style about as thoroughly as the fully tuned one. What LoRA offers is that you can switch the correction off and have the original back.</li>
+    <li><strong>“QLoRA trains a 4-bit model.”</strong> The 4-bit weights are frozen. What is trained is the higher-precision correction.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>That a rank-8 change can redirect a model with billions of weights is a finding about models, and not only a trick for saving memory. It suggests that fine-tuning moves along few directions in weight space. That invites questions you can test on small models: do two tasks use the same directions? Can corrections for two skills be added? What is the smallest rank at which a behavior appears?</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Treat a correction as a small file with an owner, a version and the exact base it belongs to. It is worthless on any other base. LoRA is a sensible first try for most tuning jobs: cheap to train, quick to roll back, and many can share one deployed model. Budget your effort for the data and the evaluation, since those decide the result far more often than the rank does.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Any matrix is a sum of rank-one pieces, and if the first few carry most of the size, a short description is nearly as good.</li>
+    <li>LoRA freezes \(W\) and trains a scaled product \(BA\) of two thin matrices, with \(B\) starting at zero so that training begins at the original model.</li>
+    <li>It trains \(r(m+n)\) numbers in place of \(mn\), and the correction can be merged into the weight for free inference.</li>
+    <li>QLoRA stores the frozen base in 4 bits and keeps the correction precise.</li>
+    <li>Adapters, prefix tuning, prompt tuning and DoRA put the trainable numbers elsewhere, with different reach and cost.</li>
+    <li>Low rank suits changes of style, format and narrow task, and it falls short when the model needs a great deal of new knowledge.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function commas(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  /* ---------------------------------------------------------------- figure 1: low-rank explorer */
+  (function () {
+    /* singular value decomposition by Jacobi rotations on the columns (one-sided Jacobi) */
+    function svd(M) {
+      var A = VZ.transpose(M), n = A.length, V = VZ.range(n).map(function (i) { return VZ.range(n).map(function (j) { return i === j ? 1 : 0; }); });
+      for (var sweep = 0; sweep < 40; sweep++) {
+        var off = 0;
+        for (var p = 0; p < n - 1; p++) for (var q = p + 1; q < n; q++) {
+          var a = VZ.dot(A[p], A[p]), b = VZ.dot(A[q], A[q]), c = VZ.dot(A[p], A[q]);
+          if (Math.abs(c) < 1e-12 * Math.sqrt(a * b) + 1e-300) continue;
+          off += Math.abs(c); var z = (b - a) / (2 * c), t = (z >= 0 ? 1 : -1) / (Math.abs(z) + Math.sqrt(1 + z * z)), cs = 1 / Math.sqrt(1 + t * t), sn = cs * t;
+          [A, V].forEach(function (X) { for (var k = 0; k < X[p].length; k++) { var x = X[p][k], y = X[q][k]; X[p][k] = cs * x - sn * y; X[q][k] = sn * x + cs * y; } });
+        }
+        if (off < 1e-10) break;
+      }
+      return VZ.range(n).map(function (i) { var s = VZ.norm(A[i]); return { s: s, u: A[i].map(function (v) { return s > 1e-9 ? v / s : 0; }), v: V[i] }; }).sort(function (x, y) { return y.s - x.s; });
+    }
+    var N = 12, data = {}, PIC = ['............', '..########..', '.#........#.', '.#..#..#..#.', '.#..#..#..#.', '.#........#.', '.#.#....#.#.', '.#..####..#.', '.#........#.', '..########..', '............', '............'];
+    (function () {
+      var r = VZ.rng(4), noise = function (k) { return VZ.range(N).map(function () { return VZ.range(N).map(function () { return r.normal() * k; }); }); };
+      var U = VZ.range(N).map(function () { return [r.normal(), r.normal(), r.normal()]; }), V = VZ.range(3).map(function (i) { return VZ.range(N).map(function () { return r.normal() * [1.3, 1, 0.8][i]; }); });
+      var P = VZ.matmul(U, V), E = noise(0.25);
+      var mats = { three: P.map(function (row, i) { return VZ.add(row, E[i]); }), pic: PIC.map(function (l) { return l.split('').map(function (c) { return c === '#' ? 1 : 0; }); }), noise: noise(1) };
+      Object.keys(mats).forEach(function (k) { data[k] = { M: mats[k], svd: svd(mats[k]), max: VZ.max([].concat.apply([], mats[k]).map(Math.abs)) }; });
+    })();
+    VZ.stage('#v-rank', {
+      height: function (w) { return w < 620 ? 470 : 430; },
+      controls: [
+        { type: 'slider', key: 'r', label: 'Rank r', min: 0, max: 12, step: 1, value: 1, fmt: function (v) { return String(v); } },
+        { type: 'seg', key: 'm', label: 'Matrix', options: [['three', 'Three patterns + noise'], ['pic', 'A small picture'], ['noise', 'Pure noise']] }
+      ],
+      draw: function (ctx, s, st) {
+        var d = data[st.m], A = VZ.zeros(N, N), nar = s.w < 620, i, j, k;
+        for (k = 0; k < st.r; k++) for (i = 0; i < N; i++) for (j = 0; j < N; j++) A[i][j] += d.svd[k].s * d.svd[k].u[i] * d.svd[k].v[j];
+        var tot = 0, left = 0; d.svd.forEach(function (p, q) { tot += p.s * p.s; if (q >= st.r) left += p.s * p.s; });
+        var err = Math.sqrt(left / tot), size = Math.min((s.w - (nar ? 42 : 206)) / 2, 236), x1 = nar ? 14 : 14, x2 = x1 + size + 14;
+        var o = { scale: 'div', min: -d.max, max: d.max, values: false, gap: 1 };
+        VZ.text(ctx, 'Original, 12 × 12', x1, 18, { size: 13, weight: 600 }); VZ.text(ctx, 'Sum of ' + st.r + (st.r === 1 ? ' piece' : ' pieces'), x2, 18, { size: 13, weight: 600, color: C.amber });
+        VZ.heatmap(ctx, d.M, { x: x1, y: 32, w: size, h: size }, o); VZ.heatmap(ctx, A, { x: x2, y: 32, w: size, h: size }, o);
+        var tx = nar ? 14 : x2 + size + 26, ty = nar ? size + 54 : 50, lines = [['Error left', (err * 100).toFixed(err > 0.0995 || err < 1e-6 ? 0 : 1) + ' %', err < 0.15 ? C.green : C.rose], ['Numbers stored', commas(st.r * 24) + ' against 144', st.r * 24 < 144 ? C.green : C.rose]];
+        lines.forEach(function (l, q) { if (nar) { var w = VZ.text(ctx, l[0] + ':  ', tx, ty + q * 20, { size: 12.5, color: C.dim }); VZ.text(ctx, l[1], tx + w + 4, ty + q * 20, { size: 12.5, weight: 600, color: l[2] }); } else { VZ.text(ctx, l[0], tx, ty + q * 58, { size: 12.5, color: C.dim }); VZ.text(ctx, l[1], tx, ty + 22 + q * 58, { size: 17, weight: 700, color: l[2] }); } });
+        if (!nar) VZ.wrap(ctx, 'Error: size of the difference divided by the size of the original.', tx, ty + 116, s.w - tx - 14, { size: 12, color: C.dim });
+        var by = nar ? size + 100 : size + 58;
+        VZ.text(ctx, 'Singular values: how big each piece is', 14, by, { size: 12.5, weight: 600 });
+        VZ.bars(ctx, d.svd.map(function (p) { return p.s; }), { x: 14, y: by + 8, w: s.w - 28, h: s.h - by - 14 }, { vertical: true, labels: VZ.range(N).map(function (q) { return String(q + 1); }), color: function (q) { return q < st.r ? C.amber : C.faint; }, fmt: function (v) { return VZ.fmt(v, 1); } });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: the forward path */
+  (function () {
+    var x = [1, 2, -1, 0.5], W = [[0.4, -0.2, 0.6, 1.0], [-0.5, 0.3, 0.2, 0.4], [0.8, 0.1, -0.3, -0.6]], A = [[0.5, 1.0, 0, -1.0]], B = [[0.6], [-0.4], [0.2]];
+    VZ.stage('#v-path', {
+      height: function (w) { return w < 620 ? 520 : 400; }, state: {},
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The frozen path: multiply the input by W. This is the pretrained layer, unchanged.',
+          'The detour, first half: A squeezes four numbers down to one, because the rank here is 1.',
+          'The detour, second half: B spreads that one number over the three outputs, and the scale α/r multiplies the result.',
+          'Add the two paths. This is the output of the LoRA layer.',
+          'Now merge: compute B·A (a full 3 × 4 matrix, but only of rank 1), scale it and add it to W.',
+          'One ordinary matrix gives the same output in one step. The detour is gone.'] },
+        { type: 'slider', key: 'a', label: 'Scale α/r', min: 0, max: 3, step: 0.5, value: 2, fmt: function (v) { return v.toFixed(1); } }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, k = VZ.prog(s.stepT, 0.55, 0.05), step = st.step, f1 = function (v) { return VZ.fmt(v, 1); }, f2 = function (v) { return VZ.fmt(v, 2); };
+        var wx = VZ.matvec(W, x), ax = VZ.matvec(A, x), bax = B.map(function (b) { return b[0] * ax[0] * st.a; }), out = VZ.add(wx, bax), BA = VZ.matmul(B, A).map(function (r) { return VZ.scale(r, st.a); }), M = W.map(function (r, i) { return VZ.add(r, BA[i]); }), mx = VZ.matvec(M, x);
+        var tight = VZ.clamp((690 - s.w) / 70, 0, 1), cw = nar ? Math.min(42, (s.w - 40) / 7.4) : Math.min(46, (s.w - 98) / 12), ch = 32, fmt = { scale: 'div', min: -2.5, max: 2.5 };
+        function mat(m, X, Y, t, col, al, f) { ctx.save(); ctx.globalAlpha = al == null ? 1 : al; VZ.text(ctx, t, X, Y - 13, { size: 12.5, weight: 600, color: col || C.ink }); m.forEach(function (row, i) { row.forEach(function (v, j) { var fl = VZ.div(v / 2.5); VZ.rrect(ctx, X + j * cw + 1, Y + i * ch + 1, cw - 2, ch - 2, 5, { fill: fl }); VZ.text(ctx, (f || f1)(v), X + j * cw + cw / 2, Y + i * ch + ch / 2, { size: 11.5, mono: true, align: 'center', color: VZ.on(fl) }); }); }); if (col) VZ.rrect(ctx, X - 2, Y - 2, m[0].length * cw + 4, m.length * ch + 4, 7, { stroke: col, width: 1.5 }); ctx.restore(); }
+        function vec(v, X, Y, t, col, al) { mat(v.map(function (q) { return [q]; }), X, Y, t, col, al, f2); }
+        var x0 = 16, y1 = 40, xm = x0 + cw + (nar ? 28 : 60), xo = xm + 4 * cw + (nar ? 28 : 70 - 10 * tight);
+        if (step < 4) {
+          vec(x, x0, y1, 'x', C.blue);
+          mat(W, xm, y1, 'W  (frozen)', C.faint); VZ.text(ctx, '→', xo - (nar ? 14 : 36), y1 + 1.5 * ch, { size: 16, align: 'center', color: C.dim });
+          vec(wx, xo, y1, 'W·x', step === 0 ? C.green : null, step === 0 ? k : 1);
+          var y2 = y1 + 4 * ch + 50;
+          if (step >= 1) {
+            mat(A, xm, y2 + ch, 'A  (trained)', C.amber, step === 1 ? k : 1);
+            var xb = nar ? x0 : xm + 4 * cw + 60 - 16 * tight, yb = nar ? y2 + 3 * ch + 24 : y2;
+            if (!nar) { vec(ax, xb, y2 + ch, 'A·x', step === 1 ? C.green : null, step === 1 ? k : 1); xb += cw + 56 - 14 * tight; } else { vec(ax, xo, y2 + ch, 'A·x', step === 1 ? C.green : null, step === 1 ? k : 1); }
+            if (step >= 2) { mat(B, xb, yb, 'B  (trained)', C.amber, step === 2 ? k : 1); vec(bax, xb + cw + (nar ? 64 : 80 - 36 * tight), yb, 'scaled B·A·x', step === 2 ? C.green : null, step === 2 ? k : 1); }
+            if (step === 3) { var xs = nar ? xb + cw * 2 + 146 : Math.min(xo + cw + 110, s.w - 14 - VZ.measure(ctx, 'sum of both paths', { size: 12.5, weight: 600 })); vec(out, nar ? Math.min(xs, s.w - cw - 14) : xs, nar ? yb : y1, nar ? 'sum' : 'sum of both paths', C.green, k); if (!nar) VZ.text(ctx, '+ detour →', (xo + cw + xs) / 2, y1 + 1.5 * ch, { size: 12, align: 'center', color: C.dim }); }
+          }
+          var m = ['W·x = ' + wx.map(f2).join(', ') + '. First entry: ' + W[0].map(function (w, i) { return '(' + f1(w) + ')(' + f1(x[i]) + ')'; }).join(' + ') + ' = ' + f2(wx[0]), 'A·x = ' + A[0].map(function (w, i) { return '(' + f1(w) + ')(' + f1(x[i]) + ')'; }).join(' + ') + ' = ' + f2(ax[0]), 'B times ' + f2(ax[0]) + ' times the scale ' + f1(st.a) + ' = ' + bax.map(f2).join(', '), 'Output: ' + out.map(function (v, i) { return f2(wx[i]) + ' + ' + f2(bax[i]).replace(/^-/, '−') + ' = ' + f2(v); }).join(';   ')][step];
+          VZ.wrap(ctx, m, 14, s.h - (nar ? 62 : 42), s.w - 28, { size: nar ? 11.5 : 12.5, mono: true, color: C.amber });
+        } else {
+          var gap = nar ? 0 : Math.min(50, (s.w - 30 - 12 * cw) / 2), xx = x0;
+          if (step === 4) {
+            mat(W, xx, y1, 'W', C.faint); var X2 = nar ? x0 : xx + 4 * cw + gap, Y2 = nar ? y1 + 3 * ch + 42 : y1; if (!nar) VZ.text(ctx, '+', X2 - gap / 2, y1 + 1.5 * ch, { size: 18, align: 'center', color: C.dim });
+            mat(BA, X2, Y2, nar ? '+  scale × B·A' : 'scale × B·A', C.amber, k, f2); var X3 = nar ? x0 : X2 + 4 * cw + gap, Y3 = nar ? Y2 + 3 * ch + 42 : y1; if (!nar) VZ.text(ctx, '=', X3 - gap / 2, y1 + 1.5 * ch, { size: 18, align: 'center', color: C.dim });
+            mat(M, X3, Y3, nar ? '=  merged weight' : 'merged weight', C.green, VZ.prog(s.stepT, 0.5, 0.5), f2);
+            VZ.wrap(ctx, 'Every row of B·A is a multiple of A: that is what rank 1 means.', 14, s.h - 40, s.w - 28, { size: 12.5, color: C.dim });
+          } else {
+            vec(x, x0, y1, 'x', C.blue); mat(M, xm, y1, 'merged weight', C.green, 1, f2); VZ.text(ctx, '→', xo - (nar ? 14 : 36), y1 + 1.5 * ch, { size: 16, align: 'center', color: C.dim }); vec(mx, xo, y1, 'output', C.green, k);
+            VZ.wrap(ctx, 'Merged: ' + mx.map(f2).join(', ') + '.   Two paths: ' + out.map(f2).join(', ') + '.   Same numbers, one multiplication.', 14, y1 + 4 * ch + 40, s.w - 28, { size: 13, color: C.green });
+          }
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: parameter counter, drawn to scale */
+  (function () {
+    var WIDTHS = [256, 512, 768, 1024, 2048, 4096, 8192], RANKS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+    VZ.stage('#v-count', {
+      height: function (w) { return w < 620 ? 560 : 380; },
+      controls: [
+        { type: 'slider', key: 'wi', label: 'Model width d', min: 0, max: 6, step: 1, value: 2, fmt: function (v) { return commas(WIDTHS[v]); } },
+        { type: 'slider', key: 'ri', label: 'Rank r', min: 0, max: 8, step: 1, value: 3, fmt: function (v) { return String(RANKS[v]); } },
+        { type: 'seg', key: 't', label: 'Adapt', options: [['qv', 'Query + value'], ['attn', 'All attention'], ['all', 'Attention + feed-forward']] }
+      ],
+      draw: function (ctx, s, st) {
+        var d = WIDTHS[st.wi], r = RANKS[st.ri], nar = s.w < 620, L = 32, side = nar ? Math.min(230, s.w - 100) : Math.min(290, s.h - 80), rr = side * r / d;
+        var gx = 18 + 40, gy = 46; /* B is drawn left of W, A above-left so that B·A lines up with W */
+        var bw = Math.max(1.5, rr), x0 = 18, y0 = 62, gap = 10;
+        VZ.text(ctx, 'One d × d matrix, to scale', 14, 18, { size: 13, weight: 600 });
+        var avail = side, k = avail / (d + r) , W = d * k, R = Math.max(1.5, r * k);
+        VZ.rrect(ctx, x0, y0 + R + gap, R, W, 0, { fill: C.amber }); VZ.rrect(ctx, x0 + R + gap, y0, W, R, 0, { fill: C.amber });
+        VZ.rrect(ctx, x0 + R + gap, y0 + R + gap, W, W, 4, { fill: C.panel, stroke: C.axis, width: 1.5 });
+        VZ.text(ctx, 'A:  ' + r + ' × ' + commas(d), x0 + R + gap, y0 - 13, { size: 12, color: C.amber, weight: 600 });
+        VZ.text(ctx, 'B:  ' + commas(d) + ' × ' + r, x0 + R + gap + 10, y0 + R + gap + W - 16, { size: 12, color: C.amber, weight: 600 });
+        VZ.text(ctx, 'W, frozen', x0 + R + gap + W / 2, y0 + R + gap + W / 2 - 9, { size: 13, color: C.dim, align: 'center' }); VZ.text(ctx, commas(d * d) + ' numbers', x0 + R + gap + W / 2, y0 + R + gap + W / 2 + 10, { size: 12, color: C.dim, align: 'center' });
+        /* per block: q,k,v,o are d x d; feed-forward is d -> 4d -> d. Biases and norms are left out. */
+        var one = 2 * d * r, n = st.t === 'qv' ? 2 * one : 4 * one, base = 4 * d * d + 8 * d * d; if (st.t === 'all') n += 2 * r * 5 * d;
+        var tr = L * n, tot = L * base, share = tr / tot, tx = nar ? 14 : x0 + side + 60, ty = nar ? y0 + side + 44 : 52, TW = s.w - tx - 16;
+        function row(a, b, c) { VZ.text(ctx, a, tx, ty, { size: 12.5, color: C.dim }); VZ.text(ctx, b, tx + TW, ty, { size: 13, weight: 700, color: c || C.ink, align: 'right' }); ty += 26; }
+        row('This matrix, trained numbers', commas(one)); row('Share of this matrix', (one / (d * d) * 100).toFixed(one / (d * d) < 0.1 ? 2 : 0) + ' %', one >= d * d ? C.rose : C.green);
+        ty += 6; VZ.line(ctx, tx, ty - 14, tx + TW, ty - 14, { color: C.grid }); ty += 4;
+        row('32-block model, all weights', tot > 1e9 ? (tot / 1e9).toFixed(1) + ' billion' : commas(tot / 1e6) + ' million'); row('Trained by LoRA', tr > 1e9 ? (tr / 1e9).toFixed(2) + ' billion' : (tr / 1e6).toFixed(tr < 1e7 ? 2 : 0) + ' million'); row('Trainable share', (share * 100).toFixed(share < 0.1 ? 2 : 0) + ' %', share > 0.5 ? C.rose : C.green);
+        VZ.rrect(ctx, tx, ty - 6, TW, 12, 6, { fill: C.panel }); VZ.rrect(ctx, tx, ty - 6, VZ.clamp(TW * share, 2, TW), 12, 5, { fill: C.amber });
+        if (!nar) VZ.wrap(ctx, 'Each block here has four d × d attention matrices and a feed-forward network of d to 4d and back.', tx, ty + 22, TW, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: where the trainable numbers live */
+  (function () {
+    var d = 768, L = 12, full = 124439808;
+    var MODES = {
+      lora: { t: 'LoRA, rank 8, on both attention matrices', n: L * 8 * (4 * d + 2 * d), txt: 'A thin pair of matrices beside each frozen attention matrix. It can be merged into the weights, so it is free at inference.' },
+      dora: { t: 'DoRA, rank 8, on both attention matrices', n: L * (8 * (4 * d + 2 * d) + 3 * d + d), txt: 'LoRA for the directions of the weight vectors, plus one trained length for each output. It can be merged.' },
+      adapter: { t: 'Adapters, width 64, after both sublayers', n: 2 * L * (2 * d * 64 + 64 + d), txt: 'A small extra network in the main path of every block. It stays there at inference.' },
+      prefix: { t: 'Prefix tuning, 20 positions in every block', n: 20 * 2 * d * L, txt: 'Trained keys and values in each block that every token can attend to. They take up 20 positions of context.' },
+      prompt: { t: 'Prompt tuning, 20 vectors', n: 20 * d, txt: 'Trained vectors in front of the input, once. Nothing inside the network changes.' },
+      full: { t: 'Full fine-tuning', n: full, txt: 'Every number is trained, and a complete copy has to be saved for each job.' }
+    };
+    VZ.stage('#v-where', {
+      height: function (w) { return w < 620 ? 500 : 400; },
+      controls: [{ type: 'seg', key: 'm', label: 'Method', options: [['lora', 'LoRA'], ['dora', 'DoRA'], ['adapter', 'Adapters'], ['prefix', 'Prefix'], ['prompt', 'Prompt'], ['full', 'Full']] }],
+      draw: function (ctx, s, st) {
+        var M = MODES[st.m], nar = s.w < 620, all = st.m === 'full', bw = nar ? s.w - 96 : Math.min(360, s.w * 0.45), x = nar ? 62 : 96, cx = x + bw / 2;
+        function box(y, h, label, on, xx, ww) { VZ.rrect(ctx, xx == null ? x : xx, y, ww || bw, h, 7, { fill: on ? C.amber : C.panel, stroke: on ? null : C.axis, width: 1 }); VZ.text(ctx, label, (xx == null ? x : xx) + (ww || bw) / 2, y + h / 2 + 0.5, { size: 12.5, weight: 600, align: 'center', color: on ? C.bg : C.dim }); }
+        /* bottom to top: tokens, embeddings, attention, (adapter), feed-forward, (adapter) */
+        var h = nar ? 30 : 34, Y = nar ? [298, 250, 172, 128, 78, 34] : [330, 280, 198, 150, 96, 48], ad = st.m === 'adapter';
+        VZ.line(ctx, cx, Y[0], cx, 16, { color: C.axis, width: 2 }); VZ.arrow(ctx, cx, 30, cx, 12, { color: C.axis, width: 2 });
+        var nT = 4, vw = 26, tx0 = cx - (nT * (vw + 5)) / 2;
+        for (var i = 0; i < nT; i++) VZ.rrect(ctx, tx0 + i * (vw + 5), Y[0], vw, 20, 5, { fill: VZ.mix(C.panel, C.blue, 0.6) });
+        if (st.m === 'prompt') { for (i = 0; i < 2; i++) VZ.rrect(ctx, tx0 - (i + 1) * (vw + 5), Y[0], vw, 20, 5, { fill: C.amber }); VZ.text(ctx, 'trained vectors, then the input tokens', cx, Y[0] + 32, { size: 11.5, color: C.dim, align: 'center' }); }
+        else VZ.text(ctx, 'input tokens', cx, Y[0] + 32, { size: 11.5, color: C.dim, align: 'center' });
+        box(Y[1], h, 'embeddings', all);
+        VZ.rrect(ctx, x - 34, Y[5] - 10, bw + 50, Y[2] + h + (nar ? 26 : 34) - Y[5], 10, { stroke: C.faint, width: 1, dash: [5, 4] }); VZ.text(ctx, '12 ×', x - 28, Y[2] + h + (nar ? 8 : 12), { size: 12, color: C.dim });
+        var lora = st.m === 'lora' || st.m === 'dora', side = 52, mw = lora ? bw - side - 8 : bw;
+        box(Y[2], h, nar && lora ? 'attention' : 'attention matrices', all, x, mw);
+        if (lora) { VZ.rrect(ctx, x + mw + 10, Y[2], 7, h, 2, { fill: C.amber }); VZ.rrect(ctx, x + mw + 21, Y[2] + h / 2 - 4, 30, 7, 2, { fill: C.amber }); VZ.text(ctx, 'B · A', x + mw + 32, Y[2] - 9, { size: 11.5, color: C.amber, align: 'center', weight: 600 }); }
+        if (st.m === 'dora') { VZ.rrect(ctx, x - 9, Y[2], 5, h, 2, { fill: C.amber }); VZ.text(ctx, 'lengths', x - 7, Y[2] - 9, { size: 11.5, color: C.amber, align: 'center', weight: 600 }); }
+        if (st.m === 'prefix') { VZ.rrect(ctx, x - 28, Y[2] + 2, 22, h / 2 - 4, 3, { fill: C.amber }); VZ.rrect(ctx, x - 28, Y[2] + h / 2 + 2, 22, h / 2 - 4, 3, { fill: C.amber }); VZ.text(ctx, 'keys, values', x - 28, Y[2] - 9, { size: 11.5, color: C.amber, weight: 600 }); }
+        if (ad) { [Y[3], Y[5]].forEach(function (yy) { VZ.poly(ctx, [[cx - 70, yy + 26], [cx + 70, yy + 26], [cx + 20, yy + 14], [cx + 70, yy + 2], [cx - 70, yy + 2], [cx - 20, yy + 14]], { fill: C.amber }); VZ.text(ctx, '64 wide', cx + 78, yy + 14, { size: 11.5, color: C.amber }); }); }
+        box(Y[4], h, 'feed-forward network', all);
+        var ix = nar ? 14 : x + bw + 50, iy = nar ? Y[0] + 58 : 50, iw = s.w - ix - 16, share = M.n / full;
+        iy += VZ.wrap(ctx, M.t, ix, iy - 8, iw, { size: 13.5, weight: 700, color: C.amber }) + 10;
+        VZ.text(ctx, commas(M.n) + ' trained numbers', ix, iy, { size: 13, weight: 600 }); VZ.text(ctx, (share * 100).toFixed(share < 0.1 ? 2 : 0) + ' % of GPT-2 small', ix, iy + 20, { size: 12.5, color: C.dim });
+        VZ.wrap(ctx, M.txt, ix, iy + 38, iw, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A weight matrix has 1,000 rows and 2,000 columns. How many numbers does LoRA with rank 4 train for it?',
+      options: ['8,000', '12,000', '2,000,000', '4'],
+      answer: 1, why: '\\(r(m+n) = 4 \\times (1000 + 2000) = 12{,}000\\): B is 1000 × 4 and A is 4 × 2000. That is 0.6 percent of the 2 million entries. See “The parameter arithmetic”.' },
+    { q: 'A colleague initializes both A and B at zero “to be safe”. What happens during training?',
+      options: ['Training is slower at first and then normal', 'The base weights start to change', 'The correction grows without limit', 'Nothing: each matrix’s gradient is multiplied by the other, so both stay at zero'],
+      answer: 3, why: 'The gradient of B contains A and the gradient of A contains B. With both at zero, neither ever moves. Starting only B at zero gives no initial change and still lets learning begin. See “Why B starts at zero”.' },
+    { q: 'You merged a rank-16 correction into the weights. Compared with the original model, the merged model is…',
+      options: ['the same size and the same speed', 'smaller, because it is now low rank', 'larger by 16 rows per matrix', 'the same size but slower'],
+      answer: 0, why: 'Merging adds a matrix of the same shape to W, so the layer is an ordinary linear layer again. The merged weight is not low rank: only the change was. See “Merging, and choosing the settings”.' },
+    { q: 'The singular values of a matrix are 10, 9, 0.3, 0.2, 0.1. What does this tell you?',
+      options: ['Its rank is exactly 2', 'It cannot be compressed', 'A sum of two rank-one pieces is a very close approximation to it', 'It has negative entries'],
+      answer: 2, why: 'The rank is 5, because all five values are above zero. But the squared size is dominated by the first two, and dropping the rest leaves an error of about 3 percent: \\(\\sqrt{0.14 / 181.14}\\). See “Low-rank matrices”.' },
+    { q: 'You want a model to work in a language that was almost absent from its pretraining. LoRA at rank 8, 32 and 128 keeps improving, and is still poor. What is the most sensible reading?',
+      options: ['The seed was unlucky', 'The change needed is too complicated for a low-rank correction, so consider full fine-tuning or continued pretraining on text in that language', 'The scale α should be set to zero', 'Prompt tuning would do better, because it has fewer parameters'],
+      answer: 1, why: 'When more rank keeps helping, the needed change is not low rank. Learning a language is a large change and needs a lot of text as well. Prompt tuning can only steer abilities that are already there. See “When this is not enough”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

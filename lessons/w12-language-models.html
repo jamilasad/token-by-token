@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 12 · Language models and n-grams · Token by Token</title>
+<meta name="description" content="Next-token prediction from first principles: bigram counts, sampling, negative log-likelihood, perplexity, smoothing, and why longer n-grams run out of data.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w12">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Language models and n-grams</h1>
+  <p class="lede">Every large language model is trained on one task: given the text so far, predict what comes next. This week you build the smallest model that does it, by counting, and learn the two numbers that are still used to judge the biggest ones.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You can now build a network, train it in PyTorch and keep it stable. This week the data changes. Instead of points on a plane you work with text, and text has an order. The model you build has no hidden layers. It is a table of counts, and that is its strength as a teacher: you can open it and read every number. The task, the way of generating text, and the way of scoring a model are exactly those of GPT. Only the table will be replaced, in week 15, by a network.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>State the language modeling task and break the probability of a sentence into next-token predictions.</li>
+    <li>Build a bigram model by counting, and generate text from it.</li>
+    <li>Compute the negative log-likelihood and the perplexity of a text, and say what a perplexity of 10 means.</li>
+    <li>Repair zero probabilities with add-k smoothing and choose k with held-out data.</li>
+    <li>Explain with numbers why longer n-grams run out of data.</li>
+    <li>Show that counting and gradient descent arrive at the same bigram model.</li>
+  </ul>
+</section>
+
+<section id="task">
+  <h2>One task: predict the next token</h2>
+  <p>A <span class="term">token</span> is one unit of text, the piece a model reads and writes. This week a token is a whole word or a single character. Week 13 shows what real models use. The set of all tokens a model knows is its <span class="term">vocabulary</span>.</p>
+  <p>A <span class="term">language model</span> takes the tokens so far and returns a probability for every token in the vocabulary to be the next one. After “the cat sat on the”, a good model gives a sizable probability to “mat” or “floor”, and almost none to “of”. The numbers add up to 1.</p>
+  <p>This one skill also scores whole sentences. Week 5 defined conditional probability, \(P(B \mid A)\), the probability of \(B\) once \(A\) is known, and the rule \(P(A, B) = P(A)\,P(B \mid A)\). Apply that rule again and again and you get the <span class="term">chain rule of probability</span>:</p>
+  <div class="math-block">\[ P(w_1, w_2, \dots, w_n) = P(w_1)\; P(w_2 \mid w_1)\; P(w_3 \mid w_1, w_2) \cdots P(w_n \mid w_1, \dots, w_{n-1}) \]</div>
+  <p>(This chain rule has nothing to do with the chain rule for derivatives. They share a name by accident.) For “the cat sat” it says: the probability of “the”, times the probability of “cat” after “the”, times the probability of “sat” after “the cat”. There is no approximation here. A model that predicts the next token well therefore knows how likely any sentence is.</p>
+  <p>The training data costs nothing to label. Take any text, hide the next token, ask for it, then reveal it. Every position in every document is a training example with its answer already attached.</p>
+</section>
+
+<section id="counting">
+  <h2>A bigram model: count the pairs</h2>
+  <p>The difficulty is in the last factor of the chain rule. To know \(P(w_n \mid w_1, \dots, w_{n-1})\) from data, you would have to have seen that whole beginning many times, and most sentences are new. So we make a bold simplification: only the last token matters.</p>
+  <div class="math-block">\[ P(w_n \mid w_1, \dots, w_{n-1}) \approx P(w_n \mid w_{n-1}) \]</div>
+  <p>A model that looks at pairs of neighbors is a <span class="term">bigram model</span>. More generally, a run of \(n\) tokens is an <span class="term">n-gram</span>: a unigram is one token, a trigram three. Assuming that only a few recent tokens matter is called a <span class="term">Markov assumption</span>, after the mathematician Andrey Markov.</p>
+  <p>Training is counting. For every pair of neighbors in the text, add 1 to the cell in the row of the first token and the column of the second. To turn counts into probabilities, divide each row by its sum:</p>
+  <div class="math-block">\[ P(b \mid a) = \frac{\operatorname{count}(a, b)}{\sum_{c} \operatorname{count}(a, c)} \]</div>
+  <p>The text in the figure is three tiny sentences. A full stop marks the boundary between sentences, so the model also learns how sentences begin (the row of the full stop) and how they end (its column).</p>
+
+  <figure class="viz" id="v-count">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Building a bigram table.</strong> Press Next to read the text one pair at a time. The outlined pair adds 1 to one cell: the row is the current token, the column is the next one. The last step divides every row by its sum, which turns counts into probabilities. Empty cells are pairs that never occurred.</figcaption>
+  </figure>
+
+  <p>Read the row for “the” at the last step: “cat” 0.67, “dog” 0.33. That row is the model’s complete knowledge of what follows “the”. These divided counts are also the best possible choice in a precise sense. Of all bigram tables, they give the training text the highest probability. That is the maximum likelihood principle from week 5, and here it costs one division per row.</p>
+<pre><code class="language-python">tokens = ". the cat sat . the cat ran . the dog sat .".split()
+vocab = sorted(set(tokens))
+stoi = {t: i for i, t in enumerate(vocab)}        # string to integer
+
+N = torch.zeros(len(vocab), len(vocab))
+for a, b in zip(tokens, tokens[1:]):              # neighbors
+    N[stoi[a], stoi[b]] += 1
+
+P = N / N.sum(dim=1, keepdim=True)                # each row sums to 1</code></pre>
+  <p>The <code>keepdim=True</code> matters. The row sums must have shape \((V, 1)\) so that each row is divided by its own sum. Without it the shape is \((V)\), broadcasting lines the sums up with the columns, and you get a wrong table with no error. This is the trap from week 10.</p>
+</section>
+
+<section id="sampling">
+  <h2>Generating text</h2>
+  <p>To write text, run the model in a loop. Start with the boundary token. Look up its row. Draw the next token at random with those probabilities, which is called <span class="term">sampling</span>. Append it, look up <em>its</em> row, and repeat until the boundary token comes up again. This loop, feeding the model its own output, is called <span class="term">autoregressive</span> generation, and it is how every chat assistant produces its answers.</p>
+  <p>For the rest of the page we use characters as tokens: the 26 letters and a dot for the start and end of a name. The corpus, which is the word for a body of text used as data, is a list of 272 place-style names written for this course. Some of them happen to exist. Every fifth name is held back for testing.</p>
+
+  <figure class="viz" id="v-sample">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Writing names one character at a time.</strong> The bars are the model’s probabilities for the next character, given the last one. The amber bar is the character that was drawn. When the dot is drawn, the name is finished and joins the list. Compare three models: one that gives every character the same chance, one that knows only how common each character is, and the bigram model.</figcaption>
+  </figure>
+
+  <p>The uniform model produces letter soup. The single-letter model gets the mix of letters right but puts them in any order. Many of the bigram model’s names can be pronounced, at least in parts: vowels follow consonants, and endings such as “ey” and “by” appear. None of this was programmed. It is all in the table of pairs.</p>
+  <p>Why sample, and not always take the most likely character? Because then the model would write the same name every time. Week 22 returns to the choices in between.</p>
+</section>
+
+<section id="nll">
+  <h2>Scoring a model: surprise</h2>
+  <p>Names that look nice are not a measurement. We want one number that says how well a model fits a text. The chain rule gives one: the probability the model assigns to the text. Multiplying hundreds of small numbers soon gives a result too small for a computer to store, so we take logarithms, which turn the product into a sum. Then we flip the sign, because logarithms of probabilities are negative, and divide by the number of tokens \(T\):</p>
+  <div class="math-block">\[ \text{NLL} = -\frac{1}{T} \sum_{t=1}^{T} \ln P(w_t \mid w_{t-1}) \]</div>
+  <p>This is the average <span class="term">negative log-likelihood</span>. Each term \(-\ln p\) is the surprise at one token. If the model was certain and right, \(p = 1\) and the surprise is 0. At \(p = 0.5\) it is 0.69, at \(p = 0.01\) it is 4.6. The same quantity goes by the name cross-entropy, which you met in week 5. It is the loss that every language model is trained to lower.</p>
+  <p>Work one out by hand with the small table. Score “the cat sat .”, starting after a full stop. The four probabilities are 1, 2/3, 1/2 and 1. Their product is 1/3. The total surprise is \(-\ln(1/3) = 1.10\), and the average over 4 tokens is 0.27.</p>
+  <h3>Perplexity: how many choices is that?</h3>
+  <p>An average surprise of 2.4 is hard to picture. So we undo the logarithm:</p>
+  <div class="math-block">\[ \text{perplexity} = e^{\text{NLL}} \]</div>
+  <p><span class="term">Perplexity</span> can be read as an effective number of choices. Take a model that has no idea and gives each of 27 characters probability 1/27. Its surprise is always \(\ln 27\), so its perplexity is \(e^{\ln 27} = 27\): it is as unsure as someone picking from 27 equal options. A perplexity of 10 means that, on average, the model is as unsure as if it were choosing among 10 equally likely tokens. Lower is better, and 1 is certainty.</p>
+  <p>One warning. Perplexities can be compared only if the models use the same tokens and the same test text. A perplexity of 10 per character and a perplexity of 10 per word are very different achievements.</p>
+</section>
+
+<section id="smoothing">
+  <h2>Zeros, and how to smooth them</h2>
+  <p>Score “the dog ran .” with the small table. The pair “dog ran” never occurred, so its probability is 0, and \(-\ln 0\) is infinite. One unseen pair makes the whole sentence impossible in the eyes of the model. But “the dog ran” is a perfectly good sentence. The text was too short to contain it.</p>
+  <p>The cure is <span class="term">add-k smoothing</span>: pretend that every pair was seen \(k\) more times than it was. With a vocabulary of \(V\) tokens,</p>
+  <div class="math-block">\[ P(b \mid a) = \frac{\operatorname{count}(a, b) + k}{\sum_{c} \operatorname{count}(a, c) + kV} \]</div>
+  <p>The \(kV\) in the denominator keeps the row sum at 1. For our example with \(k = 1\) and \(V = 6\), the row of “dog” has one count in total, so \(P(\text{ran} \mid \text{dog}) = (0 + 1)/(1 + 6) = 1/7\). Unlikely, and no longer impossible. The larger \(k\) is, the flatter every row becomes, until all tokens are equally likely.</p>
+
+  <figure class="viz" id="v-surprise">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Surprise, token by token.</strong> Type a name, or pick one, and see how surprised the bigram model is by each character, given the one before it. Tall bars are unlikely pairs, and a bar marked ∞ is a pair with probability zero. The slider sets k. The strip at the bottom shows the perplexity on the training names and on the held-back names for the same k.</figcaption>
+  </figure>
+
+  <p>Begin with “zqxj” at \(k = 0\) and raise \(k\) a little: the infinite bars become finite. Then watch the strip at the bottom. On the training names the perplexity is lowest at \(k = 0\) and only gets worse. On the held-back names it is infinite at first, falls to a best value at a small \(k\), and then rises. So you cannot choose \(k\) on the training data. It has to be chosen on held-out data, by the same reasoning you used for network size in week 9.</p>
+</section>
+
+<section id="limits">
+  <h2>Why n-grams run out</h2>
+  <p>One token of memory is very little. Why not use two, or five? A trigram model has a row for every pair, a 5-gram model a row for every run of four. In principle each step gives a better prediction. In practice, two problems arrive together.</p>
+  <p><strong>Sparsity.</strong> With 27 characters there are \(27^2 = 729\) possible bigrams, \(27^3 = 19{,}683\) trigrams, and more than 14 million 5-grams. With a vocabulary of 50,000 words there are 2.5 billion possible bigrams and \(1.25 \times 10^{14}\) trigrams. No text covers more than a sliver of them. The longer the n-gram, the more often a test text contains one that was never counted.</p>
+
+  <figure class="viz" id="v-sparse">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Longer memory, emptier table.</strong> The upper plot shows the share of n-grams in the held-back names that never occur in the training names. The lower plot shows the perplexity on both sets with a fixed smoothing of k = 0.1. Choose n to see names generated by that model; a name that is an exact copy of a training name is marked. Reduce the amount of training data to see the curves move.</figcaption>
+  </figure>
+
+  <p>Follow the two perplexity curves from left to right. The training curve drops fast and then levels off low; only the smoothing keeps it from going lower. The held-back curve improves up to a point and then turns upward. It is the overfitting picture of week 9 again: with a long memory, the table stores the training names and has nothing to say about new ones. The generated names show the same thing. At \(n = 5\) or 6 many are copies of names in the list, or two of them glued together.</p>
+  <p><strong>No sense of similarity.</strong> The deeper problem is that a table treats every token as unrelated to every other. Having seen “the cat sat” a thousand times teaches it nothing about “the dog sat”. Each cell is learned alone. A person uses the fact that cats and dogs are alike. To do the same, a model needs tokens represented by vectors, so that similar tokens share what is learned. That is the subject of week 14, and the reason to replace the table with a network in week 15.</p>
+</section>
+
+<section id="bridge">
+  <h2>The same model, learned by gradient descent</h2>
+  <p>Before leaving the table, look at it in another way. Represent the current token as a <span class="term">one-hot vector</span>: all zeros, with a single 1 at the token’s position. Multiply it by a \(V \times V\) weight matrix \(W\). The product picks out one row of \(W\). Treat that row as logits, apply softmax, and you have a probability for each next token. This is a neural network with a single linear layer and no hidden units.</p>
+<pre><code class="language-python">W = torch.zeros(27, 27, requires_grad=True)
+for step in range(500):
+    logits = W[x]                        # same result as one_hot(x) @ W
+    loss = F.cross_entropy(logits, y)    # the average NLL
+    loss.backward()
+    with torch.no_grad():
+        W -= 20 * W.grad                 # a large step size suits this simple problem
+    W.grad = None</code></pre>
+  <p>Here <code>x</code> holds every current token in the corpus and <code>y</code> every next token. Train it and the loss approaches the loss of the count table, from above. It cannot go lower, because the count table is already the best bigram model for this text. After training, the softmax of each row of \(W\) is almost equal to the matching row of divided counts. Even smoothing has a counterpart: pulling the weights towards zero, the weight decay of week 11, makes the rows flatter.</p>
+  <p>So counting and gradient descent are two routes to one model. Counting is faster here. But counting ends where the table ends, and gradient descent works for any network that produces logits. Put embeddings and hidden layers between the token and the logits, keep the loss and the loop, and you are on the road to GPT.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“A language model outputs a word.”</strong> It outputs a probability for every token. Picking one is a separate step, done by the sampling code.</li>
+    <li><strong>“Perplexity is an accuracy, so higher is better.”</strong> Lower is better. It measures how unsure the model is about the tokens that really came.</li>
+    <li><strong>“Rows and columns are interchangeable.”</strong> Each row sums to 1. Columns do not. The row is what you know, the column is what you ask about.</li>
+    <li><strong>“Smoothing makes the model fit better.”</strong> It fits the training text <em>worse</em>. The gain is on new text.</li>
+    <li><strong>“A larger n is always better.”</strong> Only with enough data. Past a certain length the table memorizes, and the held-out perplexity rises.</li>
+    <li><strong>“A more likely sentence is a truer one.”</strong> The model measures how much a text resembles its training data. Whether a statement is true is another question, and you will meet it again in week 27.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Claude Shannon’s 1948 paper on information theory already generated imitation English from letter and word statistics of increasing order, and used it to discuss how predictable language is. The question he raised, how low the surprise can go, still drives the field: scaling studies (week 25) plot exactly this loss against model size and data. When you read such a plot, remember that text has some unpredictability of its own, so no model can reach a perplexity of 1.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>N-gram models are small, fast and easy to inspect, and they still earn their place in keyboards, spelling correction and filters for low-quality text. They are also the baseline to beat. Before paying for a large model, measure what a table does on the same data. And whenever someone quotes a perplexity, ask which tokenizer and which test set it refers to; without both, the number cannot be compared with anything.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A language model gives a probability to every possible next token, and the chain rule turns those into the probability of a whole text.</li>
+    <li>A bigram model keeps only the last token: count the pairs, then divide each row by its sum.</li>
+    <li>Generation is a loop: look up the row, sample, append, repeat.</li>
+    <li>The average negative log-likelihood is the loss, and its exponential, perplexity, is an effective number of choices.</li>
+    <li>Add-k smoothing removes impossible events, and k is chosen on held-out text.</li>
+    <li>Longer n-grams run out of data and share nothing between similar tokens, which is why the table gives way to a network.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* 272 place-style names written for this course. Every fifth one is held back. */
+  var NAMES = ('aldermoor ambleton appleby ashgrove ashmere aldwick arden amberlow astley avonlea barrowby beckford bellmere birchley blackmoor blythe bramwell ' +
+    'brandon briarwood broadmere bromley brookfield burnham burley byford calder camberley carrow castleby chalford charlton cherwick cinderford claymore ' +
+    'cliffton coldwell colmere copperhill cranmere cresswell croftby crowley culverton dalebrook dalton danby darnley deepwell denholm derwick dovedale ' +
+    'drayton dunmere dunstead durley eastby eastmere edenfield elderwick elmstead elmwood embley enderby esham evermoor fairford fallowby farnley fenwick ' +
+    'ferndale fernley fieldham finchley flaxton fleetwood fordham foxley foxmere frostwick fulmer garnby garstead gatley gilden glenfield glenmoor goldwick ' +
+    'gorsley graceby grantham graymoor greenholm grimsley grovely gullane haddon halewick hallam harborne hareby harrowmere hartley haverby hawkley ' +
+    'hazelwood heatherby hedgeley helmsby hillmere hollowell holmby honeywood hopton hornby huntley ingleby inkford irondale ivybridge jarrow jessop ' +
+    'juniper kelby kelmore kendale kestrel kilby kingsmere kirkley knollwood lakeby lambourne langley larkfield laurel leafield ledbury leighton lindale ' +
+    'lindley linwood lochmere longford lowick luddon lyndale maplewood marlow marshby meadowby melbury merrow middleton milford millbrook mistley moorby ' +
+    'mossley motley netherby newbrook newmere norley northam northwick nutley oakdale oakham oakmere oldbury orchard ormsby otterby overton oxley paddock ' +
+    'pebbleton pendle pennywell peverley pickwell pinehurst plumley poolewick poppyfield portby prestwick priory quarley quillham quinton radley ravenby ' +
+    'redmere redwood reedham ridgeby ripley riverby rockley rosedale rowanby rushford ryecroft saltby sandford sedgeley selwick shadwell shelby sherwick ' +
+    'silverdale skelby slateford snowdale somerby southam springfield stanley starling stonebury stowell summerby sutton swanley swinford tadley tarnby ' +
+    'teasel thistleby thornbury thornley tideswell tilbury timberley torrow trentham tufton underhill upham upwood verley vinehall waldron walford warley ' +
+    'waterby wellbrook wendover westby westmere wharfdale whinfell whitby wickham wildmoor willowby windermoor winslow winterby withern woodbury woodley ' +
+    'wormley wrenby wychwood yarley yarrow yewdale yorley zelby zennor').split(' ');
+  var TRAIN = NAMES.filter(function (_, i) { return i % 5 !== 4; }), HELD = NAMES.filter(function (_, i) { return i % 5 === 4; }), ABC = '.abcdefghijklmnopqrstuvwxyz'.split(''), V = 27;
+  function pad(w, n) { var s = w + '.'; for (var i = 1; i < n; i++) s = '.' + s; return s; }
+  /* an n-gram model: a table from the last n-1 characters to the counts of the next one */
+  function counts(words, n) {
+    var T = {}; words.forEach(function (w) { var s = pad(w, n); for (var i = n - 1; i < s.length; i++) { var c = s.slice(i - n + 1, i), row = T[c] || (T[c] = { n: 0, c: {} }); row.c[s[i]] = (row.c[s[i]] || 0) + 1; row.n++; } }); return T;
+  }
+  function prob(T, ctx, ch, k) { var row = T[ctx], c = row ? row.c[ch] || 0 : 0, t = (row ? row.n : 0) + k * V; return t ? (c + k) / t : 1 / V; }
+  function perplexity(T, words, n, k) { var s = 0, m = 0; words.forEach(function (w) { var q = pad(w, n); for (var i = n - 1; i < q.length; i++) { s -= Math.log(prob(T, q.slice(i - n + 1, i), q[i], k)); m++; } }); return Math.exp(s / m); }
+  var BI = counts(TRAIN, 2);
+
+  /* ---------------------------------------------------------------- figure 1: counting pairs */
+  (function () {
+    var tok = '. the cat sat . the cat ran . the dog sat .'.split(' '), voc = ['.', 'the', 'cat', 'dog', 'sat', 'ran'], pairs = tok.slice(1).map(function (b, i) { return [tok[i], b]; });
+    function table(n) { var M = VZ.zeros(6, 6); pairs.slice(0, n).forEach(function (p) { M[voc.indexOf(p[0])][voc.indexOf(p[1])]++; }); return M; }
+    var caps = ['Three short sentences, 13 tokens. The table has one row and one column for each of the 6 different tokens.'];
+    pairs.forEach(function (p, i) { var M = table(i + 1); caps.push('Pair ' + (i + 1) + ' of 12: “' + p[0] + '” is followed by “' + p[1] + '”. That cell is now ' + M[voc.indexOf(p[0])][voc.indexOf(p[1])] + '.'); });
+    caps.push('Divide every row by its sum. Each row is now a probability distribution over the next token.');
+    VZ.stage('#v-count', {
+      height: function (w) { return w < 620 ? 470 : 430; },
+      state: { step: 0 }, controls: [{ type: 'steps', key: 'step', captions: caps }, { type: 'button', label: 'Skip to the end', onClick: function (st, stage) { stage.goStep(13); } }],
+      draw: function (ctx, s, st) {
+        var k = st.step, n = Math.min(k, 12), M = table(n), fin = k === 13, nar = s.w < 620, cur = k >= 1 && k <= 12 ? pairs[k - 1] : null, a = VZ.prog(s.stepT, 0.4, 0.1);
+        var ch = VZ.chips(ctx, tok, 14, 16, { size: nar ? 12.5 : 15, h: nar ? 26 : 32, padX: nar ? 7 : 10, gap: nar ? 5 : 7, maxW: s.w - 28, fill: function (i) { return cur && i === k - 1 ? C.blue : cur && i === k ? C.amber : C.panel; }, alpha: function (i) { return k === 0 || fin || i <= k ? 1 : 0.45; } });
+        var top = 16 + ch.height + 24, w = Math.min(s.w - 24, 560), x = (s.w - w) / 2, S = M.map(VZ.sum), D = fin ? M.map(function (r, i) { return r.map(function (v) { return v / S[i]; }); }) : M;
+        VZ.text(ctx, 'next token →', x + 46 + (w - 96) / 2, top, { size: 12, color: C.amber, align: 'center', weight: 600 });
+        var H = VZ.heatmap(ctx, D, { x: x, y: top + 12, w: w - 50, h: s.h - top - 30 }, { rowLabels: voc, colLabels: voc, labelW: 46, min: 0, max: fin ? 1 : 3, color: C.green, values: false });
+        D.forEach(function (row, i) { row.forEach(function (v, j) { var q = H.rect(i, j); VZ.text(ctx, v === 0 ? '·' : fin ? VZ.fmt(v, 2) : v, q.cx, q.cy, { size: nar ? 11 : 13, mono: true, align: 'center', color: v === 0 ? C.faint : VZ.on(VZ.seq(v / (fin ? 1 : 3), C.green)) }); }); });
+        VZ.text(ctx, 'sum', H.x + H.w + 24, top + 22, { size: 12, color: C.dim, align: 'center' });
+        S.forEach(function (v, i) { var r = H.rect(i, 0); VZ.text(ctx, fin ? '1' : v, H.x + H.w + 24, r.cy, { size: 13, mono: true, align: 'center', color: C.dim }); });
+        if (cur) { var r = H.rect(voc.indexOf(cur[0]), voc.indexOf(cur[1])), g = 6 * (1 - a); VZ.rrect(ctx, r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g, 7, { stroke: C.white, width: 2.5 }); }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: sampling */
+  (function () {
+    var uni = {}, tot = 0; TRAIN.forEach(function (w) { (w + '.').split('').forEach(function (c) { uni[c] = (uni[c] || 0) + 1; tot++; }); });
+    var r, cur, done, P, pick, phase, clock;
+    function dist(st) { var last = cur.length ? cur[cur.length - 1] : '.'; return ABC.map(function (c) { return st.model === 'uniform' ? 1 / V : st.model === 'uni' ? (uni[c] || 0) / tot : prob(BI, last, c, 0); }); }
+    function reset(st) { r = VZ.rng(st.seed); cur = ''; done = []; pick = -1; phase = 0; clock = 0; P = dist(st); }
+    function advance(st) {
+      if (phase === 0) { pick = VZ.sample(P, r()); phase = 1; }
+      else { if (pick === 0 || cur.length >= 14) { done.push(cur + (pick === 0 ? '' : ABC[pick] + '…')); if (done.length > 24) done.shift(); cur = ''; } else cur += ABC[pick]; pick = -1; phase = 0; P = dist(st); }
+    }
+    VZ.stage('#v-sample', {
+      height: function (w) { return w < 620 ? 510 : 430; },
+      state: { model: 'bigram', speed: 4, seed: 12 }, animate: true,
+      controls: [
+        { type: 'seg', key: 'model', label: 'Model', options: [['uniform', 'Uniform'], ['uni', 'Single letters'], ['bigram', 'Bigram']], value: 'bigram' }, { type: 'slider', key: 'speed', label: 'Speed', min: 1, max: 30, step: 1, value: 4 },
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); advance(st); } }, { type: 'button', label: 'Start again', onClick: function (st) { st.seed++; reset(st); } }
+      ],
+      init: reset, onChange: function (key, v, st) { if (key === 'model') reset(st); },
+      tick: function (s, st) { clock += s.dt * st.speed; while (clock >= 1) { clock -= 1; advance(st); } },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, last = cur.length ? cur[cur.length - 1] : '.', sz = nar ? 14 : 17, shown = ('.' + cur).split('');
+        VZ.text(ctx, 'Name so far', 14, 20, { size: 12.5, color: C.dim });
+        VZ.chips(ctx, shown, 14, 34, { size: sz, h: nar ? 26 : 32, padX: nar ? 4 : 8, gap: nar ? 2 : 5, fill: function (i) { return i === shown.length - 1 && st.model === 'bigram' ? C.blue : C.panel; } });
+        var by = 92; VZ.text(ctx, st.model === 'bigram' ? 'P( next | “' + last + '” )' : st.model === 'uni' ? 'P( next ), ignoring the last character' : 'every character has the same chance', 14, by, { size: 13, weight: 600 });
+        if (pick >= 0) VZ.text(ctx, 'drawn: “' + ABC[pick] + '”  p = ' + VZ.fmt(P[pick], 2), s.w - 14, nar ? by + 20 : by, { size: 13, weight: 600, color: C.amber, align: 'right' });
+        VZ.bars(ctx, P, { x: 12, y: by + (nar ? 24 : 8), w: s.w - 24, h: nar ? 150 : 170 }, { vertical: true, labels: ABC, values: false, max: Math.max(0.25, VZ.max(P)), color: function (i) { return i === pick ? C.amber : C.blue; } });
+        var ly = nar ? 296 : 298; VZ.text(ctx, 'Finished names' + (done.length ? '' : ': none yet'), 14, ly, { size: 12.5, color: C.dim });
+        var show = done.slice(-(nar ? 12 : 18)), cols = nar ? 2 : Math.max(3, Math.floor(s.w / 150)), rows = nar ? 6 : 4; show = show.slice(-cols * rows);
+        show.forEach(function (w, i) { var c = i % cols, q = Math.floor(i / cols), copy = NAMES.indexOf(w) >= 0; VZ.text(ctx, w === '' ? '(empty)' : w, 14 + c * (s.w - 28) / cols, ly + 26 + q * 26, { size: 13.5, mono: true, color: copy ? C.rose : C.green }); });
+        if (show.some(function (w) { return NAMES.indexOf(w) >= 0; })) VZ.text(ctx, 'rose: already in the list', s.w - 14, ly, { size: 11.5, color: C.rose, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: surprise per token */
+  (function () {
+    var KS = [0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10], tr = KS.map(function (k) { return perplexity(BI, TRAIN, 2, k); }), he = KS.map(function (k) { return perplexity(BI, HELD, 2, k); }), best = 1;
+    he.forEach(function (v, i) { if (v < he[best]) best = i; });
+    var f = function (v, d) { return isFinite(v) ? VZ.fmt(v, d == null ? 1 : d) : '∞'; };
+    VZ.stage('#v-surprise', {
+      height: function (w) { return w < 620 ? 520 : 480; },
+      state: { text: 'maplemoor', ki: 4 },
+      controls: [
+        { type: 'text', key: 'text', label: 'Name', value: 'maplemoor', maxLength: 14 }, { type: 'slider', key: 'ki', label: 'Smoothing k', min: 0, max: KS.length - 1, step: 1, value: 4, fmt: function (v) { return String(KS[Math.round(v)]); } },
+        { type: 'button', label: 'zqxj', onClick: function (st) { st.text = 'zqxj'; } }, { type: 'button', label: 'willowby', onClick: function (st) { st.text = 'willowby'; } }, { type: 'button', label: 'yrrebkcalb', onClick: function (st) { st.text = 'yrrebkcalb'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var w = st.text.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14), q = '.' + w + '.', ki = Math.round(st.ki), k = KS[ki], nar = s.w < 620, n = q.length - 1, ps = [], sup;
+        for (var i = 1; i < q.length; i++) ps.push(prob(BI, q[i - 1], q[i], k)); sup = ps.map(function (p) { return -Math.log(p); });
+        var nll = VZ.mean(sup), top = 58, H = nar ? 226 : 206, x0 = 44, bw = Math.min(64, (s.w - x0 - 14) / n), MX = 8, base = top + H;
+        VZ.text(ctx, 'Average surprise ' + f(nll, 2), 14, 20, { size: 14, weight: 700, color: C.rose }); VZ.text(ctx, 'perplexity ' + f(Math.exp(nll)), s.w - 14, 20, { size: 14, weight: 700, color: C.amber, align: 'right' });
+        [0, 2, 4, 6, 8].forEach(function (v) { var y = base - v / MX * H; VZ.line(ctx, x0, y, s.w - 14, y, { color: C.grid, width: 1 }); VZ.text(ctx, v, x0 - 8, y, { size: 11, color: C.dim, align: 'right' }); }); VZ.text(ctx, '−ln p' + (nar ? '' : ', the surprise at each character') + '   (dashed: uniform guess, ln 27 = 3.3)', 14, top - 16, { size: 11.5, color: C.dim });
+        var u = base - Math.log(27) / MX * H; VZ.line(ctx, x0, u, s.w - 14, u, { color: C.dim, dash: [5, 5], width: 1.2 });
+        sup.forEach(function (v, i) {
+          var inf = !isFinite(v), h = Math.min(v, MX) / MX * H, x = x0 + i * bw; VZ.rrect(ctx, x + 2, base - h, bw - 4, h, 4, { fill: inf ? C.rose : VZ.mix(C.blue, C.rose, v / 6) });
+          if (inf) VZ.text(ctx, '∞', x + bw / 2, base - h + 14, { size: 16, weight: 700, align: 'center', color: C.bg }); else if (bw >= 30) VZ.text(ctx, VZ.fmt(v, 1), x + bw / 2, base - h - 8, { size: 11.5, align: 'center', mono: true, color: C.dim });
+          VZ.text(ctx, q[i + 1], x + bw / 2, base + 14, { size: 14, weight: 700, mono: true, align: 'center', color: C.ink });
+          if (bw >= 38) VZ.text(ctx, 'after ' + q[i], x + bw / 2, base + 31, { size: 11, align: 'center', color: C.faint }); 
+        });
+        var y = base + 58; VZ.text(ctx, 'Perplexity of the whole list, by k', 14, y, { size: 12.5, weight: 600 }); if (!nar) VZ.legend(ctx, [{ label: 'training names', color: C.blue }, { label: 'held-back names', color: C.orange }], 270, y); else VZ.legend(ctx, [{ label: 'training', color: C.blue }, { label: 'held-back', color: C.orange }], 14, y + 20);
+        var ry = y + (nar ? 44 : 28), cw = (s.w - 28) / KS.length, tw = nar ? 11 : 12.5;
+        KS.forEach(function (kk, i) { var x = 14 + i * cw + cw / 2, on = i === ki; if (on) VZ.rrect(ctx, x - cw / 2 + 1, ry - 13, cw - 2, 76, 6, { fill: C.panel, stroke: C.amber, width: 1.5 }); VZ.text(ctx, String(kk).replace(/^0\./, '.'), x, ry, { size: tw, align: 'center', color: on ? C.amber : C.dim, weight: 700 }); VZ.text(ctx, f(tr[i], nar ? 0 : 1), x, ry + 24, { size: tw, align: 'center', color: C.blue, mono: !nar }); VZ.text(ctx, f(he[i], nar ? 0 : 1), x, ry + 48, { size: tw, align: 'center', color: i === best ? C.green : C.orange, mono: !nar, weight: i === best ? 700 : 500 }); });
+        VZ.wrap(ctx, 'green: the best value on the held-back names (' + f(he[best], 2) + ' at k = ' + KS[best] + ')', 14, ry + 72, s.w - 28, { size: 11.5, color: C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: sparsity */
+  (function () {
+    var NS = [1, 2, 3, 4, 5, 6], K = 0.1, D;
+    function grams(words, n) { var o = []; words.forEach(function (w) { var q = pad(w, n); for (var i = n - 1; i < q.length; i++) o.push(q.slice(i - n + 1, i + 1)); }); return o; }
+    function compute(st) {
+      var r = VZ.rng(77), T = TRAIN.slice(); for (var i = T.length - 1; i > 0; i--) { var j = r.int(i + 1), t = T[i]; T[i] = T[j]; T[j] = t; } T = T.slice(0, Math.max(10, Math.round(T.length * st.share / 100)));
+      D = { size: T.length, un: [], tr: [], he: [], names: [] };
+      NS.forEach(function (n) { var seen = {}; grams(T, n).forEach(function (g) { seen[g] = 1; }); var g = grams(HELD, n), M = counts(T, n); D.un.push(g.filter(function (q) { return !seen[q]; }).length / g.length); D.tr.push(perplexity(M, T, n, K)); D.he.push(perplexity(M, HELD, n, K)); if (n === st.n) { D.seen = Object.keys(seen).length; D.M = M; } });
+      var rr = VZ.rng(st.seed * 31 + st.n); for (var q = 0; q < 12; q++) { var s = pad('', st.n).slice(0, st.n - 1), w = ''; while (w.length < 16) { var row = D.M[st.n > 1 ? s.slice(-(st.n - 1)) : ''], c = ABC[VZ.sample(ABC.map(function (ch) { return row ? (row.c[ch] || 0) / row.n : 1 / V; }), rr())]; if (c === '.') break; w += c; s += c; } D.names.push({ w: w || '(empty)', copy: T.indexOf(w) >= 0 }); }
+    }
+    VZ.stage('#v-sparse', {
+      height: function (w) { return w < 620 ? 662 : 470; },
+      state: { n: 3, share: 100, seed: 1 },
+      controls: [
+        { type: 'slider', key: 'n', label: 'n', min: 1, max: 6, step: 1, value: 3 }, { type: 'slider', key: 'share', label: 'Training names used', min: 10, max: 100, step: 10, value: 100, fmt: function (v) { return v + '%'; } },
+        { type: 'button', label: 'Generate again', onClick: function (st) { st.seed++; compute(st); } }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, pw = nar ? s.w - 8 : s.w * 0.56, A = { x: 4, y: 28, w: pw, h: nar ? 160 : 180 }, B = { x: 4, y: nar ? 232 : 252, w: pw, h: nar ? 180 : 212 }, ax = { xmin: 0.7, xmax: 6.3, xticks: NS, zero: false }, i = st.n - 1;
+        VZ.text(ctx, 'Held-back n-grams never seen in training', 42, 14, { size: 12.5, weight: 600 });
+        var P = VZ.plot(ctx, A, Object.assign({ ymin: 0, ymax: 1, yticks: [0, 0.25, 0.5, 0.75, 1], yfmt: function (v) { return Math.round(v * 100) + '%'; } }, ax));
+        VZ.curve(ctx, P, NS, D.un, { color: C.rose }); VZ.dots(ctx, P, NS, D.un, { color: C.rose, r: 4.5 });
+        VZ.text(ctx, 'Perplexity', 42, B.y - 12, { size: 12.5, weight: 600 }); VZ.legend(ctx, [{ label: 'training', color: C.blue }, { label: 'held-back', color: C.orange }], 120, B.y - 12);
+        var Q = VZ.plot(ctx, B, Object.assign({ ymin: 0, ymax: 27, yticks: [0, 5, 10, 15, 20, 25], xlabel: 'n' }, ax)); VZ.curve(ctx, Q, NS, D.tr, { color: C.blue }); VZ.dots(ctx, Q, NS, D.tr, { color: C.blue, r: 4 }); VZ.curve(ctx, Q, NS, D.he, { color: C.orange }); VZ.dots(ctx, Q, NS, D.he, { color: C.orange, r: 4 });
+        [P, Q].forEach(function (p) { VZ.line(ctx, p.X(st.n), p.y, p.X(st.n), p.y + p.h, { color: C.white, width: 1.2, dash: [4, 4] }); });
+        var x = nar ? 14 : pw + 28, y = nar ? 434 : 30, poss = Math.pow(27, st.n);
+        VZ.text(ctx, 'n = ' + st.n + ', trained on ' + D.size + ' names', x, y, { size: 14, weight: 700 });
+        VZ.text(ctx, 'possible n-grams: ' + poss.toLocaleString('en-US'), x, y + 23, { size: 12.5, color: C.dim }); VZ.text(ctx, 'seen in training: ' + D.seen.toLocaleString('en-US'), x, y + 43, { size: 12.5, color: C.dim });
+        VZ.text(ctx, 'unseen ' + Math.round(D.un[i] * 100) + '%   perplexity ' + VZ.fmt(D.he[i], 1), x, y + 63, { size: 12.5, color: C.rose, weight: 600 });
+        if (!nar) VZ.text(ctx, 'Generated names', x, y + 98, { size: 12.5, weight: 600 });
+        var y1 = nar ? y + 92 : y + 124, cw = nar ? (s.w - 28) / 2 : (s.w - x - 10) / 2; D.names.forEach(function (o, q) { VZ.text(ctx, o.w, x + (q % 2) * cw, y1 + Math.floor(q / 2) * (nar ? 19 : 26), { size: nar ? 12 : 12.5, mono: true, color: o.copy ? C.rose : C.green }); });
+        VZ.text(ctx, 'rose: exact copy of a training name', x, nar ? s.h - 8 - 0 : y1 + 6 * 26 + 8, { size: 11.5, color: C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'In a count table, the row for “the” is: cat 6, dog 3, sat 0, end 1. What does the bigram model give for \\(P(\\text{dog} \\mid \\text{the})\\), without smoothing?',
+      options: ['3', '0.5', '0.3', '0.33'], answer: 2, why: 'Divide by the sum of the row: 3 / (6 + 3 + 0 + 1) = 0.3. See “A bigram model: count the pairs”.' },
+    { q: 'A model gives probabilities 0.5, 0.25 and 0.125 to the three tokens of a text. What is its perplexity on that text?',
+      options: ['4', '0.29', '64', '2.08'], answer: 0, why: 'The product is 1/64. Perplexity is the inverse of the geometric mean: \\(64^{1/3} = 4\\). Equally, the average surprise is \\(\\ln 64 / 3 = 1.386\\) and \\(e^{1.386} = 4\\). See “Perplexity: how many choices is that?”.' },
+    { q: 'You raise k in add-k smoothing from 0 to a very large number. What happens to the perplexity on the <em>training</em> text of a model with a vocabulary of 27?',
+      options: ['It falls towards 1', 'It stays the same', 'It first falls, then rises', 'It rises towards 27'], answer: 3, why: 'Without smoothing the counts are already optimal for the training text, so any k makes it worse. In the limit every row is uniform, and a uniform model over 27 tokens has perplexity 27. The fall-then-rise pattern belongs to held-out text. See “Zeros, and how to smooth them”.' },
+    { q: 'You move from a bigram to a 6-gram model on the same small corpus. Which result should you expect?',
+      options: ['Training perplexity falls, held-out perplexity gets worse, and generated text copies the corpus', 'Both perplexities fall, because the model has more context', 'Both perplexities rise, because the table is larger', 'Held-out perplexity falls, but generation becomes more random'], answer: 0, why: 'Most long contexts in the held-out text were never counted, while in the training text they nearly determine the next token. See “Why n-grams run out”.' },
+    { q: 'You train the one-layer network (one-hot input, one weight matrix, softmax) on all bigrams with gradient descent. What is the lowest loss it can reach on the training text?',
+      options: ['Zero', 'Exactly the loss of the unsmoothed count table', 'Lower than the count table, because it is a neural network', '\\(\\ln 27\\)'], answer: 1, why: 'It still sees only the last token, so it is a bigram model, and the divided counts are the best bigram model for that text. Training approaches that loss from above. See “The same model, learned by gradient descent”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

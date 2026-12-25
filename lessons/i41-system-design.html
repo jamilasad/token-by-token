@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industry week 41 · LLM product and system design · Token by Token</title>
+<meta name="description" content="Turn a vague request into a system design: requirements, model choice, standard architectures, a cost model, a latency budget, routing, capacity and fallbacks.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="i41">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>LLM product and system design</h1>
+  <p class="lede">Someone says “can we add AI to support?” and expects a plan by Friday. This week you learn to turn that sentence into requirements, an architecture, a cost and a response time, all on one page and all checked with arithmetic before any code is written.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You have finished the core weeks. You know what happens inside a model, how generation is made fast (week 34), how to measure quality with honest error bars (week 27), and how to build with prompts, retrieval and agents (weeks 36 to 39). The industry path is about the layer around the model: the system that real people use, that costs real money and that has to keep working at three in the morning.</p>
+  <p>We begin with design, because the cheapest time to discover that a plan costs ten times too much, or answers four seconds too late, is before it exists. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Turn a vague request into written requirements and a success metric that can fail.</li>
+    <li>Choose a model, and choose between building, buying and fine-tuning, from those requirements.</li>
+    <li>Pick the smallest standard architecture that meets them, and say what each added box pays for.</li>
+    <li>Compute the cost per request and per month from token counts and prices.</li>
+    <li>Build a latency budget and find the step worth speeding up.</li>
+    <li>Estimate concurrency, plan for failures, and write the design on one page.</li>
+  </ul>
+</section>
+
+<section id="requirements">
+  <h2>From a vague request to requirements</h2>
+  <p>We will carry one example through the lesson. Harbor is an invented shop that sells camping gear online. Its support team is overloaded, and the request that reaches you is: “add an AI assistant to the help page”. That sentence hides six questions. Each needs an answer with a number or a name in it.</p>
+  <table>
+    <thead><tr><th>Question</th><th>What to write down</th><th>Harbor’s answer (example values)</th></tr></thead>
+    <tbody>
+      <tr><td>Who uses it, for which tasks?</td><td>The top tasks by share of real traffic</td><td>Product questions, order status, returns</td></tr>
+      <tr><td>What counts as good?</td><td>A measurable quality bar, and the errors that must never happen</td><td>90% of answers judged correct; never promise a refund that policy forbids</td></tr>
+      <tr><td>How fast?</td><td>Time to first word and time to complete answer</td><td>First word within 1.5 s, full answer within 8 s, for 95% of requests</td></tr>
+      <tr><td>What may it cost?</td><td>A ceiling per request or per month</td><td>4,000 dollars per month</td></tr>
+      <tr><td>What data does it touch?</td><td>Personal data, where it may be sent, how long it is kept</td><td>Names and orders; no payment details in prompts</td></tr>
+      <tr><td>How much traffic?</td><td>Requests per day, and the peak compared with the average</td><td>20,000 per day; the peak hour is 5 times the average</td></tr>
+    </tbody>
+  </table>
+  <p>Now the <span class="term">success metric</span>: the one number that says whether the product worked. It should measure the outcome the business wants, and not the activity of the assistant. “Number of chats” goes up when the assistant is confusing. A better choice for Harbor is the share of conversations resolved without a person, where the customer does not come back about the same problem within three days. The second half matters: without it, an assistant that wears people down until they leave would look like a success.</p>
+  <p>Pair it with <span class="term">guardrail metrics</span>: numbers that are not the goal but must not get worse, such as customer satisfaction, the rate of policy violations and cost per conversation. Then write down the <span class="term">baseline</span>, what happens today without the assistant. If half of customers already solve their problem from the help pages, an assistant that resolves half has added nothing.</p>
+  <div class="callout key"><span class="callout-title">Before you design</span><p>Read one hundred real requests by hand. It takes an afternoon. You will learn the true mix of tasks, the typical length, and the strange cases nobody mentioned in the meeting, and you will have the first draft of an evaluation set (week 43).</p></div>
+</section>
+
+<section id="model">
+  <h2>Choosing a model, and whether to build at all</h2>
+  <p>Public benchmarks narrow the field, but they do not decide it (week 27 explained why). Compare candidate models on your own hundred requests, along these axes:</p>
+  <ul>
+    <li><strong>Capability on your tasks.</strong> Find the cheapest model that clears the quality bar, rather than the best model overall.</li>
+    <li><strong>Cost.</strong> Usually quoted per million input tokens and per million output tokens, with output priced higher.</li>
+    <li><strong>Latency.</strong> The time to the first token, then the time for each following token.</li>
+    <li><strong>Context length.</strong> Enough for your instructions, retrieved text and conversation, with room to spare.</li>
+    <li><strong>Hosting and license.</strong> Where the computation runs, what the provider may do with the data, and what the license allows.</li>
+  </ul>
+  <p>The last point splits models into two groups. With a <span class="term">hosted API</span>, a provider runs the model and charges per token. You start in an hour, pay nothing when idle, and accept that the provider sets the limits and may retire the version you use. With <span class="term">open weights</span>, you download the parameters and run them on machines you rent or own. You control the version and where the data goes, but you pay for the machines even when nobody is asking anything, and you need people to run them.</p>
+  <p>The break-even point is arithmetic. Suppose, as an example, that a machine able to serve your load costs 60 dollars per day, and that a hosted model of similar quality costs 0.0011 dollars per request. The machine starts to win above \(60 / 0.0011 \approx 54{,}500\) requests per day, before counting the engineers’ time. At Harbor’s 20,000 the hosted model is cheaper.</p>
+  <h3>Buy, build or fine-tune</h3>
+  <p><strong>Buy</strong> a finished product when the task is common to many companies and is not what sets yours apart. <strong>Build</strong> on top of an existing model, with prompts, retrieval and tools, when the value lies in your data and your workflow. <strong>Fine-tune</strong> (weeks 29 and 30) when prompting has reached its limit and the gap is one of <em>behavior</em>: a format, a tone, a narrow classification done at high volume. Fine-tuning is a poor way to add <em>facts</em> that change. Harbor’s stock and prices change daily, so those belong in retrieval. The usual order is prompt first, then retrieval, then tuning, moving on only when measurements show that the earlier step is not enough.</p>
+</section>
+
+<section id="architectures">
+  <h2>Reference architectures: add a box only when it pays</h2>
+  <p>Most LLM products are assembled from six patterns. In rising order of complexity:</p>
+  <ul>
+    <li><strong>Single call.</strong> One prompt, one answer. Good for summarizing, rewriting, classifying.</li>
+    <li><strong>Fixed chain, or workflow.</strong> Several calls in an order your code decides: extract, then check, then write.</li>
+    <li><strong>Retrieval-augmented.</strong> Search first, then answer from what was found (week 38).</li>
+    <li><strong>Router with specialists.</strong> A cheap first step sends each request to the model or prompt suited to it.</li>
+    <li><strong>Agent.</strong> The model decides which tool to call next, in a loop (week 39). It is the most flexible and the hardest to predict.</li>
+    <li><strong>Human in the loop.</strong> A person approves, edits or takes over at a defined point.</li>
+  </ul>
+  <p>The order matters. Every box adds cost, delay and a new way to fail. Remember from week 39 that five steps which each succeed 95% of the time succeed together only \(0.95^5 \approx 77\%\) of the time. So start with the smallest pattern, and let each requirement argue for its own box. The figure does that for Harbor.</p>
+
+  <figure class="viz" id="v-arch">
+    <div class="viz-stage"></div>
+    <figcaption><strong>An architecture that grows one requirement at a time.</strong> Each step adds one requirement and the boxes it needs, outlined in amber. The three numbers underneath are computed from stated example assumptions: token counts per call, the example prices of the next section, 70% of requests routed to the small model, and 30% needing one order lookup. Step forward and watch which additions raise the cost and which lower it.</figcaption>
+  </figure>
+
+  <p>Look at the step from two to three. Adding a router adds a box and an extra model call, and the cost per request still falls, because most traffic moves to a cheaper model. Then look at the last step. It changes neither cost nor speed for a normal request, so it is the step most often postponed, and it is the one that decides what happens on a bad day.</p>
+</section>
+
+<section id="cost">
+  <h2>The cost model</h2>
+  <p>A model call has two token counts: \(n_{\text{in}}\) for everything you send (instructions, retrieved text, history, question) and \(n_{\text{out}}\) for everything generated. With prices \(p_{\text{in}}\) and \(p_{\text{out}}\) in dollars per million tokens, one call costs</p>
+  <div class="math-block">\[ c \;=\; \frac{n_{\text{in}}\, p_{\text{in}} + n_{\text{out}}\, p_{\text{out}}}{10^6} \]</div>
+  <p>Take a Harbor request with 1,800 input tokens and 250 output tokens. All prices here are made up for the example, so replace them with the ones you are quoted. A strong model at 4 dollars in and 16 dollars out costs \((1800 \times 4 + 250 \times 16)/10^6 = 0.0112\) dollars. A small model at 0.4 in and 1.6 out costs a tenth of that, 0.00112.</p>
+  <p>Now scale it up. Let \(N\) be requests per day, \(h\) the share answered from a cache of earlier answers (at almost no cost), \(m\) the share of the remaining requests sent to the strong model, and \(F\) the fixed infrastructure cost per day (search index, logging, servers):</p>
+  <div class="math-block">\[ \text{cost per day} \;=\; N(1-h)\,\bigl[\,m\,c_{\text{strong}} + (1-m)\,c_{\text{small}}\,\bigr] + F \]</div>
+  <p>With \(N = 20{,}000\), \(h = 0\), \(m = 1\) and \(F = 30\) dollars that is \(224 + 30 = 254\) dollars per day, or about 7,600 dollars for 30 days. The ceiling was 4,000. The first design fails, and it took one line of arithmetic to find out. Use the calculator to find a design that passes.</p>
+
+  <figure class="viz" id="v-cost">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Cost and latency calculator.</strong> The upper bar stacks the daily cost by where it comes from. The lower bars show the typical time to a complete answer for each path a request can take. Prices and speeds are example values, printed on the board; the price slider multiplies all model prices. Try to bring the monthly cost under Harbor’s 4,000 dollars in at least two different ways.</figcaption>
+  </figure>
+
+  <p>Two experiments. First, set the strong share to 100% and move the input slider, then the output slider: at these prices one output token costs as much as four input tokens, yet the input side is often the larger part of the bill, because retrieval and long instructions send so much of it. Second, compare raising the cache hit rate with lowering the strong share. Both cut cost, but only one of them can lower quality.</p>
+  <p>One caution about averages. Real request sizes are skewed: a few very long conversations carry a large share of all tokens. The cost model needs the <em>mean</em> number of tokens, which sits well above the typical (median) request. The notebook simulates this, and shows how far off a budget is when it is built from a “typical” request.</p>
+</section>
+
+<section id="latency">
+  <h2>The latency budget</h2>
+  <p><span class="term">Latency</span> is the time a user waits. For a streamed answer it has two parts that feel different (week 34): <span class="term">time to first token</span>, the silence before anything appears, and the time per token after that. A <span class="term">latency budget</span> divides the total allowed time among the steps, as a household budget divides money. For one model call:</p>
+  <div class="math-block">\[ t \;=\; t_{\text{before}} + \underbrace{t_{\text{queue}} + \frac{n_{\text{in}}}{r_{\text{prefill}}}}_{\text{to first token}} + \; n_{\text{out}} \cdot t_{\text{token}} \]</div>
+  <p>Here \(t_{\text{before}}\) is everything your system does first, such as checks and search, \(r_{\text{prefill}}\) is the rate at which the prompt is processed, and \(t_{\text{token}}\) is the time per output token. The figure draws one request as a <span class="term">waterfall</span>: each bar starts when its step starts and is as long as the step takes.</p>
+
+  <figure class="viz" id="v-water">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One request as a waterfall.</strong> Every step’s start and length is computed from the sliders and the example speeds printed on the board. The dashed lines are Harbor’s two limits: first word by 1.5 seconds, everything by 8 seconds. Add a tool call and see what happens to the first word. Then run the safety check at the same time as the search, and see how much is won.</figcaption>
+  </figure>
+
+  <p>Three lessons to take from it. Generation usually dominates the total, so asking for a shorter answer is often the best speed-up available. Every tool call adds a whole extra model turn before the user sees anything, so agents need a sign of progress on screen. And steps that do not depend on each other should run at the same time: two parallel steps cost the longer of the two, and not their sum.</p>
+  <p>Budgets are stated for <span class="term">percentiles</span>. The 95th percentile, or p95, is the time that 95% of requests beat. Averages hide the slow ones. Percentiles do not add up, though: the p95 of the whole request is normally <em>less</em> than the sum of the p95 of each step, because it is rare for every step to be slow at once. Adding them gives a safe upper estimate in ordinary cases, and the notebook measures how pessimistic it is.</p>
+</section>
+
+<section id="routing">
+  <h2>Routing between models</h2>
+  <p>Cost pulls toward the small model and quality toward the strong one. A <span class="term">router</span> avoids choosing once for all requests: it estimates how hard each request is and sends only the hard ones to the strong model. The estimate can come from rules, a small classifier, or the small model’s own confidence.</p>
+  <p>The one setting is a threshold: above this difficulty, use the strong model. Each threshold gives one pair (cost, quality), and sweeping it traces a curve of everything this router can offer.</p>
+
+  <figure class="viz" id="v-route">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Routing sandbox.</strong> Six hundred simulated requests have a hidden difficulty \(d\) between 0 and 1. The chance of a correct answer is \(0.97 - 0.75\,d^{1.5}\) for the small model and \(0.98 - 0.28\,d^{2}\) for the strong one: assumed curves, chosen for illustration. The router sees \(d\) plus random error. On the right, the green curve is every threshold it could use, the dashed line is sending requests to the strong model at random, and the ring is the cheapest setting that meets your target.</figcaption>
+  </figure>
+
+  <p>Set the router error to zero and lower the threshold from the top. Quality climbs steeply at first, because the first requests moved are the ones where the small model fails most, and then flattens. You pay a lot at the end for almost nothing. Now raise the error: the green curve sinks toward the dashed line. A router that cannot recognize hard requests is no better than a coin toss, so <strong>measure the router against random assignment</strong> before you trust it. Week 47 returns to routing with real training data.</p>
+</section>
+
+<section id="capacity">
+  <h2>Capacity, failures and the one-page design</h2>
+  <h3>How many requests at once?</h3>
+  <p>Concurrency is the number of requests in progress at the same moment. A result from queueing theory, <span class="term">Little’s law</span>, gives its average in any stable system: arrival rate times time in the system, \(L = \lambda W\). Harbor’s 20,000 requests per day are \(20000 / 86400 \approx 0.23\) per second on average, and 5 times that, 1.16 per second, at the peak. If a request takes 6 seconds, about \(1.16 \times 6 \approx 7\) are in progress at the peak on average. Provision above that, because arrivals come in clumps. The notebook simulates how far above.</p>
+  <h3>What happens when it breaks?</h3>
+  <p>List the ways each box can fail, and decide the response now. A <span class="term">fallback</span> is a simpler path used when the main one fails.</p>
+  <table>
+    <thead><tr><th>Failure</th><th>How you notice</th><th>Response</th></tr></thead>
+    <tbody>
+      <tr><td>Model provider is down or slow</td><td>Timeouts, error rate</td><td>Second provider or model; then plain search results</td></tr>
+      <tr><td>Search finds nothing relevant</td><td>Low scores</td><td>Say so and offer a person, rather than guess</td></tr>
+      <tr><td>Output breaks the format</td><td>Schema check</td><td>One retry with the error message, then a safe default</td></tr>
+      <tr><td>Agent loops</td><td>Step counter</td><td>A hard limit on steps and cost, then hand over</td></tr>
+      <tr><td>Confident wrong answer</td><td>Only by evaluation and user reports</td><td>Show sources; require approval for costly actions</td></tr>
+    </tbody>
+  </table>
+  <p>The last row is the one that ordinary software does not have. The system is up, every light is green, and the answer is false. That is why evaluation is part of the design and not something added after launch.</p>
+  <h3>One page</h3>
+  <p>A <span class="term">design document</span> exists so that people can disagree before the work is done. Keep it to one page:</p>
+  <ol>
+    <li><strong>Problem and users</strong>, with the baseline today.</li>
+    <li><strong>Success metric and guardrails</strong>, with target values.</li>
+    <li><strong>Non-goals</strong>: what this version will not do.</li>
+    <li><strong>Architecture</strong>: the diagram, and one line of reason per box.</li>
+    <li><strong>Budgets</strong>: cost per request and per month, p95 first token and total, peak concurrency. Show the arithmetic.</li>
+    <li><strong>Evaluation plan</strong>: which examples, which checks, what blocks a release.</li>
+    <li><strong>Risks and fallbacks</strong>, including privacy.</li>
+    <li><strong>Rejected alternatives</strong>, each with its reason.</li>
+  </ol>
+<pre><code class="language-python">def call_cost(n_in, n_out, price_in, price_out):
+    """Dollars for one call; prices are per million tokens."""
+    return (n_in * price_in + n_out * price_out) / 1e6
+
+def daily_cost(N, hit, strong_share, c_strong, c_small, fixed):
+    per_request = strong_share * c_strong + (1 - strong_share) * c_small
+    return N * (1 - hit) * per_request + fixed
+
+c_strong = call_cost(1800, 250, 4.0, 16.0)      # example prices
+c_small  = call_cost(1800, 250, 0.4, 1.6)
+print(30 * daily_cost(20_000, 0.0, 1.0, c_strong, c_small, 30))   # 7620.0
+print(30 * daily_cost(20_000, 0.1, 0.3, c_strong, c_small, 30))   # 3137.8 (rounded)</code></pre>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Start with an agent, since it can do everything.”</strong> An agent is the pattern with the least predictable cost, delay and behavior. Start with the smallest pattern that meets the requirements, and move up when a requirement forces you to.</li>
+    <li><strong>“Input tokens are cheap, so prompt length does not matter.”</strong> Per token they are cheaper, but there are often many times more of them. Multiply before deciding.</li>
+    <li><strong>“Budget for the typical request.”</strong> Cost follows the mean, which long requests pull upward. Latency promises follow the slow end, the p95. The median answers neither question.</li>
+    <li><strong>“Open weights are free.”</strong> The download is. The machines, the idle hours and the people who run them are not, and the license may restrict some uses.</li>
+    <li><strong>“Streaming makes the system faster.”</strong> It makes the first word arrive sooner. The last word arrives at the same time as before.</li>
+    <li><strong>“Fine-tune it on our documents so that it knows them.”</strong> For facts that change or must be cited, use retrieval. Fine-tuning shapes behavior more reliably than it stores facts.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The routing curve is an instance of a general question: how should a fixed amount of computation be spread over inputs of unequal difficulty? Cascades, early exit from a deep network and test-time reasoning budgets are all versions of it. The open part is the difficulty estimate. Knowing when a model is about to be wrong is harder than making it slightly more often right.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Most design mistakes are visible in a five-line calculation that nobody did. Bring the calculation to the meeting: cost per month at expected and at ten times the volume, p95 to first word, and the plan for when the provider fails. It also changes the conversation, because people argue about an assumption with a number on it far more usefully than about a diagram.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A requirement has a number or a name in it: tasks, quality bar, latency, cost ceiling, data rules, volume.</li>
+    <li>Choose the cheapest model that clears your own quality bar, and try prompting, then retrieval, then fine-tuning.</li>
+    <li>Start from a single call and add retrieval, routing, tools and people only when a requirement pays for the box.</li>
+    <li>Cost is tokens times price, times volume, plus fixed costs, and it follows the mean request and not the typical one.</li>
+    <li>A latency budget assigns time to each step; generation usually dominates, and independent steps should run in parallel.</li>
+    <li>Little’s law turns rate and duration into concurrency, and every box needs a planned response to its failure.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Have paper or a calculator at hand. Two of these need a line of arithmetic.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  /* Example prices (dollars per million tokens) and speeds, used by every figure on this page. */
+  var PRICE = { strong: { i: 4, o: 16 }, small: { i: 0.4, o: 1.6 } };
+  var SPEED = { strong: { wait: 0.3, prefill: 6000, tok: 0.02 }, small: { wait: 0.15, prefill: 20000, tok: 0.007 } };
+  function callCost(m, i, o) { return (i * PRICE[m].i + o * PRICE[m].o) / 1e6; }
+  function callTime(m, i, o) { return SPEED[m].wait + i / SPEED[m].prefill + o * SPEED[m].tok; }
+  function money(v) { return '$' + Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function thou(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  /* ---------------------------------------------------------------- figure 1: architecture chooser */
+  (function () {
+    var NODES = {
+      user: { t: ['Customer'], w: [0, 1], n: [0, 0], s: 0, c: C.blue },
+      app: { t: ['App and', 'prompt'], w: [1, 1], n: [1, 0], s: 0, c: C.ink },
+      strong: { t: ['Strong', 'model'], w: [3, 1], n: [1, 2], s: 0, c: C.green },
+      search: { t: ['Help-page', 'search'], w: [1, 2], n: [2, 0], s: 1, c: C.ink },
+      router: { t: ['Router'], w: [2, 1], n: [1, 1], s: 2, c: C.ink },
+      small: { t: ['Small', 'model'], w: [3, 0], n: [0, 2], s: 2, c: C.green },
+      tool: { t: ['Order lookup', '(read only)'], w: [4, 0.5], n: [0.5, 3], s: 3, c: C.ink },
+      human: { t: ['Support', 'staff'], w: [3, 2], n: [2, 2], s: 4, c: C.violet },
+      logs: { t: ['Logs and', 'eval set'], w: [1, 0], n: [0, 1], s: 5, c: C.ink },
+      fall: { t: ['Fallback:', 'search only'], w: [2, 0], n: [2, 1], s: 5, c: C.rose }
+    };
+    var EDGES = [['user', 'app', 0], ['app', 'strong', 0, 1], ['app', 'search', 1], ['app', 'router', 2], ['router', 'small', 2], ['router', 'strong', 2],
+      ['small', 'tool', 3], ['strong', 'tool', 3], ['strong', 'human', 4], ['app', 'logs', 5], ['router', 'fall', 5]];
+    var REQ = ['Answer common questions', 'Answers must come from our help pages', 'Cost must fall; most questions are easy', 'Customers ask where their order is', 'Refund decisions need a person', 'Know that it works; survive an outage'];
+    /* expected cost, time and model calls per request at each step, from the assumptions in the caption */
+    function stats(k) {
+      var inp = 300 + (k >= 1 ? 1500 : 0), out = 250, pStrong = k >= 2 ? 0.3 : 1, tool = k >= 3 ? 0.3 : 0;
+      var cost = 0, time = 0.1 + (k >= 1 ? 0.25 : 0), calls = 1 + tool;
+      if (k >= 2) { cost += callCost('small', 200, 5); time += callTime('small', 200, 5); calls += 1; }
+      ['strong', 'small'].forEach(function (m) {
+        var p = m === 'strong' ? pStrong : 1 - pStrong;
+        cost += p * (callCost(m, inp, out) + tool * callCost(m, inp, 30)); time += p * (callTime(m, inp, out) + tool * (callTime(m, inp, 30) + 0.3));
+      });
+      return { cost: cost, time: time, calls: calls };
+    }
+    var ST = VZ.range(6).map(stats);
+    function edgePoint(a, b) {
+      var dx = b.cx - a.cx, dy = b.cy - a.cy, k = Math.min(dx ? (a.w / 2 + 3) / Math.abs(dx) : 9, dy ? (a.h / 2 + 3) / Math.abs(dy) : 9); return [a.cx + dx * k, a.cy + dy * k];
+    }
+    VZ.stage('#v-arch', {
+      height: function (w) { return w < 620 ? 500 : 420; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'Single call. The question goes into a prompt, the strong model answers. A fine first version to test, and it will invent return policies.',
+        'Retrieval-augmented. Search the help pages first and put the best passages in the prompt. Cost rises because every prompt is now six times longer.',
+        'Router with specialists. A small model reads the question and sends 70% of requests to the small model. An extra call, and a much lower bill.',
+        'Agent, kept on a short lead. The model may call one read-only tool to look up an order. 30% of requests now take a second model turn.',
+        'Human in the loop. The model may draft a refund, and a person decides. The numbers below do not include the person’s time, which is the largest cost of all.',
+        'Logs, an evaluation set and a fallback path. Nothing changes for a normal request. Everything changes when something breaks.'] }],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, cols = narrow ? 3 : 5, rows = narrow ? 4 : 3, top = 50, foot = 72, k = VZ.prog(s.stepT, 0.5);
+        var cw = (s.w - 16) / cols, rh = (s.h - top - foot) / rows, bw = Math.min(124, cw - (narrow ? 14 : 34)), bh = 46;
+        VZ.text(ctx, 'New requirement', 14, 16, { size: 11.5, color: C.dim });
+        VZ.text(ctx, REQ[st.step], 14, 35, { size: narrow ? 13.5 : 15, weight: 700, color: C.amber });
+        var R = {}; Object.keys(NODES).forEach(function (id) {
+          var g = narrow ? NODES[id].n : NODES[id].w; R[id] = { cx: 8 + cw * (g[0] + 0.5), cy: top + rh * (g[1] + 0.5), w: bw, h: bh };
+        });
+        EDGES.forEach(function (e) {
+          if (st.step < e[2] || (e[3] != null && st.step > e[3])) return;
+          var a = edgePoint(R[e[0]], R[e[1]]), b = edgePoint(R[e[1]], R[e[0]]), fresh = e[2] === st.step;
+          VZ.arrow(ctx, a[0], a[1], b[0], b[1], { color: fresh ? C.amber : C.faint, width: fresh ? 2.2 : 1.6, head: 8, alpha: fresh ? k : 1 });
+        });
+        Object.keys(NODES).forEach(function (id) {
+          var n = NODES[id], r = R[id]; if (st.step < n.s) return;
+          var fresh = n.s === st.step, al = fresh ? k : 1;
+          VZ.rrect(ctx, r.cx - bw / 2, r.cy - bh / 2, bw, bh, 9, { fill: C.panel, stroke: fresh ? C.amber : C.axis, width: fresh ? 2.2 : 1.2, alpha: al });
+          n.t.forEach(function (line, i) { VZ.text(ctx, line, r.cx, r.cy + (i - (n.t.length - 1) / 2) * 15, { size: 12, weight: 600, color: n.c, align: 'center', alpha: al }); });
+        });
+        var S = ST[st.step], P = ST[Math.max(0, st.step - 1)], y = s.h - foot + 12, tw = s.w / 3;
+        [['Cost per 1,000', '$' + VZ.fmt(S.cost * 1000, 2), S.cost - P.cost], ['Average time', VZ.fmt(S.time, 1) + ' s', S.time - P.time], ['Model calls', VZ.fmt(S.calls, 1), S.calls - P.calls]].forEach(function (q, i) {
+          var x = tw * (i + 0.5), up = q[2] > 0.00001, dn = q[2] < -0.00001;
+          VZ.text(ctx, q[0], x, y, { size: 11.5, color: C.dim, align: 'center' });
+          VZ.text(ctx, q[1], x, y + 21, { size: 17, weight: 700, align: 'center', color: C.ink, mono: true });
+          VZ.text(ctx, !st.step ? 'starting point' : up ? 'up' : dn ? 'down' : 'no change', x, y + 41, { size: 11.5, align: 'center', color: up ? C.rose : dn ? C.green : C.dim });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: cost and latency calculator */
+  (function () {
+    var PARTS = [['small: input', C.blue], ['small: output', C.teal], ['strong: input', C.amber], ['strong: output', C.orange], ['fixed', C.violet]], CEIL = 4000;
+    VZ.stage('#v-cost', {
+      height: function (w) { return w < 620 ? 500 : 430; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'N', label: 'Requests per day', min: 1000, max: 100000, step: 1000, value: 20000, fmt: thou },
+        { type: 'slider', key: 'i', label: 'Input tokens', min: 100, max: 8000, step: 100, value: 1800, fmt: thou },
+        { type: 'slider', key: 'o', label: 'Output tokens', min: 10, max: 1000, step: 10, value: 250, fmt: thou },
+        { type: 'slider', key: 'm', label: 'Strong-model share', min: 0, max: 1, step: 0.05, value: 1, fmt: function (v) { return Math.round(v * 100) + '%'; } },
+        { type: 'slider', key: 'h', label: 'Answer-cache hit rate', min: 0, max: 0.6, step: 0.02, value: 0, fmt: function (v) { return Math.round(v * 100) + '%'; } },
+        { type: 'slider', key: 'p', label: 'Prices × ', min: 0.25, max: 3, step: 0.25, value: 1, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      draw: function (ctx, s, st) {
+        var live = st.N * (1 - st.h), F = 30, narrow = s.w < 620, x = 14, W = s.w - 28;
+        var v = [live * (1 - st.m) * st.i * PRICE.small.i / 1e6 * st.p, live * (1 - st.m) * st.o * PRICE.small.o / 1e6 * st.p, live * st.m * st.i * PRICE.strong.i / 1e6 * st.p, live * st.m * st.o * PRICE.strong.o / 1e6 * st.p, F];
+        var day = VZ.sum(v), mon = day * 30, ok = mon <= CEIL;
+        VZ.text(ctx, 'Per 30 days', x, 18, { size: 12, color: C.dim });
+        VZ.text(ctx, money(mon), x, 44, { size: 25, weight: 700, color: ok ? C.green : C.rose });
+        VZ.text(ctx, ok ? 'within the $4,000 ceiling' : 'over the $4,000 ceiling', x, 68, { size: 12, color: ok ? C.green : C.rose });
+        var x2 = narrow ? s.w * 0.56 : s.w * 0.42;
+        VZ.text(ctx, 'Per request', x2, 18, { size: 12, color: C.dim });
+        VZ.text(ctx, '$' + VZ.fmt(day / st.N, 5), x2, 44, { size: narrow ? 18 : 22, weight: 700, mono: true });
+        VZ.text(ctx, money(day) + ' per day', x2, 68, { size: 12, color: C.dim });
+        var y = 100, bh = 34, scale = Math.max(day, CEIL / 30), cx = x;
+        VZ.text(ctx, 'Daily cost by source (dashed line: the ceiling)', x, y, { size: 12.5, weight: 600 });
+        VZ.rrect(ctx, x, y + 14, W, bh, 6, { fill: C.panel });
+        v.forEach(function (q, k) { var w = q / scale * W; if (w > 0.5) { VZ.rrect(ctx, cx, y + 14, w, bh, 3, { fill: PARTS[k][1] }); if (w > 46) VZ.text(ctx, Math.round(q / day * 100) + '%', cx + w / 2, y + 14 + bh / 2, { size: 12, weight: 700, align: 'center', color: C.bg }); } cx += w; });
+        var lim = x + CEIL / 30 / scale * W; VZ.line(ctx, lim - 1, y + 9, lim - 1, y + 19 + bh, { color: C.white, width: 2, dash: [4, 3] });
+        var ly = y + 66; if (narrow) { VZ.legend(ctx, PARTS.slice(0, 2).map(leg), x, ly, { size: 11 }); VZ.legend(ctx, PARTS.slice(2, 5).map(leg), x, ly + 18, { size: 11 }); ly += 18; } else VZ.legend(ctx, PARTS.map(leg), x, ly);
+        function leg(q) { return { label: q[0], color: q[1] }; }
+        y = ly + 34; VZ.text(ctx, 'Time to complete one answer (seconds)', x, y, { size: 12.5, weight: 600 });
+        var rows = [['cache hit', st.h, [0.05]], ['small', (1 - st.h) * (1 - st.m), [SPEED.small.wait + st.i / SPEED.small.prefill, st.o * SPEED.small.tok]], ['strong', (1 - st.h) * st.m, [SPEED.strong.wait + st.i / SPEED.strong.prefill, st.o * SPEED.strong.tok]]];
+        var tmax = Math.max(8, VZ.sum(rows[2][2])), lw = 74, vw = 112, rh = 30, avg = 0;
+        rows.forEach(function (r, k) {
+          var ry = y + 18 + k * rh, bx = x + lw, T = VZ.sum(r[2]), al = r[1] > 0 ? 1 : 0.3; avg += r[1] * T;
+          VZ.text(ctx, r[0], bx - 8, ry + 10, { size: 12, color: C.dim, align: 'right', alpha: r[1] > 0 ? 1 : 0.6 });
+          r[2].forEach(function (t, j) { var w = Math.max(1.5, t / tmax * (W - lw - vw)); VZ.rrect(ctx, bx, ry, w, 20, 3, { fill: j ? C.green : C.blue, alpha: al }); bx += w; });
+          VZ.text(ctx, VZ.fmt(T, 2) + ' s · ' + Math.round(r[1] * 100) + '%', s.w - 14, ry + 10, { size: 11.5, mono: true, color: C.dim, align: 'right' });
+        });
+        y += 18 + 3 * rh + 12;
+        VZ.legend(ctx, [{ label: 'before first token', color: C.blue }, { label: 'generating', color: C.green }], x, y, { size: 11.5 });
+        VZ.text(ctx, 'average ' + VZ.fmt(avg, 2) + ' s', narrow ? x : s.w - 14, narrow ? y + 20 : y, { size: 12.5, weight: 700, align: narrow ? 'left' : 'right' });
+        y += narrow ? 44 : 28;
+        VZ.wrap(ctx, 'Example prices per million tokens, in/out: strong $' + VZ.fmt(4 * st.p, 2) + '/$' + VZ.fmt(16 * st.p, 2) + ', small $' + VZ.fmt(0.4 * st.p, 2) + '/$' + VZ.fmt(1.6 * st.p, 2) + '. Fixed $30 per day. Speeds: strong 0.30 s + input/6000 + 0.020 s per token; small 0.15 s + input/20000 + 0.007 s per token.', x, y, W, { size: 11.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: latency waterfall */
+  (function () {
+    var FIRST = 1.5, TOTAL = 8;
+    function build(st) {
+      var rows = [], t = 0, m = SPEED.strong;
+      function add(n, d, c, at) { var a = at == null ? t : at; rows.push({ n: n, a: a, d: d, c: c }); t = Math.max(t, a + d); }
+      add('Network, app', 0.08, C.faint); var t0 = t;
+      add('Safety check', 0.25, C.violet); add('Search', 0.2, C.blue, st.par ? t0 : null);
+      for (var k = 1; k <= st.tools; k++) { add('Choose tool ' + k, m.wait + (st.i + (k - 1) * 200) / m.prefill + 25 * m.tok, C.amber); add('Run tool ' + k, 0.3, C.orange); }
+      add('Read prompt', m.wait + (st.i + st.tools * 200) / m.prefill, C.amber); var first = t + m.tok;
+      add('Write answer', st.o * m.tok, C.green); return { rows: rows, first: st.stream ? first : t, total: t };
+    }
+    VZ.stage('#v-water', {
+      height: function (w) { return w < 620 ? 470 : 430; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'i', label: 'Input tokens', min: 200, max: 12000, step: 100, value: 1800, fmt: thou },
+        { type: 'slider', key: 'o', label: 'Output tokens', min: 20, max: 800, step: 10, value: 250, fmt: thou },
+        { type: 'slider', key: 'tools', label: 'Tool calls', min: 0, max: 3, step: 1, value: 0 },
+        { type: 'toggle', key: 'par', label: 'Safety check and search in parallel' },
+        { type: 'toggle', key: 'stream', label: 'Stream the answer', value: true }
+      ],
+      draw: function (ctx, s, st) {
+        var R = build(st), narrow = s.w < 620, lw = 100, x0 = lw + 8, top = 74, foot = narrow ? 66 : 48, tmax = Math.max(9, R.total * 1.08), W = s.w - x0 - 16;
+        var X = function (t) { return x0 + t / tmax * W; }, rh = Math.min(34, (s.h - top - foot - 24) / R.rows.length), bot = top + rh * R.rows.length;
+        [['First word', R.first, FIRST], ['Full answer', R.total, TOTAL]].forEach(function (q, i) {
+          var x = 14 + i * Math.min(210, s.w * 0.5), ok = q[1] <= q[2];
+          VZ.text(ctx, q[0] + ' (limit ' + q[2] + ' s)', x, 16, { size: 11.5, color: C.dim }); VZ.text(ctx, VZ.fmt(q[1], 2) + ' s', x, 40, { size: 20, weight: 700, color: ok ? C.green : C.rose });
+        });
+        VZ.ticks(0, tmax, narrow ? 4 : 8).forEach(function (t) { VZ.line(ctx, X(t), top, X(t), bot, { color: C.grid, width: 1 }); VZ.text(ctx, t + ' s', X(t), bot + 12, { size: 11, color: C.dim, align: 'center' }); });
+        if (X(TOTAL) - X(FIRST) <= 150) VZ.text(ctx, 'dashed: the two limits', s.w - 14, top - 14, { size: 11, color: C.dim, align: 'right' });
+        [[FIRST, 'first-word limit', 'left'], [TOTAL, 'total limit', 'right']].forEach(function (q) { VZ.line(ctx, X(q[0]), top - 6, X(q[0]), bot, { color: C.white, width: 1.5, dash: [5, 4], alpha: 0.8 }); if (X(TOTAL) - X(FIRST) > 150) VZ.text(ctx, q[1], X(q[0]), top - 14, { size: 11, color: C.dim, align: narrow ? q[2] : 'center' }); });
+        R.rows.forEach(function (r, k) {
+          var y = top + k * rh, w = Math.max(2, r.d / tmax * W), lab = VZ.fmt(r.d, 2) + ' s', inside = w > 56;
+          VZ.text(ctx, r.n, lw, y + rh / 2, { size: 12, color: C.ink, align: 'right' });
+          VZ.rrect(ctx, X(r.a), y + 3, w, rh - 6, 4, { fill: r.c });
+          if (inside) VZ.text(ctx, lab, X(r.a) + w / 2, y + rh / 2, { size: 11, mono: true, color: C.bg, align: 'center' });
+          else { var flip = X(r.a) + w + 58 > s.w; VZ.label(ctx, lab, flip ? X(r.a) - 2 : X(r.a) + w + 2, y + rh / 2, { size: 11, mono: true, weight: 500, color: C.dim, fill: C.bg, align: flip ? 'right' : 'left' }); }
+        });
+        VZ.wrap(ctx, 'Example speeds: app 0.08 s, check 0.25 s, search 0.20 s, tool 0.30 s; model 0.30 s + input/6000 to start, 0.020 s per token. Choosing a tool takes 25 tokens; each result adds 200 to the prompt.', 14, s.h - foot + 6, s.w - 28, { size: 11.5, color: C.dim, lh: 15 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: routing sandbox */
+  (function () {
+    var n = 600, r = VZ.rng(41), D = [], E = [], cs = callCost('small', 1800, 250) * 1000, cl = callCost('strong', 1800, 250) * 1000, curve = null, best = null;
+    for (var i = 0; i < n; i++) { D.push(Math.pow(r(), 1.3)); E.push(r.normal()); }
+    function qs(d) { return 0.97 - 0.75 * Math.pow(d, 1.5); } function ql(d) { return 0.98 - 0.28 * d * d; }
+    function evalAt(th, noise) { var q = 0, k = 0; for (var i = 0; i < n; i++) { var up = D[i] + noise * E[i] > th; q += up ? ql(D[i]) : qs(D[i]); if (up) k++; } return { q: q / n, c: (k * cl + (n - k) * cs) / n, k: k / n }; }
+    function sweep(st) {
+      curve = VZ.linspace(-1.6, 2.6, 120).map(function (t) { return evalAt(t, st.noise); }); best = null;
+      curve.forEach(function (p) { if (p.q >= st.target && (!best || p.c < best.c)) best = p; });
+    }
+    VZ.stage('#v-route', {
+      height: function (w) { return w < 620 ? 610 : 400; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'th', label: 'Difficulty threshold', min: 0, max: 1, step: 0.01, value: 0.6 },
+        { type: 'slider', key: 'noise', label: 'Router error', min: 0, max: 0.8, step: 0.02, value: 0.1 },
+        { type: 'slider', key: 'target', label: 'Target quality', min: 0.7, max: 0.92, step: 0.01, value: 0.85, fmt: function (v) { return Math.round(v * 100) + '%'; } }
+      ],
+      init: function (st) { sweep(st); },
+      onChange: function (k, v, st) { if (k !== 'th') sweep(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, cur = evalAt(st.th, st.noise), H = narrow ? (s.h - 96) / 2 : s.h - 84;
+        var A = { x: 4, y: 40, w: narrow ? s.w - 8 : s.w * 0.48, h: H }, B = narrow ? { x: 4, y: 40 + H + 34, w: s.w - 8, h: H } : { x: s.w * 0.5, y: 40, w: s.w * 0.5 - 4, h: H };
+        VZ.legend(ctx, [{ label: 'small model', color: C.blue }, { label: 'strong model', color: C.amber }], 14, 20);
+        var P = VZ.plot(ctx, A, { xmin: 0, xmax: 1, ymin: 0.1, ymax: 1, xlabel: 'true difficulty d', ylabel: 'chance of a correct answer' });
+        VZ.fn(ctx, P, qs, { color: C.blue, width: 2 }); VZ.fn(ctx, P, ql, { color: C.amber, width: 2 });
+        for (var i = 0; i < n; i += 2) { var up = D[i] + st.noise * E[i] > st.th; VZ.circle(ctx, P.X(D[i]), P.Y(up ? ql(D[i]) : qs(D[i])) + ((i * 7919) % 17 - 8), 1.8, { fill: up ? C.amber : C.blue, alpha: 0.6 }); }
+        VZ.line(ctx, P.X(st.th), P.y, P.X(st.th), P.y + P.h, { color: C.white, width: 1.5, dash: [5, 4] });
+        VZ.label(ctx, 'threshold', P.X(st.th) + (st.th > 0.6 ? -6 : 6), P.y + P.h - 16, { size: 11, align: st.th > 0.6 ? 'right' : 'left' });
+        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: cl * 1.08, ymin: 0.65, ymax: 0.95, xlabel: 'dollars per 1,000 requests (example prices)', ylabel: 'average quality' });
+        var a = curve[curve.length - 1], b = curve[0];
+        VZ.line(ctx, Q.X(a.c), Q.Y(a.q), Q.X(b.c), Q.Y(b.q), { color: C.dim, dash: [5, 4] });
+        VZ.line(ctx, Q.x, Q.Y(st.target), Q.x + Q.w, Q.Y(st.target), { color: C.rose, width: 1, dash: [2, 4] });
+        VZ.text(ctx, 'target', Q.x + 6, Q.Y(st.target) - 9, { size: 11, color: C.rose });
+        VZ.curve(ctx, Q, curve.map(function (p) { return p.c; }), curve.map(function (p) { return p.q; }), { color: C.green, width: 2.5 });
+        if (best) VZ.circle(ctx, Q.X(best.c), Q.Y(best.q), 8, { stroke: C.white, width: 2 });
+        VZ.circle(ctx, Q.X(cur.c), Q.Y(cur.q), 5.5, { fill: C.green });
+        VZ.label(ctx, 'dashed: random assignment', Q.x + Q.w - 6, Q.y + Q.h - 40, { size: 11, align: 'right', color: C.dim });
+        VZ.label(ctx, best ? 'ring: target met for $' + VZ.fmt(best.c, 2) : 'no threshold meets the target', Q.x + Q.w - 6, Q.y + Q.h - 15, { size: 11, align: 'right', color: best ? C.white : C.rose });
+        VZ.text(ctx, 'Now: ' + Math.round(cur.k * 100) + '% to the strong model, quality ' + VZ.fmt(cur.q * 100, 1) + '%, $' + VZ.fmt(cur.c, 2) + (narrow ? '' : ' per 1,000 requests'), 14, s.h - 14, { size: narrow ? 11.5 : 13, weight: 600, color: C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A request sends 3,000 input tokens and receives 200 output tokens. The example prices are 2 dollars per million input tokens and 10 dollars per million output tokens. What do 10,000 such requests cost?',
+      options: ['20 dollars', '60 dollars', '80 dollars', '384 dollars'],
+      answer: 2, why: 'One request costs \\((3000 \\times 2 + 200 \\times 10)/10^6 = 0.008\\) dollars, so 10,000 cost 80. Forgetting the input gives 20, forgetting the output gives 60, and pricing all tokens at their summed rate gives 384. See “The cost model”.' },
+    { q: 'A safety check takes 0.25 s and a search takes 0.20 s. Neither needs the other’s result. How much time do you save by running them at the same time?',
+      options: ['0.20 s', '0.25 s', '0.45 s', '0.05 s'],
+      answer: 0, why: 'One after the other they take 0.45 s. In parallel they take as long as the slower one, 0.25 s. The saving is 0.20 s, the length of the shorter step. See “The latency budget”.' },
+    { q: 'Harbor’s assistant answers questions about stock levels and prices that change every day, and it often gets them wrong. What should you try first?',
+      options: ['Fine-tune the model on last month’s product catalog', 'Use a larger model with the same prompt', 'Put the current catalog entry into the prompt by retrieval or a lookup tool', 'Lower the temperature to zero'],
+      answer: 2, why: 'The missing ingredient is fresh facts. Retrieval or a lookup supplies them at the moment of asking. A tuned or larger model would still be repeating what it saw during training. See “Choosing a model, and whether to build at all”.' },
+    { q: 'A team’s router matches the quality of random assignment at every cost. What does that tell you?',
+      options: ['The strong model is no better than the small one', 'The router’s difficulty estimate carries no useful information about which requests need the strong model', 'The threshold is set too high', 'Routing always costs more than it saves'],
+      answer: 1, why: 'Changing the threshold only moves along the curve. If the whole curve sits on the random line, the router is choosing requests no better than chance, which is what the sandbox shows when the router error is large. See “Routing between models”.' },
+    { q: 'At the peak, 4 requests arrive per second and each takes 7 seconds to finish. About how many are in progress at once, on average?',
+      options: ['4', '7', '11', '28'],
+      answer: 3, why: 'Little’s law: \\(L = \\lambda W = 4 \\times 7 = 28\\). You would provision for more than 28, because arrivals are uneven. See “Capacity, failures and the one-page design”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

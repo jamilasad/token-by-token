@@ -1,0 +1,37 @@
+(window.GLOSSARY = window.GLOSSARY || []).push(
+  { term: 'Threat model', def: 'A short written account of what a system must protect, who might attack it, how they could reach it and what is done about it.', week: 'i45' },
+  { term: 'Trust boundary', def: 'A line that data crosses when it moves between something you control and something you do not.', week: 'i45' },
+  { term: 'Indirect prompt injection', def: 'Text planted in content that a system later reads, such as a web page or an email, meant to be followed as an instruction.', week: 'i45' },
+  { term: 'Data exfiltration', def: 'Private information leaving a system, for example inside a link, an image address or a tool call.', week: 'i45' },
+  { term: 'Least privilege', def: 'The rule that each part of a system gets only the permissions its task needs.', week: 'i45' },
+  { term: 'Excessive agency', def: 'Giving a model more tools, reach or independence than its task requires.', week: 'i45' },
+  { term: 'Quarantined model', def: 'A model call that reads untrusted text, has no tools, and may return only data in a fixed shape.', week: 'i45' },
+  { term: 'Canary string', def: 'A unique meaningless token hidden in private text, so that its appearance anywhere else reveals a leak.', week: 'i45' },
+  { term: 'Red-teaming', def: 'Attacking your own system on purpose and with permission, to find its weaknesses first.', week: 'i45' },
+
+  { term: 'Content hash', def: 'A short fingerprint computed from a document, used to tell whether it has changed since it was last processed.', week: 'i46' },
+  { term: 'Tombstone', def: 'A record that a document was deleted, which hides it at once and stops old copies from coming back.', week: 'i46' },
+  { term: 'Tenant', def: 'One customer organization in a shared system, whose data must never mix with that of others.', week: 'i46' },
+  { term: 'Workflow (LLM)', def: 'A sequence of steps fixed by code, some of which call a model, in contrast to an agent that chooses its own steps.', week: 'i46' },
+  { term: 'Idempotency key', def: 'A unique label sent with a request so that the receiver can recognize a repeat and not perform the action twice.', week: 'i46' },
+  { term: 'Durable execution', def: 'Running a multi-step process so that it saves each result and can continue after a crash where it stopped.', week: 'i46' },
+  { term: 'Compensation', def: 'An action that undoes an earlier step, such as a refund, when a later step of the same process fails for good.', week: 'i46' },
+  { term: 'Cost per success', def: 'Total spend on all tasks divided by the number that succeeded, so that failures count as a cost.', week: 'i46' },
+
+  { term: 'Data flywheel', def: 'A loop in which use of a product yields examples that improve its model, which in turn attracts more use.', week: 'i47' },
+  { term: 'Weak signal', def: 'User behavior that hints at the right answer without stating it, such as sending a draft unedited.', week: 'i47' },
+  { term: 'Data leakage', def: 'Information about the test answers reaching the training data, which makes a model look better than it is.', week: 'i47' },
+  { term: 'Learning curve', def: 'A plot of performance against the amount of training data, used to judge what more data would bring.', week: 'i47' },
+  { term: 'Regression gate', def: 'A set of conditions fixed in advance that a new model must pass before it may replace the old one.', week: 'i47' },
+  { term: 'Model cascade', def: 'A setup in which a small model answers first and passes a request to a larger one when its confidence is low.', week: 'i47' },
+  { term: 'Temperature scaling', def: 'Dividing a classifier’s scores by one number, chosen on held-out data, so that its confidence matches how often it is right.', week: 'i47' },
+
+  { term: 'Data minimization', def: 'Collecting, passing on and keeping only the personal data that a task needs.', week: 'i48' },
+  { term: 'Memorization', def: 'A model storing pieces of its training text word for word, so that they can come out again.', week: 'i48' },
+  { term: 'Differential privacy', def: 'A mathematical guarantee that a result would be almost equally likely with or without any one person’s data.', week: 'i48' },
+  { term: 'Open weights', def: 'A model whose trained numbers can be downloaded; what you may do with them depends on the license.', week: 'i48' },
+  { term: 'Demographic parity', def: 'A fairness criterion that asks for the same rate of a decision in every group.', week: 'i48' },
+  { term: 'Equalized odds', def: 'A fairness criterion that asks for the same error rates in every group.', week: 'i48' },
+  { term: 'Counterfactual test', def: 'Changing only one personal attribute in an input, such as a name, and checking whether the outcome changes.', week: 'i48' },
+  { term: 'Model card', def: 'A short document stating what a model is for, what it was built from, how it performs by group and where it fails.', week: 'i48' }
+);

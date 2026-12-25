@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 50 · Capstone II: build · Token by Token</title>
+<meta name="description" content="Build the smallest end-to-end version first, change one thing at a time, log every run, and debug training and applications with a fixed playbook.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w50">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Capstone II: build</h1>
+  <p class="lede">The plan is on one page and the baseline has a score. This week you connect every part of the project with the crudest version of each, and then improve it one change at a time, with a record of every run. Most of the week will be debugging, so you also get a playbook for that.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>Week 49 left you with a question or a user, a frozen test set, a metric function, a baseline and a list of work items. The two worked examples continue here. <strong>Positions</strong> asks which position scheme survives sequences twice as long as those in training. <strong>Handbook</strong> answers questions and shows its source. Both get a complete skeleton in this week’s notebook, which you may copy.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Build the smallest version that runs from input to score, before improving any part.</li>
+    <li>Change one thing per comparison and say what goes wrong when you change several.</li>
+    <li>Describe a run completely by its config and seed, and keep a journal of decisions.</li>
+    <li>Debug a training run with five checks in a fixed order.</li>
+    <li>Debug an application by tracing a request, isolating the stage and making a minimal reproduction.</li>
+    <li>Hold a mid-point review that ends in a decision, and turn down new ideas politely.</li>
+  </ul>
+</section>
+
+<section id="end-to-end">
+  <h2>The smallest version, from end to end</h2>
+  <p>There are two ways to build a project with five parts. You can finish part one, then part two, and connect them on the last day. Or you can build a crude version of all five on the first day, connect them, and then improve them in place. The first way feels tidy. It fails because the problems live in the connections: the shapes do not match, the format is not what the next part expects, the metric needs something nobody kept.</p>
+  <p>The second way is called <span class="term">end-to-end first</span>. The first version of the Positions project trains for five steps and prints a table with one row. The first version of the Handbook tool has a retriever that counts shared words and a mock model that copies a sentence. Both are poor. Both already produce the final kind of result, so from the first day on there is always something to show, and every improvement can be measured.</p>
+  <table>
+    <thead><tr><th>Part</th><th>Positions, day one</th><th>Handbook, day one</th></tr></thead>
+    <tbody>
+      <tr><td>Data</td><td>generated symbols</td><td>eight passages, eight questions</td></tr>
+      <tr><td>Method</td><td>one attention layer, 5 steps</td><td>word overlap, mock model</td></tr>
+      <tr><td>Check</td><td>accuracy at two lengths</td><td>right passage, right fact</td></tr>
+      <tr><td>Output</td><td>one row in a table</td><td>answer and source on the command line</td></tr>
+    </tbody>
+  </table>
+  <p>A useful rule: by the end of the second working day, one command should go from nothing to a number. If it does not, make the parts smaller until it does.</p>
+</section>
+
+<section id="one-change">
+  <h2>One change at a time</h2>
+  <p>On Tuesday you raise the learning rate, add dropout and clean the data. The score rises by two points. Which of the three helped? You cannot know. Perhaps one gave four points and another took two away. <span class="term">Attribution</span> means crediting an effect to its cause, and it is only possible if the runs you compare differ in one thing.</p>
+  <p>There is a second enemy: noise. Even one change at a time can mislead, because two runs with different seeds differ by themselves (week 27). The figure simulates both problems. There are six candidate changes. One of them truly helps, and the other five do nothing. You test them in groups, pick the group with the best score, and credit a member of that group.</p>
+
+  <figure class="viz" id="v-attribution">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Who gets the credit?</strong> A simulation of 600 projects for every setting. Six changes are available and exactly one helps. Changes are tested in groups of the chosen size, each group is scored with noise, the best group wins, and one change in it is credited at random. The bars show how often a useless change gets the credit. Set the size of the real effect relative to the noise of one run, and the number of seeds per group.</figcaption>
+  </figure>
+
+  <p>Start with groups of one and an effect of 2. Then raise the group size to 6: the wrong change is credited about five times in six, and no number of seeds helps, because the information is not in the data. Now go back to groups of one and lower the effect to 0.5. Errors return, and this time more seeds do reduce them. Mixed-up changes and noise are two different problems, and only one of them can be fixed by running more.</p>
+  <p>Changing one thing at a time costs more runs. When runs are expensive, researchers vary several factors in a planned pattern and separate the effects afterwards. That is a designed experiment, and it is not the same as changing three things because it is late. If two of your changes may depend on each other, run all four combinations: neither, first, second, both.</p>
+</section>
+
+<section id="log">
+  <h2>Configs, seeds and the run log</h2>
+  <p>A <span class="term">config</span> is one object that holds every setting of a run: sizes, learning rate, number of steps, data version, prompt version and seed. The rule is that <em>the same config gives the same result</em>. If you find yourself editing a number in the middle of the code, move it into the config first.</p>
+<pre><code class="language-python">@dataclass(frozen=True)          # frozen: cannot be edited after the run
+class Config:
+    position: str = "learned"    # "none", "learned" or "rotary"
+    lr: float = 1e-2
+    steps: int = 250
+    seed: int = 0
+
+def run_id(cfg):                 # same settings, same name
+    text = json.dumps(asdict(cfg), sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:8]</code></pre>
+  <p>Every run then leaves two traces. The <span class="term">run log</span> is written by the program: config, loss over time, final scores, duration. The <span class="term">experiment journal</span> is written by you, in four short lines: what you asked, what you changed, what happened, what you decided. The log lets you repeat a run. The journal lets you remember why. Here is the log of the first real comparison of the Positions project, from the notebook:</p>
+  <table>
+    <thead><tr><th>Position scheme</th><th>Seeds</th><th>Accuracy, length 16</th><th>Accuracy, length 32</th></tr></thead>
+    <tbody>
+      <tr><td>none</td><td>0, 1, 2</td><td>0.31, 0.30, 0.31</td><td>0.25, 0.24, 0.24</td></tr>
+      <tr><td>learned table</td><td>0, 1, 2</td><td>1.00, 1.00, 1.00</td><td>0.53, 0.51, 0.52</td></tr>
+      <tr><td>rotary</td><td>0, 1, 2</td><td>1.00, 1.00, 1.00</td><td>0.99, 1.00, 0.91</td></tr>
+    </tbody>
+  </table>
+  <p>Look at the last cell. Two seeds are almost perfect and one is at 0.91. If you had run only seed 0, you would have written “rotary solves the problem” and missed that it is less steady than it looks. A single run cannot tell you that. Finally, a <span class="term">checkpoint</span> is a saved state from which a run can continue: weights, optimizer state, random-number state and step. The notebook proves that a resumed run ends at exactly the same loss, a test worth copying.</p>
+</section>
+
+<section id="debug-training">
+  <h2>Debugging a training run</h2>
+  <p>Neural networks fail quietly. A wrong mask or a shifted label raises no error: the loss is merely a little worse, or far too good. So do not stare at the code. Run checks that split the possible causes in half. Five of them, in this order, find most faults:</p>
+  <ol>
+    <li><strong>Inspect the data.</strong> Decode one batch back into readable text, after all processing, and read inputs next to targets.</li>
+    <li><strong>Check the loss before training.</strong> A model that knows nothing should be close to \(\ln V\) for \(V\) equally likely classes. With 12 symbols that is \(\ln 12 \approx 2.48\). Much higher means confident nonsense from the starting weights. Much lower means the answer is leaking in.</li>
+    <li><strong>Overfit one batch.</strong> Train on a dozen examples only. A working model memorizes them and the loss goes close to zero. If it cannot, the fault is in the code, and more data will not help.</li>
+    <li><strong>Watch gradient norms.</strong> One number per layer. Zero means that no signal arrives. A sudden rise announces an explosion a few steps before the loss shows it.</li>
+    <li><strong>Sweep the learning rate</strong> over factors of three or ten, with short runs.</li>
+  </ol>
+  <p>The third check is the most valuable, so practice reading it. The figure trains a real network with two hidden layers, in this page, on one batch of 16 points.</p>
+
+  <figure class="viz" id="v-overfit">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Overfit one batch, live.</strong> On the left are the 16 training points, colored by label, and the network’s current opinion as background: green for class 1, rose for class 0. On the right is the loss. The dotted line is ln 2 ≈ 0.69, the loss of a coin flip. Choose a planted fault and watch how its curve differs from the healthy one, which stays visible as a thin line for comparison.</figcaption>
+  </figure>
+
+  <p>Go through the faults one by one. Without the nonlinearity the loss settles at the coin-flip line: no straight boundary can separate these corners (week 9). With labels reshuffled at every step it hovers around the same line, because there is nothing stable to learn. With the learning rate fifty times too high it jumps above the line and thrashes. Now choose “Labels shuffled once”. The loss goes <em>down</em>, only more slowly. The network memorizes wrong labels happily. So passing this test proves that the learning machinery works. It does not prove that the labels are right. Only the first check, reading the data, does that.</p>
+</section>
+
+<section id="debug-app">
+  <h2>Debugging an application</h2>
+  <p>An application is a chain of stages: retrieve, build the prompt, call the model, parse the reply. The natural reaction to a bad answer is to edit the prompt, because the prompt is easy to edit. Resist it. Do these four things instead.</p>
+  <ol>
+    <li><strong>Trace the request.</strong> Read what each stage received and returned, above all the exact text the model saw.</li>
+    <li><strong>Isolate the stage.</strong> Find the first stage whose output is already wrong. Everything after it is innocent.</li>
+    <li><strong>Make a minimal reproduction</strong>: the smallest input that still shows the fault, with all other stages removed. Keep it as a test.</li>
+    <li><strong>Evaluate before and after</strong> on the whole case set, and list which cases were fixed <em>and which were broken</em>.</li>
+  </ol>
+  <p>In the notebook the Handbook tool answers 2 of 8 questions. Scoring each stage tells the story: the right passage is retrieved for 8 of 8, but the needed fact is in the prompt for only 2 of 8. A length limit cuts the passages in the middle of a sentence. The model was never at fault. One changed function later it is 8 of 8, and no word of the instructions was touched.</p>
+  <p>The next figure collects seven common symptoms from both paths. For each, the checks are ordered so that the cheapest and most telling come first.</p>
+
+  <figure class="viz" id="v-debug">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Debugging explorer.</strong> Choose a symptom and press Next. Each step is one check: what to run, what a bad result looks like and which cause it points to. Checks you have already passed turn green and show the cause they ruled out. The order is a recommendation drawn from the playbook on this page, not a law.</figcaption>
+  </figure>
+
+  <p>Walk through “Too good to be true” even if nothing is wrong with your project. It is the only symptom that people do not want to investigate. The practice notebook plants six bugs of this kind, and four of them make the numbers look better.</p>
+</section>
+
+<section id="midpoint">
+  <h2>The mid-point review and scope creep</h2>
+  <p>Halfway through, stop for thirty minutes. Take the finished items, add up their planned hours and their actual hours, and divide. If 14 planned hours took 18, the ratio is \(18/14 \approx 1.29\). Apply it to what is left: 12 planned hours will take about 15.4, and the project ends at about 33.4 of 34 hours. This is a better forecast than your feeling that “the rest will go faster”, because it is based on this project and on you.</p>
+
+  <figure class="viz" id="v-progress">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Progress tracker.</strong> The gray line is the plan: 26 hours of planned work with milestones, and 8 hours of buffer before the deadline at 34. The amber line is the work that is really left at the pace you set, and the dashed part projects it to the end. Move the pace, add new ideas after the review at hour 16, or cut items there, and read off where the project lands.</figcaption>
+  </figure>
+
+  <p>Set the pace to 0.8 hours of planned work per hour, which is what the example above amounts to. It fits, barely. Now add five hours of new ideas, and it does not. That is <span class="term">scope creep</span>: the project grows by small, reasonable additions, each of which “only takes an afternoon”. The defense is a list named <em>Later</em>. Write every new idea there, with one sentence. It costs a minute, it feels like progress, and it keeps the idea out of this month. In week 51 the list becomes the “future work” paragraph.</p>
+  <p>End the review with a decision, written into the journal: continue as planned, cut these items, or shrink the question. “Work harder” is not a decision.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“I will connect the parts once each one is good.”</strong> The parts will be good at the wrong thing. Connect them on day one and let the end-to-end score tell you which part deserves your time.</li>
+    <li><strong>“The batch was memorized, so the model is correct.”</strong> A model that sees the future, or that copies its input, memorizes even faster. The test shows that gradients flow and capacity suffices, and nothing more.</li>
+    <li><strong>“Setting the seed makes my result reliable.”</strong> It makes the result <em>repeatable</em>. Whether it is reliable is shown by other seeds. You need both: a fixed seed for debugging, several for conclusions.</li>
+    <li><strong>“The answer was wrong, so the prompt needs work.”</strong> Check first that the needed fact was in the prompt at all. If it was not, no wording can help.</li>
+    <li><strong>“Keeping a journal takes time away from the work.”</strong> Four lines take two minutes. Repeating last Tuesday’s experiment because you forgot its result takes an evening.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The journal is part of the evidence. Record the runs that failed and the settings you tried, and count them, because a result chosen from forty attempts needs more support than a result from one (research week 41). Decide on the final analysis before the last batch of runs. And give the baseline the same tuning effort as your method. An untuned baseline is the most common reason why improvements vanish when somebody else repeats them.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The case set you run before and after each change is the start of a regression suite (industry week 43), and the trace is the start of observability (industry week 44). Put both in on day one, when it takes an hour. Version prompts in the repository like code, so that “it worked yesterday” becomes a question you can answer with a comparison of two versions.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Build a crude version of every part on day one, connect them, and improve in place.</li>
+    <li>Compare runs that differ in one thing: mixed changes cannot be separated afterwards, however many seeds you run.</li>
+    <li>A run is a config plus a seed, the log records what happened and the journal records why.</li>
+    <li>For training, check the data, the starting loss, one batch, the gradient norms and the learning rate, in that order.</li>
+    <li>For applications, trace, isolate the first bad stage, reproduce it minimally, and evaluate before and after on all cases.</li>
+    <li>At the mid-point, multiply the remaining hours by your actual ratio, make a decision, and send new ideas to the Later list.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: attribution */
+  (function () {
+    var N = 6, TR = 600, SIZES = [1, 2, 3, 6];
+    function wrongRate(m, eff, seeds, salt) {
+      var r = VZ.rng(1000 * m + salt), wrong = 0, sd = 1 / Math.sqrt(seeds);
+      for (var t = 0; t < TR; t++) {
+        /* the helpful change sits in group 0; which member it is does not matter */
+        var best = -Infinity, bg = 0;
+        for (var g = 0; g < N / m; g++) { var v = (g === 0 ? eff : 0) + r.normal() * sd; if (v > best) { best = v; bg = g; } }
+        var pick = bg * m + r.int(m); if (pick !== 0) wrong++;
+      }
+      return wrong / TR;
+    }
+    function compute(st) { st.rates = SIZES.map(function (m) { return wrongRate(m, st.eff, st.seeds, 17); }); }
+    VZ.stage('#v-attribution', {
+      height: function (w) { return w < 620 ? 440 : 360; },
+      state: { m: 1, eff: 2, seeds: 1 },
+      controls: [
+        { type: 'seg', key: 'm', label: 'Changes per comparison', options: [[1, '1'], [2, '2'], [3, '3'], [6, '6']] },
+        { type: 'slider', key: 'eff', label: 'Real effect ÷ noise', min: 0, max: 4, step: 0.25, value: 2, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'seeds', label: 'Seeds per group', min: 1, max: 16, step: 1, value: 1, fmt: function (v) { return String(v); } }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, gi = SIZES.indexOf(st.m), groups = N / st.m;
+        VZ.text(ctx, 'The six changes, tested in ' + groups + (groups === 1 ? ' group' : ' groups'), 14, 18, { size: 13, weight: 650 });
+        var cw = Math.min(52, (s.w - 28 - (groups - 1) * 12) / 6), x = 14, y = 36;
+        for (var i = 0; i < N; i++) {
+          if (i % st.m === 0) VZ.rrect(ctx, x - 2, y - 2, cw * st.m + 4, 40, 8, { stroke: C.axis, width: 1.5 });
+          VZ.rrect(ctx, x + 3, y + 3, cw - 6, 30, 5, { fill: i === 0 ? C.green : C.panel });
+          VZ.text(ctx, i === 0 ? 'helps' : '0', x + cw / 2, y + 18, { size: 11.5, align: 'center', weight: 600, color: i === 0 ? C.bg : C.dim });
+          x += cw + ((i + 1) % st.m === 0 ? 12 : 0);
+        }
+        var runs = (groups + 1) * st.seeds;
+        VZ.wrap(ctx, 'Cost: ' + runs + (runs === 1 ? ' run' : ' runs') + ' (' + groups + (groups === 1 ? ' group' : ' groups') + ' and the baseline, ' + st.seeds + (st.seeds === 1 ? ' seed' : ' seeds') + ' each)', 14, 86, s.w - 28, { size: 12, color: C.dim });
+        var B = { x: 14, y: narrow ? 150 : 142, w: s.w - 28, h: narrow ? 216 : 164 };
+        VZ.text(ctx, 'A useless change gets the credit', 14, B.y - 14, { size: 13, weight: 650 });
+        VZ.bars(ctx, st.rates, B, { labels: SIZES.map(function (m) { return m + ' at a time'; }), labelW: 92, max: 1, mono: false, hi: gi, color: function (j) { return j === gi ? C.amber : C.axis; }, fmt: function (v) { return Math.round(v * 100) + '%'; } });
+        var floor = 1 - 1 / st.m;
+        VZ.wrap(ctx, st.m === 1 ? 'With one change per comparison every error here comes from noise. More seeds or a larger effect remove it.' : 'Even without any noise, the credit inside a group of ' + st.m + ' is a guess: at least ' + Math.round(floor * 100) + '% wrong on average.', 14, B.y + B.h + 14, s.w - 28, { size: 12.5, color: st.m === 1 ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: overfit one batch */
+  (function () {
+    var H = 8, MAX = 600, SZ = [2, H, H, 1], LR = 0.3;
+    function data() { var r = VZ.rng(4), X = [], Y = []; [[-1, -1, 0], [1, 1, 0], [-1, 1, 1], [1, -1, 1]].forEach(function (c) { for (var i = 0; i < 4; i++) { X.push([c[0] + r.normal() * 0.35, c[1] + r.normal() * 0.35]); Y.push(c[2]); } }); return { X: X, Y: Y }; }
+    function shuffle(Y, q) { for (var i = Y.length - 1; i > 0; i--) { var j = q.int(i + 1), t = Y[i]; Y[i] = Y[j]; Y[j] = t; } }
+    function make(fault) {
+      var D = data(), r = VZ.rng(2), W = [];
+      for (var l = 0; l < 3; l++) W.push(VZ.range(SZ[l + 1]).map(function () { var a = VZ.range(SZ[l]).map(function () { return r.normal() / Math.sqrt(SZ[l]); }); a.push(0); return a; }));
+      var net = { X: D.X, Y: D.Y.slice(), W: W, q: VZ.rng(77), fault: fault, lr: fault === 'lr' ? LR * 50 : LR, loss: [] };
+      if (fault === 'once') shuffle(net.Y, net.q);
+      return net;
+    }
+    function forward(net, x) {
+      var A = [x];
+      for (var l = 0; l < 3; l++) A.push(net.W[l].map(function (w) { var z = w[w.length - 1]; for (var i = 0; i < A[l].length; i++) z += w[i] * A[l][i]; return l < 2 && net.fault !== 'linear' ? Math.tanh(z) : z; }));
+      return A;
+    }
+    function step(net) {
+      if (net.fault === 'every') shuffle(net.Y, net.q);
+      var G = net.W.map(function (m) { return m.map(function (a) { return a.map(function () { return 0; }); }); }), total = 0, n = net.X.length;
+      net.X.forEach(function (x, k) {
+        var A = forward(net, x), z = A[3][0], y = net.Y[k];
+        total += Math.max(z, 0) - z * y + Math.log(1 + Math.exp(-Math.abs(z)));
+        var d = [(VZ.sigmoid(z) - y) / n];
+        for (var l = 2; l >= 0; l--) {
+          var nd = A[l].map(function () { return 0; });
+          d.forEach(function (e, j) { A[l].forEach(function (a, i) { G[l][j][i] += e * a; nd[i] += e * net.W[l][j][i]; }); G[l][j][A[l].length] += e; });
+          d = nd.map(function (v, i) { return l && net.fault !== 'linear' ? v * (1 - A[l][i] * A[l][i]) : v; });
+        }
+      });
+      net.loss.push(total / n);
+      net.W.forEach(function (m, l) { m.forEach(function (a, j) { for (var i = 0; i < a.length; i++) a[i] -= net.lr * G[l][j][i]; }); });
+    }
+    var healthy = make('none'); for (var i = 0; i < MAX; i++) step(healthy);
+    var net = null, grid = null, GN = 18;
+    function paintGrid() { grid = []; for (var r = 0; r < GN; r++) { var row = []; for (var c = 0; c < GN; c++) row.push(VZ.sigmoid(forward(net, [-2 + 4 * (c + 0.5) / GN, 2 - 4 * (r + 0.5) / GN])[3][0])); grid.push(row); } }
+    function reset(st) { net = make(st.fault); step(net); paintGrid(); }
+    var VERDICT = {
+      none: ['Healthy: the batch is memorized.', C.green], once: ['Falls more slowly, and still passes: wrong labels can be memorized.', C.amber], every: ['Stays around ln 2: there is nothing stable to learn.', C.rose],
+      lr: ['Jumps above ln 2 and thrashes: lower the learning rate.', C.rose], linear: ['Settles at the coin-flip line: the network can only draw a straight boundary.', C.rose]
+    };
+    VZ.stage('#v-overfit', {
+      height: function (w) { return w < 620 ? 610 : 400; },
+      animate: true,
+      state: { fault: 'none', speed: 2 },
+      controls: [
+        { type: 'select', key: 'fault', label: 'Planted fault', options: [['none', 'None'], ['linear', 'No nonlinearity'], ['every', 'Labels reshuffled every step'], ['once', 'Labels shuffled once'], ['lr', 'Learning rate 50 times too high']] },
+        { type: 'button', label: 'Start again', onClick: function (st, stage) { reset(st); if (!VZ.reduced) stage.play(); } },
+        { type: 'button', label: 'Run to the end', onClick: function (st) { while (net.loss.length < MAX) step(net); paintGrid(); } }
+      ],
+      init: reset,
+      onChange: function (k, v, st) { reset(st); },
+      tick: function (s, st) { if (net.loss.length >= MAX) return; for (var i = 0; i < 2 && net.loss.length < MAX; i++) step(net); if (net.loss.length % 6 < 2 || net.loss.length >= MAX) paintGrid(); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? Math.min(230, s.w - 60) : Math.min(s.h - 100, s.w * 0.4), bx = narrow ? (s.w - side) / 2 : 14, by = 34, c = side / GN;
+        VZ.text(ctx, 'The batch and the network’s opinion', bx, 17, { size: 12.5, weight: 650 });
+        grid.forEach(function (row, r) { row.forEach(function (p, k) { ctx.fillStyle = p >= 0.5 ? VZ.mix(C.panel, C.green, (p - 0.5) * 0.9) : VZ.mix(C.panel, C.rose, (0.5 - p) * 0.9); ctx.fillRect(bx + k * c, by + r * c, c + 0.6, c + 0.6); }); });
+        net.X.forEach(function (x, k) {
+          var px = VZ.clamp(bx + (x[0] + 2) / 4 * side, bx + 7, bx + side - 7), py = VZ.clamp(by + (2 - x[1]) / 4 * side, by + 7, by + side - 7);
+          VZ.circle(ctx, px, py, 6, { fill: net.Y[k] ? C.green : C.rose, stroke: C.white, width: 1.5 });
+        });
+        var ly = narrow ? by + side + 34 : 34, P = VZ.plot(ctx, narrow ? { x: 2, y: ly, w: s.w - 8, h: 250 } : { x: bx + side + 16, y: ly - 10, w: s.w - side - bx - 24, h: s.h - 90 }, { xmin: 0, xmax: MAX, ymin: 0, ymax: 3, xlabel: 'training step', ylabel: 'loss' });
+        VZ.text(ctx, narrow ? 'Loss (cut off at 3)' : 'Loss on the batch (cut off at 3)', P.x, narrow ? ly - 10 : 14, { size: 12.5, weight: 650 });
+        VZ.line(ctx, P.x, P.Y(Math.LN2), P.x + P.w, P.Y(Math.LN2), { color: C.dim, dash: [2, 5], width: 1.5 });
+        VZ.text(ctx, 'ln 2, a coin flip', P.x + P.w - 6, P.Y(Math.LN2) - 10, { size: 11.5, color: C.dim, align: 'right' });
+        var cl = function (v) { return Math.min(v, 2.99); };
+        VZ.curve(ctx, P, VZ.range(MAX), healthy.loss, { color: C.green, width: 1.2, alpha: 0.7 });
+        VZ.curve(ctx, P, VZ.range(net.loss.length), net.loss.map(cl), { color: st.fault === 'none' ? C.green : C.rose, width: st.fault === 'lr' ? 0.8 : 2.5 });
+        var now = net.loss[net.loss.length - 1], end = net.loss.length >= MAX;
+        VZ.label(ctx, 'step ' + net.loss.length + '   loss ' + VZ.fmt(now, 3), P.x + P.w - 8, P.y + 16, { align: 'right', size: 12, mono: true, color: C.ink });
+        VZ.wrap(ctx, end ? VERDICT[st.fault][0] : 'Training on the same 16 points again and again. A working network must get close to zero.', 14, s.h - 46, s.w - 28, { size: 13, weight: 600, color: end ? VERDICT[st.fault][1] : C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: debugging explorer */
+  (function () {
+    /* [check, how to run it, a bad sign, cause] */
+    var SY = {
+      flat: ['The loss does not move', [
+        ['Print gradient norms', 'One number per layer after backward().', 'Zeros or None in some layers.', 'the graph is cut, or those weights are frozen'],
+        ['Overfit one batch', 'Train on 16 examples for a few hundred steps.', 'The loss stays near its starting value.', 'a fault in the model or the loss, not in the data size'],
+        ['Read one batch', 'Decode inputs and targets back into text.', 'The targets do not belong to the inputs.', 'labels are shuffled or shifted'],
+        ['Sweep the learning rate', 'Short runs from 1e-5 to 1e-1.', 'One of them learns.', 'the learning rate was far too small or too large']]],
+      nan: ['The loss explodes or becomes NaN', [
+        ['Look at the loss at step 0', 'Compare it with ln V.', 'It is many times larger.', 'starting weights are too large'],
+        ['Plot the gradient norm', 'Every step, on a log scale.', 'It climbs before the loss does.', 'learning rate too high, or no clipping'],
+        ['Save the batch where it happens', 'Stop at the first NaN and inspect the input.', 'An empty or broken example.', 'bad data, for example a target that is all padding'],
+        ['Search for risky operations', 'log, division, exp, square root.', 'An argument of 0 or a huge exponent.', 'a numerically unstable formula']]],
+      good: ['Too good to be true', [
+        ['Compare input and target', 'Print x and y side by side.', 'They are identical.', 'targets that were never shifted by one'],
+        ['Change a future token', 'See whether earlier outputs change.', 'They do.', 'the causal mask lets the future through'],
+        ['Look for shared text', 'Search test windows in the training data.', 'Overlaps or duplicates.', 'the split leaks'],
+        ['Remove the input', 'Feed blanks and score again.', 'The score stays high.', 'the metric or the labels give the answer away']]],
+      gap: ['Good in training, poor on held-out data', [
+        ['Check eval mode', 'Evaluate twice and compare.', 'Two different numbers.', 'dropout is active during evaluation'],
+        ['Compare the processing', 'Run one example through both paths.', 'Different tokens or template.', 'training and evaluation prepare data differently'],
+        ['Plot both curves', 'Training and validation loss over steps.', 'Validation turns upward.', 'overfitting: stop earlier, regularize, add data'],
+        ['Compare the two sets', 'Length, vocabulary, source, date.', 'They differ clearly.', 'the test data comes from another distribution']]],
+      wrong: ['The application answers wrongly', [
+        ['Read the final prompt', 'Exactly the text the model received.', 'The needed fact is missing.', 'retrieval or prompt assembly, not the model'],
+        ['Check retrieval alone', 'Is the right passage in the top k?', 'It is not.', 'index, chunking or query'],
+        ['Give the model only the passage', 'One passage, one question.', 'Now it answers well.', 'too much or conflicting context'],
+        ['Compare raw and parsed reply', 'Print both.', 'The raw reply was right.', 'the parser loses or changes it']]],
+      yesterday: ['It worked yesterday', [
+        ['Repeat the same version', 'Run the case set three times.', 'The scores differ among themselves.', 'ordinary noise, nothing broke'],
+        ['Compare versions', 'Code, prompt, model name, index date.', 'Something changed.', 'that change is the first suspect'],
+        ['Replay a saved request', 'Old request, new system.', 'A stage gives another output.', 'that stage, or data it reads'],
+        ['Halve the history', 'Test the middle version, then halve again.', 'One version flips the result.', 'the change introduced there']]],
+      slow: ['It is slow or expensive', [
+        ['Time each stage', 'Read the trace of ten requests.', 'One stage takes most of the time.', 'optimize that one, leave the others'],
+        ['Count tokens in and out', 'Per request.', 'Long prompts or long answers.', 'too much context, or no length limit'],
+        ['Count calls per request', 'Include retries.', 'More calls than you expected.', 'silent retries or a loop in an agent'],
+        ['Look at repeated work', 'Compare prompt prefixes.', 'The same long prefix each time.', 'a cache is missing or does not match']]]
+    };
+    function cap(st, stage) { var c = SY[st.sym][1][st.step]; stage.caption('Check ' + (st.step + 1) + ' of 4: ' + c[0] + '. ' + c[1] + ' Bad sign: ' + c[2] + ' Points to: ' + c[3] + '.'); }
+    VZ.stage('#v-debug', {
+      height: function (w) { return w < 620 ? 470 : 420; },
+      state: { sym: 'flat', step: 0 },
+      controls: [
+        { type: 'select', key: 'sym', label: 'Symptom', options: Object.keys(SY).map(function (k) { return [k, SY[k][0]]; }) },
+        { type: 'steps', key: 'step', count: 4 }
+      ],
+      init: cap,
+      onChange: function (k, v, st, stage) { if (k === 'sym') stage.goStep(0); cap(st, stage); },
+      draw: function (ctx, s, st) {
+        var S = SY[st.sym], narrow = s.w < 620, x = 40, y = 58, k = VZ.prog(s.stepT, 0.45);
+        VZ.text(ctx, 'Symptom', 16, 14, { size: 11.5, color: C.rose, weight: 650 });
+        VZ.text(ctx, S[0], 16, 34, { size: narrow ? 15 : 17, weight: 700, color: C.white });
+        S[1].forEach(function (c, i) {
+          var cur = i === st.step, past = i < st.step, col = past ? C.green : cur ? C.amber : C.faint, h = cur ? (narrow ? 190 : 160) : 56;
+          if (i < 3) VZ.line(ctx, 26, y + 18, 26, y + h + 14, { color: past ? C.green : C.axis, width: 2 });
+          VZ.circle(ctx, 26, y + 18, 13, { fill: past || cur ? col : C.panel, stroke: col });
+          VZ.text(ctx, String(i + 1), 26, y + 18.5, { size: 12, weight: 700, align: 'center', color: past || cur ? C.bg : C.dim });
+          if (!cur) {
+            VZ.text(ctx, c[0], x + 12, y + 10, { size: 13.5, weight: 600, color: past ? C.ink : C.dim });
+            if (past) VZ.text(ctx, narrow ? 'passed, cause ruled out' : 'passed, rules out: ' + c[3], x + 12, y + 29, { size: 11.5, color: C.green });
+          } else {
+            VZ.rrect(ctx, x + 2, y - 6, s.w - x - 14, h - 10, 9, { fill: C.panel, stroke: C.amber, width: 1.5 });
+            ctx.save(); ctx.globalAlpha = 0.25 + 0.75 * k;
+            var yy = y + 6, W = s.w - x - 40;
+            yy += VZ.wrap(ctx, c[0], x + 14, yy, W, { size: 14.5, weight: 700, color: C.white }) + 6;
+            [['Run', c[1], C.blue], ['Bad sign', c[2], C.rose], ['Points to', c[3], C.amber]].forEach(function (r) {
+              VZ.text(ctx, r[0], x + 14, yy + 9, { size: 12, weight: 650, color: r[2] });
+              yy += Math.max(24, VZ.wrap(ctx, r[1], x + 82, yy, W - 68, { size: 13, color: C.ink }) + 7);
+            });
+            ctx.restore();
+          }
+          y += h;
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: progress tracker */
+  (function () {
+    var PLAN = 26, DEAD = 34, REVIEW = 16, MS = [['baseline scored', 7], ['first comparison', 17], ['draft complete', 23], ['finished', 26]];
+    VZ.stage('#v-progress', {
+      height: function (w) { return w < 620 ? 470 : 420; },
+      state: { pace: 1, today: 16, add: 0, cut: 0 },
+      controls: [
+        { type: 'slider', key: 'pace', label: 'Pace (planned hours done per hour)', min: 0.5, max: 1.3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'add', label: 'New ideas added at the review', min: 0, max: 12, step: 1, value: 0, fmt: function (v) { return '+' + v + ' h'; } },
+        { type: 'slider', key: 'cut', label: 'Work cut at the review', min: 0, max: 10, step: 1, value: 0, fmt: function (v) { return '−' + v + ' h'; } },
+        { type: 'slider', key: 'today', label: 'Hours worked so far', min: 0, max: 34, step: 1, value: 16, fmt: function (v) { return v + ' h'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, mx = 56, P = VZ.plot(ctx, { x: 4, y: 30, w: s.w - 10, h: s.h - 104 }, { xmin: 0, xmax: mx, ymin: 0, ymax: 40, xlabel: 'hours worked', ylabel: 'planned hours of work left' });
+        /* remaining work as a function of hours worked: pace all the way, one jump at the review */
+        var atRev = Math.max(0, PLAN - st.pace * REVIEW), after = Math.max(0, atRev + st.add - st.cut), end = atRev <= 0 && after <= 0 ? PLAN / st.pace : REVIEW + after / st.pace;
+        function left(h) { return h <= REVIEW ? Math.max(0, PLAN - st.pace * h) : Math.max(0, after - st.pace * (h - REVIEW)); }
+        VZ.rrect(ctx, P.X(PLAN), P.y, P.X(DEAD) - P.X(PLAN), P.h, 0, { fill: VZ.alpha(C.green, 0.08) });
+        VZ.text(ctx, 'buffer', (P.X(PLAN) + P.X(DEAD)) / 2, P.y + P.h - 14, { size: 11.5, color: C.green, align: 'center' });
+        VZ.line(ctx, P.X(DEAD), P.y, P.X(DEAD), P.y + P.h, { color: C.rose, width: 2 });
+        VZ.text(ctx, 'deadline', P.X(DEAD) + 6, P.y + 12, { size: 12, color: C.rose });
+        VZ.line(ctx, P.X(REVIEW), P.y, P.X(REVIEW), P.y + P.h, { color: C.axis, width: 1.5, dash: [4, 4] });
+        VZ.text(ctx, 'review', P.X(REVIEW) + 5, P.y + 12, { size: 12, color: C.dim });
+        VZ.curve(ctx, P, [0, PLAN], [PLAN, 0], { color: C.dim, width: 2 });
+        MS.forEach(function (m, i) { VZ.circle(ctx, P.X(m[1]), P.Y(PLAN - m[1]), 4.5, { fill: C.bg, stroke: C.dim, width: 2 }); });
+        var pts = function (a, b) { var X = VZ.linspace(a, b, 60), Y = X.map(left); if (a <= REVIEW && b > REVIEW) { var o = [], q = []; X.forEach(function (h, i) { if (h > REVIEW && (i === 0 || X[i - 1] <= REVIEW)) { o.push(REVIEW, REVIEW); q.push(atRev, after); } o.push(h); q.push(Y[i]); }); return [o, q]; } return [X, Y]; };
+        var A = pts(0, Math.min(st.today, Math.max(end, 0.1))), B = pts(Math.min(st.today, end), Math.max(end, st.today));
+        VZ.curve(ctx, P, A[0], A[1], { color: C.amber, width: 3 });
+        if (st.today < end) VZ.curve(ctx, P, B[0], B[1], { color: C.amber, width: 2, dash: [6, 5] });
+        VZ.circle(ctx, P.X(st.today), P.Y(left(st.today)), 6, { fill: C.amber });
+        var late = end > DEAD + 1e-9;
+        if (end <= mx) VZ.circle(ctx, P.X(end), P.Y(0), 6, { fill: late ? C.rose : C.green, stroke: C.white });
+        VZ.legend(ctx, [{ label: narrow ? 'plan' : 'plan, circles are milestones', color: C.dim }, { label: 'work left', color: C.amber }], P.x, 14);
+        var doneP = PLAN - left(st.today) + (st.today > REVIEW ? st.add - st.cut : 0), next = MS.filter(function (m) { return m[1] > doneP + 1e-9; })[0];
+        var msg = 'Projected finish: ' + VZ.fmt(end, 1) + ' h, ' + (late ? VZ.fmt(end - DEAD, 1) + ' h after the deadline.' : VZ.fmt(DEAD - end, 1) + ' h before the deadline.') + ' After ' + st.today + ' h: ' + VZ.fmt(left(st.today), 1) + ' h of planned work left' + (next && left(st.today) > 0 ? ', next milestone “' + next[0] + '”.' : '.');
+        VZ.wrap(ctx, msg, 14, s.h - 62, s.w - 28, { size: 12.5, weight: 600, color: late ? C.rose : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You train on one batch of 16 examples and the loss falls to 0.001. Which fault can still be present?',
+      options: ['The optimizer never updates the weights', 'The targets are identical to the inputs, so the model learns to copy', 'The gradients never reach the first layer and the loss stays at its starting value', 'The learning rate is so high that the loss explodes'],
+      answer: 1, why: 'Copying is easier than predicting, so this fault makes the test pass faster. The test shows that the machinery learns. Whether it learns the right task is shown by reading the data. See “Debugging a training run”.' },
+    { q: 'A classifier over 50 equally common classes shows a loss of 3.9 before the first training step. What do you conclude?',
+      options: ['The model is broken, because the loss should start near 0', 'The learning rate is too high', 'The labels leak into the input', 'This is healthy, because \\(\\ln 50 \\approx 3.91\\)'],
+      answer: 3, why: 'A model that spreads its belief evenly over 50 classes has a loss of \\(-\\ln(1/50) = \\ln 50 \\approx 3.91\\). A much lower value would point to a leak and a much higher one to bad starting weights.' },
+    { q: 'You changed the data cleaning and the learning rate together, ran 20 seeds, and the gain is clearly larger than the noise. What do you know?',
+      options: ['That both changes help', 'That the data cleaning helps, because it is the larger change', 'That the combination helps, but not which change is responsible', 'Nothing, because 20 seeds are too few'],
+      answer: 2, why: 'Seeds remove noise and cannot separate two causes that always occur together. One might even do harm. Run the two missing combinations to find out. See “One change at a time”.' },
+    { q: 'A question-answering tool gives wrong answers. The right passage is retrieved in 19 of 20 cases, the needed sentence is in the final prompt in 9 of 20, and the answer is right in 9 of 20. Where do you look?',
+      options: ['At the step between retrieval and the model, which builds the prompt', 'At the model, because it produces the answer', 'At the search index', 'At the wording of the instructions'],
+      answer: 0, why: 'The first drop, from 19 to 9, happens between retrieval and the finished prompt. The model answers right whenever it has the sentence. See “Debugging an application”.' },
+    { q: 'At the mid-point, items planned at 12 hours have taken 18. Items planned at 10 hours remain, and 12 hours of the budget are left. What does the review say?',
+      options: ['On track, because 10 is less than 12', 'About 15 hours of work remain, so something has to be cut now', 'About 10 hours remain if you concentrate', 'The estimate is useless, so continue without one'],
+      answer: 1, why: 'The ratio is 18/12 = 1.5, so the remaining items will take about 15 hours, three more than you have. The review has to end in a decision: cut, or shrink the question. See “The mid-point review and scope creep”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

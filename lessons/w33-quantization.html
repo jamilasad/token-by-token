@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 33 · Quantization and compression · Token by Token</title>
+<meta name="description" content="Store a model in 8 or 4 bits per weight: how numbers are represented, scales and zero points, rounding against clipping error, training-aware quantization, GPTQ and AWQ in outline, and pruning.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w33">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Quantization and compression</h1>
+  <p class="lede">A trained model is a very long list of numbers. This week you store those numbers in a quarter or an eighth of the space, work out exactly what is lost, and learn the tricks that keep most of the quality.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>For sixteen weeks you have made models better. You built a GPT, trained it, tuned it, and in week 32 taught a small model to copy a large one. This phase asks a different question: once a model is good, how do you make it cheap enough to use? Week 30 gave you a first taste, when QLoRA kept the frozen weights in 4 bits. You took that on trust. Now you open it up.</p>
+  <p>Take a model with 7 billion weights. In the 32-bit format that PyTorch uses by default, the weights alone need 28 gigabytes. At 4 bits they need about 4, and a machine that could not load the model at all can now run it. Size is not the only gain. When a model writes text, each new token needs every weight to be read from memory, so smaller weights also mean faster text. Week 34 returns to that.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Read the sign, exponent and fraction of a floating point number, and say how precise it is near a given value.</li>
+    <li>Quantize a set of weights by hand with a scale and a zero point, and bound the error.</li>
+    <li>Explain why outliers hurt, and choose between rounding error and clipping error.</li>
+    <li>Compare post-training quantization with quantization-aware training, and say what the straight-through estimator does.</li>
+    <li>Describe the ideas behind GPTQ and AWQ in two sentences each.</li>
+    <li>Judge when pruning saves memory or time, and when it saves neither.</li>
+  </ul>
+</section>
+
+<section id="formats">
+  <h2>How a computer stores a number</h2>
+  <p>A <span class="term">bit</span> is a 0 or a 1, and with \(b\) bits you can write \(2^b\) different patterns. A number format is an agreement about which number each pattern stands for. Eight bits give 256 patterns. The simplest agreement is the <span class="term">8-bit integer</span>: the patterns stand for the whole numbers from −128 to 127, evenly spaced.</p>
+  <p>Weights are not whole numbers, and gradients during training range from tiny to large, so models are trained with <span class="term">floating point</span> numbers. The idea is scientific notation in base 2. You write \(-2.5\) as \(-1.25 \times 2^1\) and store three things: the <span class="term">sign</span>, the <span class="term">exponent</span> (which power of two) and the <span class="term">fraction</span> (where you are between that power of two and the next).</p>
+  <table>
+    <thead><tr><th>Format</th><th>Sign</th><th>Exponent</th><th>Fraction</th><th>Bytes</th><th>Character</th></tr></thead>
+    <tbody>
+      <tr><td>float32</td><td>1</td><td>8</td><td>23</td><td>4</td><td>wide range, about 7 decimal digits</td></tr>
+      <tr><td>float16</td><td>1</td><td>5</td><td>10</td><td>2</td><td>about 3 decimal digits, largest value 65,504</td></tr>
+      <tr><td>bfloat16</td><td>1</td><td>8</td><td>7</td><td>2</td><td>the range of float32, between 2 and 3 digits</td></tr>
+      <tr><td>int8</td><td colspan="3">8 bits for one whole number</td><td>1</td><td>256 evenly spaced values</td></tr>
+    </tbody>
+  </table>
+  <p>For a normal float16 number the value is</p>
+  <div class="math-block">\[ x = (-1)^{\text{sign}} \times 2^{\,\text{exponent}-15} \times \left(1 + \frac{\text{fraction}}{1024}\right). \]</div>
+  <p>Subtracting 15 lets the exponent field, which is a plain count from 0 to 31, stand for negative powers too. Now find out what this does to precision.</p>
+
+  <figure class="viz" id="v-float">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Inside a 16-bit number.</strong> The slider picks a value on a multiplicative scale, from about a thousandth to several thousand. The board shows the stored bits, the arithmetic that turns them back into a number, and the few neighboring values that the format can represent. Switch the format to trade fraction bits for exponent bits, and watch the gap to the next number.</figcaption>
+  </figure>
+
+  <p>Two things to try. First, drag the value from 1 upwards: the gap stays put while you are between two powers of two, then doubles. Floats keep their <em>relative</em> precision roughly constant, so large numbers sit far apart and small ones close together. Second, switch to bfloat16 at the same value. The gap becomes eight times larger, because three fraction bits were traded for three exponent bits. Training often prefers bfloat16 anyway: its range makes overflow unlikely, and training tolerates a little noise in the digits.</p>
+</section>
+
+<section id="affine">
+  <h2>Scale and zero point</h2>
+  <p>Going from 32 to 16 bits is usually close to painless. To go further we use a fact about trained weights: within one matrix they live in a narrow range, mostly close to zero. A float can represent numbers from the size of an atom to the size of a galaxy, and here that ability is wasted. So we place a small number of evenly spaced levels over the range that is really used, and store for each weight only <em>which level</em> it is nearest to. Replacing numbers from a fine set by numbers from a coarse one is called <span class="term">quantization</span>.</p>
+  <p>Two numbers describe the grid. The <span class="term">scale</span> \(s\) is the distance between neighboring levels. The <span class="term">zero point</span> \(z\) is the integer that stands for the real number 0. Together they define <span class="term">affine quantization</span>:</p>
+  <div class="math-block">\[ q = \operatorname{clip}\!\big(\operatorname{round}(x/s) + z,\; q_{\min},\; q_{\max}\big), \qquad \hat{x} = s\,(q - z). \]</div>
+  <p>The first formula stores a weight, the second reads it back. The word “clip” means: if the integer falls outside the allowed range, replace it by the nearest end. Here is the running example of the week: five weights, \(-0.62, -0.10, 0.04, 0.31\) and \(0.95\), to be stored in 4 bits, as integers from 0 to 15.</p>
+
+  <figure class="viz" id="v-affine">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Five weights in four bits, step by step.</strong> The number line shows the original weights in blue and, once they are computed, the sixteen levels in amber and the restored values in green. The table underneath fills in as the steps proceed. Every number is computed from the five weights on the line.</figcaption>
+  </figure>
+
+  <p>Look at the weight 0.04 on the last step. It came back as exactly 0, an error of 0.04, while 0.31 came back almost perfectly. Nothing distinguishes the two except where they happened to fall between levels. The worst case is a weight exactly halfway, so the <span class="term">rounding error</span> of any weight inside the range is at most \(s/2\), here about 0.052.</p>
+  <h3>Symmetric or asymmetric</h3>
+  <p>The version above is <span class="term">asymmetric</span>: the grid covers exactly the range from the smallest to the largest value, and the zero point lands wherever it must. The <span class="term">symmetric</span> version fixes \(z = 0\) and uses the integers from \(-q_{\max}\) to \(q_{\max}\), with \(q_{\max} = 2^{b-1}-1\), which is 7 for 4 bits. It wastes levels when the data is lopsided, but weights are roughly centered on zero, and without a zero point the arithmetic is simpler. Weights are therefore usually quantized symmetrically. Activations, the numbers flowing through the network, are more often lopsided and benefit from a zero point.</p>
+<pre><code class="language-python">def fake_quant(x, bits, clip=None):
+    """Symmetric quantize, then dequantize, to see the damage in ordinary floats."""
+    qmax = 2 ** (bits - 1) - 1
+    clip = np.abs(x).max() if clip is None else clip
+    s = clip / qmax                                   # distance between levels
+    q = np.clip(np.round(x / s), -qmax, qmax)         # the integers you would store
+    return q * s                                      # the weights the model would use</code></pre>
+</section>
+
+<section id="errors">
+  <h2>Rounding error against clipping error</h2>
+  <p>So far the grid always reached the largest weight. That is a choice, and often a bad one. Real weight matrices contain <span class="term">outliers</span>, a few values far larger than the rest. If the grid must reach them, its levels are spread thin and every ordinary weight is rounded coarsely. The alternative is to stop the grid short and let the outliers be pulled in to its edge. That creates <span class="term">clipping error</span> on a few weights in exchange for a smaller rounding error on all the others.</p>
+
+  <figure class="viz" id="v-grid">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Where should the grid end?</strong> The blue histogram holds 4,000 simulated weights (bar heights are square roots of the counts, so that rare outliers stay visible). Amber lines are the levels the grid can represent. The bars underneath split the mean squared error into a rounding part, from weights inside the grid, and a clipping part, from weights outside it. Move the clip range and look for the position where the total is smallest.</figcaption>
+  </figure>
+
+  <p>With 4 bits and the data that has outliers, start with the clip range at its maximum and drag it down. The rounding part shrinks quickly, and for a long time the clipping part stays small, because so few weights are outside. Go too far and clipping takes over. The button finds the bottom of the valley for you. Then choose 8 bits: with 255 levels, covering everything is close to the best you can do. Low precision is what turns outliers into a problem.</p>
+  <h3>One scale for how many weights?</h3>
+  <p>A second remedy is to give outliers less company. With <span class="term">per-tensor</span> quantization one scale serves the whole matrix, so a single large weight anywhere sets the grid for everybody. With <span class="term">per-channel</span> quantization every row (every output of the layer) has its own scale. In the notebook, a matrix whose rows differ in size by a factor of 50 loses its smallest row completely at 4 bits with one scale: all 64 weights round to zero. With one scale per row, each row keeps a relative error of about 10 to 15 percent. Many 4-bit formats go further and store a scale for each small <span class="term">group</span> of, say, 32 weights. A 16-bit scale per 32 weights adds half a bit per weight, a small price.</p>
+</section>
+
+<section id="ptq">
+  <h2>What it does to a real model</h2>
+  <p>Error per weight is a means to an end. What matters is whether the model still predicts well. The most direct method is <span class="term">post-training quantization</span>: take a finished model, replace its weights by quantized ones, and train nothing. The lesson notebook does this to a small character-level GPT and measures the validation loss after each change.</p>
+
+  <figure class="viz" id="v-quality">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Quality against bits, measured.</strong> These are the losses printed by this week’s lesson notebook for its tiny GPT, copied here as constants; the page does not recompute them. Lower is better, and the dashed line is the model with 32-bit weights. Choose a number of bits to read the values, and turn on the third option to see the 2-bit model that was trained with its quantizer in place. The memory figure is arithmetic: weights times bits, with one 16-bit scale per 32 weights below 16 bits.</figcaption>
+  </figure>
+
+  <p>The curve is flat, and then it falls off a cliff. That shape follows from the arithmetic: each bit you remove doubles the distance between levels. At 8 bits the levels are so fine that the loss does not move. At 4 bits the per-channel model is still close to the original while the per-tensor one is visibly worse. At 2 bits, with only the levels \(-s\), 0 and \(s\), both are ruined. Large models show the same general shape, though where the cliff begins differs from model to model, so you have to measure it on your own model and your own task.</p>
+
+  <h3>Two ways to do better without retraining</h3>
+  <p>Both ideas below look at the layer’s <em>output</em>, using a small set of sample inputs called <span class="term">calibration data</span>.</p>
+  <ul>
+    <li><strong>GPTQ</strong> compensates. It rounds weights in sequence, and after each one it shifts the weights that are still free so that the output changes as little as possible. If two inputs usually rise together, an error on one weight can be cancelled on the other. Knowing which weights can stand in for which requires second-order information (how the error curves in every pair of directions), and that comes from the products of the inputs, \(X^{\top}X\). The contribution of GPTQ is a way to do this fast enough for very large layers.</li>
+    <li><strong>AWQ</strong> protects. A weight’s rounding error is multiplied by its input, so weights that read large activations matter most. AWQ multiplies those weights by a factor before rounding, so that they use more of the grid, and divides the matching inputs by the same factor, which leaves the exact computation unchanged.</li>
+  </ul>
+  <p>The notebook implements a miniature of each. Its compensated weights end up <em>further</em> from the originals than plain rounding does, and the layer’s output ends up <em>closer</em>: at 3 bits the output error falls from 0.21 to 0.08.</p>
+  <p>You will also meet quantized models as ready-made downloads. A packaged file format stores the integers, the scales, the group size and usually the tokenizer in one file, and its name tends to encode the bits and the scheme. Now you can decode such a name: it tells you how many bits, whether there are zero points, and how many weights share a scale.</p>
+</section>
+
+<section id="qat">
+  <h2>Training with the rounding in place</h2>
+  <p>Post-training methods repair a model that never knew it would be rounded. <span class="term">Quantization-aware training</span> tells it in advance. In the forward pass of training, the layer uses the quantized weights, so the loss already includes the damage, and gradient descent looks for weights that work <em>after</em> rounding.</p>
+  <p>There is an obstacle. Gradient descent needs a slope, and rounding is a staircase: flat almost everywhere, with sudden jumps. Its derivative is 0 on every flat part, so by the chain rule (week 4) every weight receives a gradient of 0, and nothing is learned. The usual way out is the <span class="term">straight-through estimator</span>. Forward, round as normal. Backward, pretend that rounding was the identity and pass the gradient through unchanged.</p>
+<pre><code class="language-python">w   = layer.weight                                  # full precision, kept during training
+s   = w.detach().abs().amax(dim=1, keepdim=True)    # one scale per row, 2 bits: levels -s, 0, s
+w_q = torch.clamp(torch.round(w / s), -1, 1) * s
+w_used = w + (w_q - w).detach()      # value: w_q       gradient: flows to w as if untouched
+out = F.linear(x, w_used, layer.bias)</code></pre>
+  <p>The gradient is not the true one. It is a useful stand-in, because pushing a weight upwards does eventually push its rounded value upwards. The full-precision weights act as a running tally: small nudges add up until one of them tips a weight to the next level. When training ends you keep the integers and throw the tally away.</p>
+  <p>In the notebook, the 2-bit model’s loss was 3.15 after plain rounding, close to the 3.26 you get by guessing every character with equal probability. After 300 steps with the straight-through estimator it was 0.56, against 0.23 for the original. That recovery costs a training run, with data and gradient memory, so the usual order is: try post-training methods first, and train only if they are not enough.</p>
+</section>
+
+<section id="pruning">
+  <h2>Pruning: removing weights</h2>
+  <p>Quantization keeps every weight and describes each one more briefly. <span class="term">Pruning</span> removes weights altogether by setting them to zero. The fraction that is zero is the <span class="term">sparsity</span>. The simplest rule removes the weights with the smallest magnitude, on the argument that a weight near zero contributes little to the output.</p>
+
+  <figure class="viz" id="v-prune">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Pruning sandbox.</strong> An 8 by 10 matrix of random weights. Everything with a magnitude below the threshold is removed, or, in the structured mode, the weakest whole rows. The output error is measured by passing 200 random input vectors through the original and the pruned matrix. The two storage bars compare keeping the full grid with keeping only the surviving weights, each with its position.</figcaption>
+  </figure>
+
+  <p>Raise the threshold slowly in the first mode. Removing the smallest fifth of the weights changes the output by only about 7 percent, since small weights carry little of it. Now read the storage bars. With <span class="term">unstructured</span> pruning, zeros are scattered, and if you store the full grid you save nothing at all: a zero in 16 bits takes 16 bits. Storing only the survivors means also storing where they were. With 16 bits for a value and 16 for its position, you only break even at 50 percent sparsity. Ordinary matrix multiplication does not get faster either, because the hardware multiplies by zero just as slowly as by anything else.</p>
+  <p><span class="term">Structured</span> pruning removes complete rows, attention heads or layers. The matrix that remains is smaller and dense, so it is faster on any hardware. The price is a larger error for the same number of weights removed, because a whole row always contains some weights you would have liked to keep. In both cases a period of further training after pruning recovers part of the loss, as it did for quantization.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Half the bits means twice the error.”</strong> Each bit removed doubles the distance between levels. Going from 8 to 4 bits makes it about 17 times larger (255 gaps become 15). That is why the quality curve has a cliff.</li>
+    <li><strong>“A 4-bit model computes in 4 bits.”</strong> Usually only the stored weights are 4-bit. They are expanded to 16-bit floats, a small block at a time, just before they are multiplied. The saving is in memory and in memory traffic.</li>
+    <li><strong>“The zero point is the smallest value.”</strong> It is the integer that represents the real number 0. In the running example it is 6. The smallest value maps to the integer 0.</li>
+    <li><strong>“The best grid covers all of the data.”</strong> Only when there are plenty of levels. At low precision it is better to clip a few outliers and round everything else more finely.</li>
+    <li><strong>“The straight-through estimator is the real gradient of rounding.”</strong> The real gradient is zero almost everywhere and teaches nothing. The estimator replaces it with a deliberate approximation that happens to work.</li>
+    <li><strong>“A model with half its weights at zero is half the size and twice as fast.”</strong> Only if the storage format and the hardware exploit the zeros, or if they form whole rows that can be cut out.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>That a network survives such rough treatment is itself a finding. It says that the loss is flat in most directions around a trained solution, and steep in a few. Methods such as GPTQ are ways of locating the steep directions and spending precision there. Open questions follow: how much information do the weights hold, why do a few features produce very large activations, and what should training look like if a model is meant to be 4-bit from the start?</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Treat precision as a deployment setting to be tested, like any other. A common plan is to start at 16 bits, move to 8, then 4, and rerun your own evaluation set (week 27) at each stop. Look beyond the average: rare languages, long numbers and strict output formats may degrade first. Remember too that the KV cache and activations need memory of their own, so halving the weights does not halve the bill.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A float spends bits on a sign, an exponent and a fraction, which gives a huge range at roughly constant relative precision.</li>
+    <li>Quantization stores each weight as a small integer; a scale and a zero point turn it back into a real number with an error of at most half a scale, unless it was clipped.</li>
+    <li>Outliers force a choice between coarse rounding for all and clipping for a few, and finer-grained scales (per channel, per group) soften it.</li>
+    <li>Quality is nearly flat down to a point and then collapses, because each bit removed doubles the gap between levels.</li>
+    <li>GPTQ cancels errors, AWQ protects important weights, and quantization-aware training teaches the model to live on the grid.</li>
+    <li>Pruning saves memory or time only when the zeros have structure or the storage and hardware can skip them.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function sig(v, d) { if (v === 0) return '0'; return String(+v.toPrecision(d || 4)); }
+
+  /* ---------------------------------------------------------------- figure: floating point explorer */
+  (function () {
+    var FM = { f16: { e: 5, m: 10, name: 'float16' }, bf16: { e: 8, m: 7, name: 'bfloat16' } };
+    function encode(v, f) {
+      var bias = Math.pow(2, f.e - 1) - 1, a = Math.abs(v), ex = Math.floor(Math.log2(a)), fr = Math.round((a / Math.pow(2, ex) - 1) * Math.pow(2, f.m));
+      if (fr === Math.pow(2, f.m)) { fr = 0; ex += 1; }
+      return { s: v < 0 ? 1 : 0, ex: ex, E: ex + bias, F: fr, bias: bias, gap: Math.pow(2, ex - f.m), value: (v < 0 ? -1 : 1) * Math.pow(2, ex) * (1 + fr / Math.pow(2, f.m)) };
+    }
+    function bits(n, k) { var s = n.toString(2); while (s.length < k) s = '0' + s; return s.split(''); }
+    VZ.stage('#v-float', {
+      height: function (w) { return w < 620 ? 430 : 380; },
+      state: { fmt: 'f16', lv: -0.508, neg: false },
+      controls: [
+        { type: 'seg', key: 'fmt', label: 'Format', options: [['f16', 'float16'], ['bf16', 'bfloat16']] },
+        { type: 'slider', key: 'lv', label: 'Value', min: -3, max: 3.8, step: 0.004, value: -0.508, fmt: function (v) { return sig(Math.pow(10, v), 4); } },
+        { type: 'toggle', key: 'neg', label: 'Negative' }
+      ],
+      draw: function (ctx, s, st) {
+        var f = FM[st.fmt], want = (st.neg ? -1 : 1) * Math.pow(10, st.lv), n = encode(want, f), small = s.w < 620;
+        var B = [[String(n.s)], bits(n.E, f.e), bits(n.F, f.m)], cols = [C.rose, C.amber, C.blue], names = ['sign', 'exponent', 'fraction'];
+        var gap = small ? 6 : 16, cw = Math.min(38, (s.w - 28 - 2 * gap) / 16), total = 16 * cw + 2 * gap, x = (s.w - total) / 2, y = 54;
+        VZ.text(ctx, 'You ask for ' + sig(want, 5), s.w / 2, 20, { size: 13, align: 'center', color: C.dim });
+        B.forEach(function (g, k) {
+          var x0 = x;
+          g.forEach(function (b) {
+            var on = b === '1';
+            VZ.rrect(ctx, x + 1, y, cw - 2, 38, 5, { fill: on ? cols[k] : C.panel });
+            VZ.text(ctx, b, x + cw / 2, y + 19.5, { size: small ? 13 : 15, mono: true, weight: 700, align: 'center', color: on ? C.bg : C.dim });
+            x += cw;
+          });
+          VZ.text(ctx, k === 0 && small ? 'sign' : names[k] + (k ? ' (' + g.length + ' bits)' : ''), k === 0 ? x0 + (small ? 0 : cw / 2) : (x0 + x) / 2, y + 54, { size: 11.5, color: cols[k], align: k === 0 && small ? 'left' : 'center' });
+          x += gap;
+        });
+        var den = Math.pow(2, f.m), yy = 136;
+        VZ.text(ctx, (n.s ? '−' : '+') + ' 2^(' + n.E + ' − ' + n.bias + ')  ×  (1 + ' + n.F + '/' + den + ')', s.w / 2, yy, { size: small ? 13 : 15, mono: true, align: 'center', color: C.ink });
+        VZ.text(ctx, '= ' + sig(n.value, 9), s.w / 2, yy + 26, { size: small ? 14 : 16, mono: true, weight: 700, align: 'center', color: C.green });
+        /* neighbors on a line */
+        var L = { x: 30, w: s.w - 60, y: 244 }, k0 = 4, unit = L.w / (2 * k0);
+        VZ.text(ctx, 'The representable numbers around it, to scale', s.w / 2, 206, { size: 12.5, weight: 600, align: 'center' });
+        VZ.line(ctx, L.x, L.y, L.x + L.w, L.y, { color: C.axis, width: 2 });
+        for (var i = -k0; i <= k0; i++) {
+          var px = L.x + (i + k0) * unit, mid = i === 0;
+          VZ.line(ctx, px, L.y - (mid ? 14 : 9), px, L.y + (mid ? 14 : 9), { color: mid ? C.green : C.amber, width: mid ? 3 : 2 });
+        }
+        var off = (Math.abs(want) - Math.abs(n.value)) / n.gap, wx = L.x + k0 * unit + (st.neg ? -off : off) * unit;
+        VZ.poly(ctx, [[wx, L.y - 17], [wx - 5, L.y - 26], [wx + 5, L.y - 26]], { fill: C.blue });
+        VZ.arrow(ctx, L.x + k0 * unit, L.y + 24, L.x + (k0 + 1) * unit, L.y + 24, { color: C.rose, width: 2, head: 7 });
+        VZ.text(ctx, 'gap ' + sig(n.gap, 4), L.x + (k0 + 0.5) * unit, L.y + 40, { size: 12.5, color: C.rose, weight: 600, align: 'center' });
+        VZ.text(ctx, 'blue mark: the value you asked for', s.w / 2, L.y + 64, { size: 11.5, color: C.dim, align: 'center' });
+        var ly = L.y + 96, items = [['stored with error', sig(Math.abs(n.value - want), 2)], ['gap ÷ value', sig(n.gap / Math.abs(n.value) * 100, 2) + ' %']];
+        items.forEach(function (it, j) {
+          var cx = s.w * (j ? 0.73 : 0.27);
+          VZ.text(ctx, it[0], cx, ly, { size: 12, color: C.dim, align: 'center' });
+          VZ.text(ctx, it[1], cx, ly + 20, { size: 15, mono: true, weight: 700, align: 'center' });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: affine quantization step by step */
+  (function () {
+    var w = [-0.62, -0.10, 0.04, 0.31, 0.95], lo = -0.62, hi = 0.95, N = 15, sc = (hi - lo) / N, z = Math.round(-lo / sc);
+    var raw = w.map(function (v) { return v / sc; }), q = raw.map(function (v) { return VZ.clamp(Math.round(v) + z, 0, N); }), back = q.map(function (v) { return sc * (v - z); });
+    VZ.stage('#v-affine', {
+      height: function (w) { return w < 620 ? 440 : 420; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'Start with the five weights. The smallest is −0.62 and the largest is 0.95, so the range is 1.57 wide.',
+        'Four bits give 16 levels, and 16 levels have 15 gaps. Scale: s = 1.57 / 15 = 0.1047. That is the distance between neighboring amber lines.',
+        'Zero point: which integer stands for 0? The bottom of the range is 0.62 / 0.1047 = 5.92 gaps below zero, which rounds to z = 6. The grid shifts slightly so that 0 lies exactly on a level.',
+        'Divide each weight by s, round, and add 6. These integers are what gets stored: 4 bits each in place of 32.',
+        'To use the weights, go back: s × (q − 6). The green marks are the restored values.',
+        'Compare. The rose bars show the errors. None is larger than half a scale, 0.052. The weight 0.04 was unlucky and became 0.'] }],
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, k = VZ.prog(s.stepT, 0.6), step = st.step, L = { x: 24, w: s.w - 48, y: 108 };
+        function X(v) { return L.x + (v + 0.72) / 1.76 * L.w; }
+        if (step >= 1) for (var i = 0; i <= N; i++) {
+          var before = lo + i * sc, after = sc * (i - z), v = step === 1 ? before : step === 2 ? VZ.lerp(before, after, k) : after, a = step === 1 ? VZ.clamp(k * 3 - i / 8, 0, 1) : 1;
+          VZ.line(ctx, X(v), L.y - 20, X(v), L.y + 20, { color: C.amber, width: 1.5, alpha: a * 0.85 });
+          if (step >= 2 && (!small || i % 3 === 0)) VZ.text(ctx, i, X(v), L.y + 32, { size: 11, mono: true, align: 'center', color: i === z ? C.white : C.amber, weight: i === z ? 700 : 500, alpha: step === 2 ? k : 1 });
+        }
+        VZ.line(ctx, L.x, L.y, L.x + L.w, L.y, { color: C.axis, width: 2 });
+        if (step >= 2) VZ.text(ctx, 'integers', L.x, L.y + 50, { size: 11.5, color: C.amber });
+        w.forEach(function (v, i) {
+          VZ.circle(ctx, X(v), L.y, 5.5, { fill: C.blue });
+          VZ.text(ctx, VZ.fmt(v, 2).replace('-', '−'), X(v), L.y - (small && i % 2 ? 50 : 34), { size: 12, mono: true, align: 'center', color: C.blue, weight: 600 });
+          if (step >= 4) { var gx = X(step === 4 ? VZ.lerp(v, back[i], k) : back[i]); VZ.circle(ctx, gx, L.y, 8.5, { stroke: C.green, width: 2.5 }); }
+        });
+        VZ.text(ctx, 'real numbers', L.x, 24, { size: 11.5, color: C.blue });
+        if (step >= 1) VZ.text(ctx, 's = 0.1047' + (step >= 2 ? '    z = 6' : ''), L.x + L.w, 24, { size: 13, mono: true, weight: 700, align: 'right', color: C.amber });
+        /* table */
+        var rows = [['weight x', w.map(function (v) { return VZ.fmt(v, 2); }), C.blue, 0], ['x / s', raw.map(function (v) { return VZ.fmt(v, 2); }), C.dim, 3], ['stored q', q.map(String), C.amber, 3], ['restored', back.map(function (v) { return VZ.fmt(v, 3); }), C.green, 4], ['error', back.map(function (v, i) { return VZ.fmt(v - w[i], 3); }), C.rose, 5]];
+        var ty = 186, rh = 34, lab = small ? 64 : 96, cw = Math.min(110, (s.w - 28 - lab) / 5), tx = (s.w - lab - cw * 5) / 2;
+        rows.forEach(function (r, ri) {
+          var on = step >= r[3], a = step === r[3] && ri ? k : 1, yy = ty + ri * rh + rh / 2;
+          VZ.text(ctx, r[0], tx, yy, { size: 12, color: on ? C.ink : C.faint, weight: 600 });
+          for (var c = 0; c < 5; c++) {
+            VZ.rrect(ctx, tx + lab + c * cw + 2, yy - rh / 2 + 2, cw - 4, rh - 4, 5, { fill: C.panel });
+            if (!on) continue;
+            if (ri === 4) { var e = back[c] - w[c]; VZ.rrect(ctx, tx + lab + c * cw + 2, yy + rh / 2 - 6, (cw - 4) * Math.abs(e) / (sc / 2) * a, 4, 2, { fill: C.rose }); }
+            VZ.text(ctx, r[1][c].replace('-', '−'), tx + lab + c * cw + cw / 2, yy - (ri === 4 ? 2 : 0), { size: small ? 11.5 : 13, mono: true, align: 'center', color: r[2], alpha: a });
+          }
+        });
+        VZ.text(ctx, step >= 5 ? 'full bar = half a scale (0.052)' : step >= 3 ? 'q = round(x / s) + 6' : '', s.w / 2, ty + 5 * rh + 18, { size: 12, color: C.dim, align: 'center' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: rounding against clipping */
+  (function () {
+    var N = 4000, sets = {}, r = VZ.rng(5), i;
+    sets.out = []; for (i = 0; i < N; i++) sets.out.push(i < 12 ? VZ.clamp(r.normal() * 0.5, -1, 1) : r.normal() * 0.11);
+    sets.bell = []; for (i = 0; i < N; i++) sets.bell.push(VZ.clamp(r.normal() * 0.27, -1, 1));
+    sets.lop = []; for (i = 0; i < N; i++) sets.lop.push(VZ.clamp(-0.1 + Math.abs(r.normal()) * 0.26, -1, 1));
+    var hist = {};
+    Object.keys(sets).forEach(function (k) { var h = VZ.zeros(1, 80)[0]; sets[k].forEach(function (v) { h[Math.min(79, Math.floor((v + 1) / 2 * 80))]++; }); hist[k] = h; });
+    function grid(st, clip) {
+      var x = sets[st.data], q, s0, lo, hi, z;
+      if (st.scheme === 'sym') { q = Math.pow(2, st.bits - 1) - 1; s0 = clip / q; return { s: s0, lo: -clip, hi: clip, n: 2 * q + 1 }; }
+      lo = Math.max(-clip, Math.min(0, VZ.min(x))); hi = Math.min(clip, Math.max(0, VZ.max(x))); q = Math.pow(2, st.bits) - 1; s0 = (hi - lo) / q; z = Math.round(-lo / s0);
+      return { s: s0, lo: -z * s0, hi: (q - z) * s0, n: q + 1 };
+    }
+    function errs(st, clip) {
+      var x = sets[st.data], g = grid(st, clip), rd = 0, cl = 0, out = 0;
+      for (var i = 0; i < x.length; i++) { var v = x[i], h = VZ.clamp(Math.round(v / g.s) * g.s, g.lo, g.hi), e = (h - v) * (h - v); if (v > g.hi + g.s / 2 || v < g.lo - g.s / 2) { cl += e; out++; } else rd += e; }
+      return { g: g, rd: rd / N, cl: cl / N, out: out };
+    }
+    var cur = null, sweep = null;
+    function compute(st, all) { cur = errs(st, st.clip); if (all) sweep = VZ.linspace(0.05, 1, 58).map(function (c) { var e = errs(st, c); return [c, e.rd + e.cl]; }); }
+    VZ.stage('#v-grid', {
+      height: function (w) { return w < 620 ? 560 : 430; },
+      state: { bits: 4, clip: 1, data: 'out', scheme: 'sym' },
+      controls: [
+        { type: 'select', key: 'data', label: 'Weights', options: [['out', 'bell shape with a few outliers'], ['bell', 'bell shape, no outliers'], ['lop', 'lopsided']] },
+        { type: 'slider', key: 'bits', label: 'Bits', min: 2, max: 8, step: 1, value: 4, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 'clip', label: 'Clip range', min: 0.05, max: 1, step: 0.01, value: 1, fmt: function (v) { return '±' + v.toFixed(2); } },
+        { type: 'seg', key: 'scheme', label: 'Grid', options: [['sym', 'Symmetric'], ['asym', 'With zero point']] },
+        { type: 'button', label: 'Find the best clip', onClick: function (st) { var b = sweep[0]; sweep.forEach(function (p) { if (p[1] < b[1]) b = p; }); st.clip = Math.round(b[0] * 100) / 100; compute(st, false); } }
+      ],
+      init: function (st) { compute(st, true); },
+      onChange: function (key, v, st) { compute(st, key !== 'clip'); },
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, h = hist[st.data], mx = Math.sqrt(VZ.max(h)), g = cur.g, x;
+        var P = VZ.plot(ctx, { x: small ? -24 : -16, y: 26, w: s.w + (small ? 18 : 6), h: 218 }, { xmin: -1.02, xmax: 1.02, ymin: 0, ymax: 1.1, yticks: [], xlabel: 'weight value', zero: false });
+        VZ.rrect(ctx, P.X(Math.max(-1.02, g.lo)), P.y, P.X(Math.min(1.02, g.hi)) - P.X(Math.max(-1.02, g.lo)), P.h, 0, { fill: VZ.alpha(C.amber, 0.07) });
+        h.forEach(function (c, i) { if (!c) return; var x0 = -1 + i / 40, out = x0 + 0.0125 > g.hi || x0 + 0.0125 < g.lo; VZ.rrect(ctx, P.X(x0) + 0.5, P.Y(Math.sqrt(c) / mx), P.w / 81.6 - 1, P.h - (P.Y(Math.sqrt(c) / mx) - P.y), 1, { fill: out ? C.rose : C.blue, alpha: 0.85 }); });
+        for (x = 0; x < g.n; x++) { var v = g.lo + x * g.s; if (v >= -1.02 && v <= 1.02) VZ.line(ctx, P.X(v), P.y, P.X(v), P.y + P.h, { color: C.amber, width: g.n > 40 ? 0.6 : 1.4, alpha: g.n > 40 ? 0.45 : 0.8 }); }
+        VZ.text(ctx, g.n + ' levels, spaced ' + VZ.fmt(g.s, 4), 14, 14, { size: 12.5, color: C.amber, weight: 600 });
+        VZ.text(ctx, cur.out + ' of 4,000 clipped', s.w - 12, 14, { size: 12.5, color: cur.out ? C.rose : C.dim, weight: 600, align: 'right' });
+        /* error split */
+        var top = 268, tot = cur.rd + cur.cl, w1 = small ? s.w - 28 : s.w * 0.42;
+        VZ.text(ctx, 'Mean squared error (× 10⁻⁴)', 14, top, { size: 12.5, weight: 600 });
+        var mxE = Math.max(tot, sweep[sweep.length - 1][1], 1e-7);
+        VZ.bars(ctx, [cur.rd * 1e4, cur.cl * 1e4, tot * 1e4], { x: 8, y: top + 14, w: w1, h: 96 }, { labels: ['rounding', 'clipping', 'total'], labelW: 76, max: mxE * 1e4, color: function (i) { return [C.blue, C.rose, C.green][i]; }, fmt: function (v) { return v >= 10 ? v.toFixed(1) : v >= 0.1 ? v.toFixed(2) : v.toFixed(3); } });
+        var box = small ? { x: 0, y: top + 122, w: s.w - 4, h: s.h - top - 126 } : { x: s.w * 0.42 + 26, y: top - 16, w: s.w * 0.58 - 32, h: s.h - top + 12 };
+        var lg = sweep.map(function (p) { return Math.log10(p[1]); }), a = Math.floor(VZ.min(lg)), b = Math.ceil(VZ.max(lg)); if (b <= a) b = a + 1;
+        var Q = VZ.plot(ctx, box, { xmin: 0, xmax: 1, ymin: a, ymax: b, xlabel: 'clip range', ylabel: 'total error', yticks: VZ.range(b - a + 1).map(function (i) { return a + i; }), yfmt: function (v) { return '1e' + v; } });
+        VZ.curve(ctx, Q, sweep.map(function (p) { return p[0]; }), lg, { color: C.green });
+        VZ.circle(ctx, Q.X(st.clip), Q.Y(VZ.clamp(Math.log10(tot), a, b)), 5.5, { fill: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: measured quality */
+  (function () {
+    /* copied from the output of notebooks_src/w33/lesson.py */
+    var BITS = [2, 3, 4, 5, 6, 8], T = [4.4639, 0.6934, 0.2735, 0.2333, 0.2325, 0.2297], CH = [3.1486, 0.3350, 0.2404, 0.2340, 0.2311, 0.2295], BASE = 0.2299, QAT = 0.5621;
+    VZ.stage('#v-quality', {
+      height: function (w) { return w < 620 ? 470 : 380; },
+      state: { bits: 4, qat: false, log: false },
+      controls: [
+        { type: 'seg', key: 'bits', label: 'Bits per weight', options: [[8, '8'], [6, '6'], [5, '5'], [4, '4'], [3, '3'], [2, '2']] },
+        { type: 'toggle', key: 'qat', label: 'Show 2-bit training' },
+        { type: 'toggle', key: 'log', label: 'Zoom in on low losses' }
+      ],
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, i = BITS.indexOf(st.bits), mx = st.log ? 0.8 : 4.8;
+        var box = small ? { x: 0, y: 26, w: s.w - 4, h: 290 } : { x: 0, y: 26, w: s.w * 0.64, h: s.h - 32 };
+        var P = VZ.plot(ctx, box, { xmin: 1.7, xmax: 8.3, ymin: 0, ymax: mx, xlabel: 'bits per weight', ylabel: 'validation loss', xticks: [2, 3, 4, 5, 6, 7, 8] });
+        VZ.legend(ctx, [{ label: 'per tensor', color: C.rose }, { label: 'per channel', color: C.blue }].concat(st.qat ? [{ label: small ? 'trained' : 'trained at 2 bits', color: C.green }] : []), 52, 14);
+        VZ.line(ctx, P.x, P.Y(BASE), P.x + P.w, P.Y(BASE), { color: C.dim, dash: [5, 5] });
+        VZ.rrect(ctx, P.X(st.bits) - 13, P.y, 26, P.h, 4, { fill: VZ.alpha(C.amber, 0.16) });
+        VZ.curve(ctx, P, BITS, T, { color: C.rose }); VZ.curve(ctx, P, BITS, CH, { color: C.blue });
+        BITS.forEach(function (b, j) { if (T[j] <= mx) VZ.circle(ctx, P.X(b), P.Y(T[j]), 4, { fill: C.rose }); if (CH[j] <= mx) VZ.circle(ctx, P.X(b), P.Y(CH[j]), 4, { fill: C.blue }); });
+        if (st.qat) { if (CH[0] <= mx) VZ.arrow(ctx, P.X(2), P.Y(CH[0]) + 7, P.X(2), P.Y(QAT) - 8, { color: C.green, dash: [4, 4] }); VZ.circle(ctx, P.X(2), P.Y(QAT), 6, { fill: C.green }); }
+        var gb = 7e9 * (st.bits + 0.5) / 8 / 1e9;
+        var rows = [['one scale per tensor', VZ.fmt(T[i], 3), C.rose], ['one scale per channel', VZ.fmt(CH[i], 3), C.blue], ['32-bit weights', VZ.fmt(BASE, 3), C.dim], ['7 billion weights', VZ.fmt(gb, 1) + ' GB', C.amber]];
+        if (st.qat && st.bits === 2) rows.splice(2, 0, ['trained at 2 bits', VZ.fmt(QAT, 3), C.green]);
+        var x0 = small ? 16 : s.w * 0.64 + 24, w0 = small ? s.w - 32 : s.w * 0.36 - 40, y0 = small ? 336 : 64, rh = small ? 24 : 38;
+        VZ.text(ctx, 'At ' + st.bits + ' bits', x0, y0, { size: 14, weight: 700 });
+        rows.forEach(function (r, j) { var y = y0 + 24 + j * rh; VZ.text(ctx, r[0], x0, y, { size: 12.5, color: C.dim }); VZ.text(ctx, r[1], x0 + w0, y, { size: 14, mono: true, weight: 700, color: r[2], align: 'right' }); });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: pruning sandbox */
+  (function () {
+    var r = VZ.rng(21), R = 8, K = 10, sizes = [1, 0.5, 0.9, 0.35, 1.2, 0.7, 0.45, 1], W = VZ.range(R).map(function (i) { return VZ.range(K).map(function () { return VZ.clamp(r.normal() * 0.4 * sizes[i], -1.1, 1.1); }); });
+    var X = VZ.range(200).map(function () { return VZ.range(K).map(function () { return r.normal(); }); });
+    var norms = W.map(VZ.norm), order = VZ.range(R).sort(function (a, b) { return norms[a] - norms[b]; }), res = null;
+    function compute(st) {
+      var keep;
+      if (st.mode === 'single') keep = W.map(function (row) { return row.map(function (v) { return Math.abs(v) >= st.thr; }); });
+      else { var dropN = Math.min(R - 1, Math.round(st.thr / 0.8 * (R - 1))), dead = order.slice(0, dropN); keep = W.map(function (row, i) { return row.map(function () { return dead.indexOf(i) < 0; }); }); }
+      var num = 0, den = 0, left = 0;
+      keep.forEach(function (row) { row.forEach(function (k) { if (k) left++; }); });
+      X.forEach(function (x) { W.forEach(function (row, i) { var full = 0, cut = 0; row.forEach(function (v, j) { full += v * x[j]; if (keep[i][j]) cut += v * x[j]; }); num += (full - cut) * (full - cut); den += full * full; }); });
+      res = { keep: keep, left: left, sparsity: 1 - left / 80, err: Math.sqrt(num / den) };
+    }
+    VZ.stage('#v-prune', {
+      height: function (w) { return w < 620 ? 520 : 350; },
+      state: { thr: 0.12, mode: 'single' },
+      controls: [
+        { type: 'seg', key: 'mode', label: 'Remove', options: [['single', 'Single weights'], ['rows', 'Whole rows']] },
+        { type: 'slider', key: 'thr', label: 'Threshold', min: 0, max: 0.8, step: 0.01, value: 0.12, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, box = small ? { x: 10, y: 34, w: s.w - 20, h: 250 } : { x: 14, y: 40, w: s.w * 0.56, h: s.h - 58 };
+        VZ.text(ctx, st.mode === 'single' ? 'Weights with magnitude below ' + VZ.fmt(st.thr, 2) + ' are removed' : 'The weakest ' + (8 - res.left / 10) + ' of 8 rows are removed', box.x, 18, { size: 12.5, weight: 600 });
+        var M = VZ.heatmap(ctx, W, box, { scale: 'div', min: -1.1, max: 1.1, values: false, alpha: function (i, j) { return res.keep[i][j] ? 1 : 0; } });
+        W.forEach(function (row, i) { row.forEach(function (v, j) { if (res.keep[i][j]) return; var c = M.rect(i, j); VZ.rrect(ctx, c.x + 2, c.y + 2, c.w - 4, c.h - 4, 4, { stroke: C.grid, width: 1 }); VZ.circle(ctx, c.cx, c.cy, 1.6, { fill: C.faint }); }); });
+        var x0 = small ? 14 : s.w * 0.56 + 40, w0 = s.w - x0 - 14, y0 = small ? 312 : 54;
+        [['sparsity', Math.round(res.sparsity * 100) + ' %', C.ink], ['output error', Math.round(res.err * 100) + ' %', C.rose]].forEach(function (it, k) { var yy = y0 + k * 28; VZ.text(ctx, it[0], x0, yy, { size: 13, color: C.dim }); VZ.text(ctx, it[1], x0 + w0, yy, { size: 16, mono: true, weight: 700, align: 'right', color: it[2] }); });
+        var full = st.mode === 'single' ? 160 : res.left * 2, sp = st.mode === 'single' ? res.left * 4 : res.left * 2, yb = y0 + (small ? 66 : 82);
+        VZ.text(ctx, 'Bytes to store it', x0, yb, { size: 12.5, weight: 600 });
+        VZ.bars(ctx, [full, sp], { x: x0, y: yb + 14, w: w0, h: 66 }, { labels: ['full grid', 'survivors'], labelW: 78, max: 320, color: function (i) { return i ? C.green : C.amber; }, fmt: function (v) { return v.toFixed(0); } });
+        VZ.wrap(ctx, st.mode === 'single' ? (sp > full ? 'Values plus positions cost more than the full grid.' : sp === full ? 'Break-even: the positions eat the saving.' : 'Sparse storage now pays off.') : 'The rows are cut out, so a smaller dense grid is left (and a note of which rows).', x0, yb + 92, w0, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'Weights lie between −1.0 and 2.0. You use asymmetric quantization with 2 bits, so the integers 0 to 3. What are the scale and the zero point?',
+      options: ['Scale 0.75, zero point 0', 'Scale 1.0, zero point 1', 'Scale 1.5, zero point 1', 'Scale 1.0, zero point 0'],
+      answer: 1, why: 'Four levels have three gaps, so \\(s = 3.0 / 3 = 1.0\\). The bottom of the range is \\(1.0/1.0 = 1\\) gap below zero, so the integer 1 stands for 0. Dividing by the number of levels (0.75) is the usual slip. See “Scale and zero point”.' },
+    { q: 'You move the same model from 8-bit to 6-bit weights, with the same range. What happens to the typical rounding error?',
+      options: ['It grows by about a quarter', 'It doubles', 'It grows about fourfold', 'It stays the same until 4 bits, then jumps'],
+      answer: 2, why: 'Each bit removed halves the number of levels and so doubles the gap. Two bits give a factor of about 4. The <em>loss of the model</em> may look flat over this range, but the error in the weights does grow. See “What it does to a real model”.' },
+    { q: 'A layer has one weight of 3.0, and all the others are between −0.2 and 0.2. At 4 bits, symmetric, with one scale for the layer and no clipping, what happens to most of the weights?',
+      options: ['They become 0', 'They are stored with an error of at most 0.01', 'They become ±0.2', 'They are clipped to ±3.0'],
+      answer: 0, why: 'The scale is \\(3.0 / 7 \\approx 0.43\\). Anything smaller in magnitude than half of that, 0.21, rounds to 0. Clipping, per-channel scales or small groups fix it. See “Rounding error against clipping error”.' },
+    { q: 'Why is a straight-through estimator needed in quantization-aware training?',
+      options: ['Because integers cannot be stored on a GPU', 'Because the quantized loss is always higher', 'Because it makes the weights exactly equal to the levels', 'Because the true derivative of rounding is zero almost everywhere, so no learning signal would reach the weights'],
+      answer: 3, why: 'Rounding is a staircase with flat steps. The estimator rounds in the forward pass and passes the gradient unchanged in the backward pass, so the hidden full-precision weights can move. See “Training with the rounding in place”.' },
+    { q: 'You set 40 percent of a matrix to zero by magnitude, and store each survivor as a 16-bit value with a 16-bit position. Compared with the original 16-bit matrix, the file is',
+      options: ['40 percent smaller', '20 percent larger', '60 percent smaller', 'the same size'],
+      answer: 1, why: 'The surviving 60 percent need 32 bits each: \\(0.6 \\times 32 = 19.2\\) bits per original weight, against 16. That is 20 percent more. Break-even is at 50 percent sparsity. See “Pruning: removing weights”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

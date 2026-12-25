@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 23 · Training data at scale · Token by Token</title>
+<meta name="description" content="Follow web text from a raw crawl to batches of token ids: extraction, language identification, deduplication with MinHash, quality filters, binary shards, sliding windows and loader throughput.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w23">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Training data at scale</h1>
+  <p class="lede">Your GPT from week 21 read one small, clean file. A large model reads a sizeable share of the public web, and most of the web is not worth reading. This week you follow text from a raw crawl to the batches a model sees, and find out how each step on the way quietly decides what the model becomes.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 21 you trained a small GPT on text that fitted in memory, and in week 22 you made it write. The model code barely changes as you scale up. The data work changes completely. This phase of the course covers what a real training run needs, in order: data (this week), the training recipe (week 24), the budget (week 25), the architecture choices (week 26) and the measurements (week 27).</p>
+  <p>Training a model from random weights on a very large body of general text is called <span class="term">pretraining</span>, and the body of text is called a <span class="term">corpus</span>. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Name the main sources of pretraining text and the stages that turn them into tokens.</li>
+    <li>Remove exact duplicates with a hash, and estimate the overlap of two documents with MinHash.</li>
+    <li>Choose filter thresholds while looking at what they delete, including the good text they delete.</li>
+    <li>Explain how duplicates leak from training data into validation data and make a model look better than it is.</li>
+    <li>Pack tokens into a binary array, and cut training windows out of it with a chosen stride.</li>
+    <li>Work out whether a data loader or a GPU is the bottleneck, and by how much.</li>
+  </ul>
+</section>
+
+<section id="sources">
+  <h2>Where the text comes from</h2>
+  <p>Most large text corpora are a mixture of a few kinds of source.</p>
+  <table>
+    <thead><tr><th>Source</th><th>What it adds</th><th>What is wrong with it</th></tr></thead>
+    <tbody>
+      <tr><td>Web crawls</td><td>Size and variety: almost every topic and style</td><td>Menus, spam, copies of copies, machine-made filler</td></tr>
+      <tr><td>Books and long articles</td><td>Long, edited, coherent text</td><td>Limited supply; scanning errors; rights are often held by someone</td></tr>
+      <tr><td>Reference works</td><td>Dense facts in a regular style</td><td>Small next to the web; one narrow style</td></tr>
+      <tr><td>Source code</td><td>Strict structure and long-range dependencies</td><td>Many copies of the same files; generated code</td></tr>
+      <tr><td>Forums and question sites</td><td>Dialogue, explanations, informal language</td><td>Personal details, abuse, uneven quality</td></tr>
+    </tbody>
+  </table>
+  <p>A <span class="term">web crawl</span> is made by a program that downloads a page, collects the links on it, downloads those, and repeats. The non-profit Common Crawl has published such snapshots of the web for well over a decade, and many text corpora begin there. A crawl is stored as raw page source, not as readable prose.</p>
+  <p>Being able to download a page is not the same as having permission to train on it. Text on the web is usually covered by copyright, licenses for code and datasets differ in what they allow, and site owners may state that they do not want automated collection. How the law treats training is being argued in courts and legislatures, and the answers differ between countries. This course cannot settle those questions. What you can do as an engineer is record where every document came from and under what terms, so that a source can be removed later if it has to be.</p>
+</section>
+
+<section id="pipeline">
+  <h2>A pipeline is a chain of decisions</h2>
+  <p>Between the crawl and the model sits a chain of small programs. Each reads documents, changes or drops some, and passes on the rest. The usual stages are these.</p>
+  <ol>
+    <li><strong>Text extraction.</strong> Take the readable text out of the page source and drop tags, scripts and styling.</li>
+    <li><strong>Cleaning.</strong> Repair broken characters, normalize spaces, and remove <span class="term">boilerplate</span>: menu entries, cookie notices and footers that repeat on every page of a site.</li>
+    <li><strong>Language identification.</strong> Label each document with its language. Real systems use a small trained classifier. A crude version counts very common words: English text is full of “the”, “of” and “and”.</li>
+    <li><strong>Quality filtering.</strong> Drop documents that are too short, too repetitive or too full of symbols.</li>
+    <li><strong>Deduplication.</strong> Keep one copy of each document, and of each almost identical document.</li>
+    <li><strong>Tokenization.</strong> Turn what survives into integers, as in week 13, and store them compactly.</li>
+  </ol>
+  <p>The figure runs a real version of this chain on 40 very short documents written for this lesson. Copies, menus, spam and foreign-language text are planted among them. Two of the documents worth keeping are unusual on purpose: a two-line poem and a line of code.</p>
+
+  <figure class="viz" id="v-funnel">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Forty documents, five filters.</strong> Each tile is a document. Green tiles survive, and a letter marks the stage that removed a tile. The bars count what is left after each stage. Pick a document with the slider, or point at a tile, to read it and see why it was kept or dropped. The author marked in advance which 21 documents are worth keeping; the last line scores your settings against that list.</figcaption>
+  </figure>
+
+  <p>Try three things. First, turn off “Strip boilerplate” and watch the exact-duplicate stage: two copies of an article that differ only in their menu text no longer match. The order of stages matters. Second, find the poem and the code (documents 9 and 14). Raise the minimum word count to 10 and the poem is gone. The code is rejected because it has too many symbols, which is precisely what makes it code. Third, lower the near-copy threshold to 0.65. Document 21 disappears, although a bus to the airport is not a bus to the station: their wording is alike and their content is not.</p>
+  <p>No setting gets everything right. A filter is a guess about quality, and its mistakes are not spread evenly. A filter that likes long, formal sentences removes dialect, poetry, dialogue and code, and the model never learns that they were missing. So the working habit is always the same: after every change, read a sample of what was <em>removed</em>.</p>
+</section>
+
+<section id="dedup">
+  <h2>Removing copies</h2>
+  <p>The web repeats itself: syndicated news, mirrored manuals, license texts, templates with one name changed. Copies do three kinds of harm. They waste compute on text the model has already seen. They push the model toward memorizing the repeated passage word for word. And they spoil your measurements, which the leakage section below explains.</p>
+
+  <h3>Exact copies: compare fingerprints</h3>
+  <p>Comparing every document with every other is hopeless: a billion documents make about \(5 \times 10^{17}\) pairs. A <span class="term">hash function</span> avoids it. It turns any text into a number of fixed size, always the same number for the same text, and almost surely a different one if a single character differs. Keep a set of the numbers seen so far, and drop a document whose number is already in the set. One pass is enough.</p>
+<pre><code class="language-python">import hashlib
+
+def fingerprint(text):
+    norm = " ".join(text.lower().split())          # ignore case and spacing
+    return hashlib.sha256(norm.encode()).hexdigest()
+
+seen, unique = set(), []
+for doc in docs:
+    h = fingerprint(doc)
+    if h not in seen:
+        seen.add(h)
+        unique.append(doc)</code></pre>
+  <p>The strength of a hash is also its weakness here. Change one word and the fingerprint is completely different, so an article with an updated date escapes.</p>
+
+  <h3>Near copies: compare sets of short phrases</h3>
+  <p>To say how <em>similar</em> two documents are, cut each into overlapping runs of \(n\) words. Such a run is called a <span class="term">shingle</span>, because the pieces overlap like roof tiles. With \(n = 2\), “the cat sat down” becomes the set {the cat, cat sat, sat down}. Two documents that share most of their shingles are near copies. The measure is the <span class="term">Jaccard similarity</span>, the size of the overlap divided by the size of the union:</p>
+  <div class="math-block">\[ J(A, B) = \frac{|A \cap B|}{|A \cup B|} \]</div>
+  <p>For example, “the cat sat down” and “the cat sat still” share {the cat, cat sat}. The union also holds {sat down, sat still}, four in all, so \(J = 2/4 = 0.5\).</p>
+  <p>Jaccard needs the full sets of both documents, which is too much to store and compare for billions of them. <span class="term">MinHash</span> replaces each set with a short list of numbers. The idea: give every possible shingle a random-looking number using a hash function, and for each document keep only the <em>smallest</em> number among its shingles. Step through it.</p>
+
+  <figure class="viz" id="v-minhash">
+    <div class="viz-stage"></div>
+    <figcaption><strong>MinHash by hand.</strong> Two short sentences are cut into two-word shingles. Six hash functions each give every shingle a number from 0 to 99. For each document and each hash function, only the smallest number is kept. The share of hash functions on which the two documents agree estimates their Jaccard similarity. The hash numbers are really computed, and reduced to two digits so that you can read them.</figcaption>
+  </figure>
+
+  <p>Why does this work? Pour all the shingles of both documents into one pile, the union, and ask which shingle got the smallest number. The hash treats all shingles alike, so each one in the pile is equally likely to be the winner. If the winner belongs to both documents, both documents have it as their minimum and the two minimums agree. If it belongs to only one, they differ. So</p>
+  <div class="math-block">\[ P(\text{minimums agree}) = \frac{\text{shingles in both}}{\text{shingles in the pile}} = J(A, B). \]</div>
+  <p>One hash function gives a yes or a no, like one coin flip. Use \(k\) of them and count the share of agreements. As with any average of \(k\) coin flips, the typical error is \(\sqrt{J(1-J)/k}\): with \(k = 128\) and \(J = 0.5\) that is about 0.044. The list of \(k\) minimums is the document’s <span class="term">signature</span>, and it has the same size whether the document is a tweet or a book.</p>
+
+  <figure class="viz" id="v-jaccard">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Near-duplicate explorer.</strong> Edit the two texts, choose the shingle size and the number of hash functions, and compare the true Jaccard similarity with the MinHash estimate. The strip shows one cell per hash function, green where the two minimums agree. The curve shows the estimate as hash functions are added one at a time, inside a band of two typical errors around the true value.</figcaption>
+  </figure>
+
+  <p>Change a single word in the middle of a text and raise the shingle size from 1 to 4. The similarity falls, because one changed word breaks up to \(n\) shingles. Then shuffle the order of the words: with \(n = 1\) nothing changes, since a set of single words does not know about order. Real pipelines use shingles of several words and call two documents near copies above a threshold such as 0.8.</p>
+  <p>Signatures make each comparison cheap, but there are still too many pairs. The last trick is to cut each signature into bands of a few numbers and put documents in the same bucket if a whole band matches. Only documents that share a bucket are compared. This is called <span class="term">locality-sensitive hashing</span>, and you build it in the notebook.</p>
+</section>
+
+<section id="quality">
+  <h2>Quality, privacy and safety filters</h2>
+  <p>After the mechanical cleaning comes the harder question: is this document worth learning from? Three families of filters are in use, usually together.</p>
+  <ul>
+    <li><strong>Heuristics.</strong> Rules a person can read: word count, average word length, the share of characters that are letters, how much of the text is one repeated line. Cheap, transparent and blunt.</li>
+    <li><strong>Classifiers.</strong> Train a small model to tell trusted text (say, edited reference articles) from random crawl text, and keep documents that score like the first group. It is far more flexible than rules, and it inherits every preference of the examples it was trained on.</li>
+    <li><strong>Perplexity.</strong> Score each document with a small language model trained on clean text. You met perplexity in week 12: high means the model was surprised. Very high perplexity suggests garbled text. Very <em>low</em> perplexity is suspicious too, because spam that repeats one phrase is easy to predict.</li>
+  </ul>
+  <p>Two more filters exist for the people behind the text. <span class="term">Personal data</span> means details that identify someone: email addresses, phone numbers, home addresses. Patterns with a fixed shape, such as email addresses, can be found with a pattern-matching rule and replaced by a placeholder. Names and private stories cannot be caught so reliably. <span class="term">Toxicity</span> filters look for abuse and hate with word lists or classifiers. Both make mistakes in a known direction: word lists also remove medical text, and discussion by the very groups that the abuse is aimed at. Measure what they remove by topic and by dialect, not only in total.</p>
+</section>
+
+<section id="leakage">
+  <h2>Leakage: when validation text is also training text</h2>
+  <p>In week 9 you held back <span class="term">validation</span> data to find out whether a model had learned or memorized. That only works if the validation text is new to the model. Suppose 1,000 documents contain 300 extra copies. Shuffle, hold back 10%, and many held-back documents will have a twin in the training part. The model has read the answers. Validation loss drops, and what it now measures is partly memory. This is <span class="term">data leakage</span>.</p>
+  <p>The rule that prevents it: <strong>deduplicate first, split second</strong>, and split by document (or by whole website), never by cutting windows at random from one long stream. The same check is needed against the public tests you plan to report. That form of leakage is called contamination, and week 27 is where you simulate how much it inflates a score. In the notebook you will measure leakage directly by scoring a small model on the same validation set size, with and without twins.</p>
+</section>
+
+<section id="shards">
+  <h2>From documents to training windows</h2>
+  <p>The model consumes integers, so tokenize once and save the result. Three details matter.</p>
+  <ul>
+    <li><strong>A separator.</strong> Documents are joined into one long stream, with a special end-of-text token between them so that the model can learn that what follows is unrelated.</li>
+    <li><strong>A small integer type.</strong> GPT-2’s vocabulary has 50,257 entries, and a 16-bit unsigned integer (<code>uint16</code>) holds values up to 65,535. So a token costs 2 bytes, and a billion tokens cost 2 GB. A larger vocabulary needs 4 bytes.</li>
+    <li><strong>Shards.</strong> The stream is cut into many files of equal size, called <span class="term">shards</span>. Machines can write and read them in parallel, and a damaged file costs you only a small piece.</li>
+  </ul>
+  <p>To train, cut windows from the stream. A window of context length \(T\) needs \(T + 1\) tokens: the first \(T\) are the input \(x\), and the same tokens shifted by one are the targets \(y\), as in week 21. The distance between the starts of consecutive windows is the <span class="term">stride</span>.</p>
+
+  <figure class="viz" id="v-window">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A window sliding over the token stream.</strong> The blue frame is the input x and the green frame is the target y, one token later. The bars below count how many windows use each token as a target. Change the context length and the stride, and move through the windows with the slider or with Play.</figcaption>
+  </figure>
+
+  <p>Set the stride equal to the context length. Every token after the first is predicted once, and none is wasted, apart from a possible remainder at the end. Make the stride smaller and tokens are predicted several times with different amounts of context, which makes more examples but not more text. Make it larger and some tokens are never trained on. For large corpora the usual choice is stride \(= T\), or its random cousin: pick a random start for every example, which is what this sampler does.</p>
+<pre><code class="language-python">def get_batch(data, batch, T, rng):
+    starts = rng.integers(0, len(data) - T, size=batch)        # random window starts
+    x = np.stack([data[i : i + T] for i in starts])
+    y = np.stack([data[i + 1 : i + T + 1] for i in starts])    # shifted by one
+    return x.astype(np.int64), y.astype(np.int64)</code></pre>
+</section>
+
+<section id="throughput">
+  <h2>Feeding the GPU</h2>
+  <p>A GPU costs the same per hour whether it computes or waits. So the last question of the week is a rate: can the <span class="term">data loader</span>, the program that prepares batches on the ordinary processor, deliver tokens as fast as the GPU trains on them? If the loader makes \(L\) tokens per second and the GPU can use \(G\), then over a long run the GPU is busy for the fraction</p>
+  <div class="math-block">\[ \text{utilization} = \min\!\left(1, \frac{L}{G}\right). \]</div>
+  <p>Reading ready-made integers is fast. Tokenizing raw text during training is slow. That is the reason for tokenizing in advance. Two further tools are used: several <span class="term">workers</span> (loader processes running side by side), and <span class="term">prefetching</span>, which means keeping a few finished batches in a queue.</p>
+
+  <figure class="viz" id="v-loader">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Loader against GPU.</strong> Workers add batches to the queue and the GPU takes them out. The strip at the bottom is the GPU’s recent history: green while computing, rose while waiting for data. The rates are example values set by the sliders, and the simulation runs in slow motion. Press “Stall the loader” to freeze loading for 0.8 seconds of simulated time and see what the queue is good for.</figcaption>
+  </figure>
+
+  <p>Start with one worker: the queue is always empty and the GPU waits for a predictable share of the time. Add workers until the loader is faster than the GPU and the queue fills. Now stall the loader. With the GPU at 400k, a full queue of four hides the stall completely, and a queue of one does not. Notice what the queue cannot do: if the loader is slower on average, no queue is long enough, because it drains and stays empty.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“More data is always better.”</strong> More <em>different, decent</em> text is better. A tenth copy of a page adds cost and memorization, and garbled pages use up training steps.</li>
+    <li><strong>“MinHash finds documents with the same meaning.”</strong> It compares surface phrases. Two articles that report one event in different words have a Jaccard similarity near zero. Finding those takes embeddings (week 14).</li>
+    <li><strong>“A higher threshold removes more near copies.”</strong> The threshold is the similarity needed to call something a copy, so raising it removes fewer. At 1.0 only documents with identical shingle sets are removed.</li>
+    <li><strong>“Filtering is neutral housekeeping.”</strong> Each filter encodes a view of what good text looks like and removes some groups’ writing more than others’. It is a design decision about the model.</li>
+    <li><strong>“A smaller stride gives me more data.”</strong> It gives more overlapping examples of the same text. The number of distinct tokens does not change, and the model can still overfit them.</li>
+    <li><strong>“Shuffling before the split prevents leakage.”</strong> Shuffling spreads the copies across both sides, so it guarantees leakage when there are duplicates.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Data choices are testable hypotheses. The standard experiment is an <em>ablation</em>: train the same small model on two versions of the corpus that differ in one filter, and compare them on held-out text and on tasks. Keep the evaluation set outside the pipeline, because a filter tuned on text that looks like your evaluation set will appear to help even when it does not generalize. The open question behind many papers is how far results from small models carry over to large ones.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>You may never build a web corpus, but you will run this pipeline on support tickets, contracts or wiki pages before fine-tuning (week 28) or retrieval (week 38). The same steps pay off in the same order: strip boilerplate, remove copies, redact personal data, split without leakage. Keep the source and the terms of use of every document as fields next to its text. When someone asks for their data to be deleted, those fields are the difference between a query and a crisis.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Pretraining text is mostly web text that has passed through extraction, cleaning, language identification, filtering and deduplication, and every stage is a decision about what the model will be.</li>
+    <li>A hash finds exact copies in one pass; shingles and Jaccard similarity measure near copies.</li>
+    <li>MinHash estimates Jaccard similarity from short signatures, because two minimums agree with probability exactly \(J\).</li>
+    <li>Deduplicate before splitting, or copies leak into validation and the loss flatters you.</li>
+    <li>Tokens are stored as compact integers in shards, and training windows are cut from the stream with targets shifted by one.</li>
+    <li>GPU utilization is at most loader rate divided by GPU rate; a queue covers short stalls and cannot fix a slow loader.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---- shared text helpers ---- */
+  function words(t) { return (t.toLowerCase().match(/[a-z0-9à-ÿ']+/g) || []); }
+  function shingles(t, n) {
+    var w = words(t), out = [], seen = {};
+    if (!w.length) return out;
+    if (w.length < n) return [w.join(' ')];
+    for (var i = 0; i + n <= w.length; i++) { var s = w.slice(i, i + n).join(' '); if (!seen['_' + s]) { seen['_' + s] = 1; out.push(s); } }
+    return out;
+  }
+  function jaccard(a, b) {
+    var inA = {}, both = 0; a.forEach(function (s) { inA['_' + s] = 1; }); b.forEach(function (s) { if (inA['_' + s]) both++; });
+    var union = a.length + b.length - both; return { both: both, union: union, j: union ? both / union : 0 };
+  }
+  function hash(str, seed) {           /* 32-bit string hash with a seed and a final mix */
+    var h = (2166136261 ^ Math.imul(seed + 1, 0x9E3779B1)) >>> 0;
+    for (var i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+    h ^= h >>> 16; h = Math.imul(h, 0x85EBCA6B); h ^= h >>> 13; h = Math.imul(h, 0xC2B2AE35); h ^= h >>> 16;
+    return h >>> 0;
+  }
+
+  /* ---------------------------------------------------------------- figure 1: the funnel */
+  (function () {
+    /* [text, worth keeping?]   '|' separates lines of the page */
+    var D = [
+      ['The kettle sings when the water inside it starts to boil, because steam is pushed through a narrow hole in the lid.', 1],
+      ['Home | Menu | Sign in to your account | Subscribe to our newsletter', 0],
+      ['Bread rises because the yeast eats sugar in the dough and gives off gas, and the gas is trapped in small bubbles.', 1],
+      ['Home | Menu | Bread rises because the yeast eats sugar in the dough and gives off gas, and the gas is trapped in small bubbles. | All rights reserved', 0],
+      ['The tide comes in twice a day on most coasts, and the height of the water depends on the moon and the shape of the bay.', 1],
+      ['cheap shoes cheap shoes buy cheap shoes best cheap shoes online cheap shoes sale cheap shoes', 0],
+      ['Der Hund lief durch den Wald und kam erst am Abend nach Hause, als es schon dunkel war.', 0],
+      ['To plant garlic, break the bulb into cloves and push each one into the soil with the pointed end up.', 1],
+      ['Snow on the gate. | One bird leaves its name.', 1],
+      ['404 | Page not found | Home | Menu', 0],
+      ['A bicycle stays upright more easily when it moves, since the rider can steer the wheels back under the falling weight.', 1],
+      ['The library opens at nine in the morning and closes at six, and on Friday it stays open until eight in the evening.', 1],
+      ['The library opens at nine in the morning and closes at six, and on Sunday it stays open until eight in the evening.', 0],
+      ['for i in range(10): total += x[i] * w[i]; b -= 0.1 * (y - t); print(total / 10, b)', 1],
+      ['The tide comes in twice a day on most coasts, and the height of the water depends on the moon and the shape of the bay.', 0],
+      ['%%% ### 0x3f 9a b1 >>> <<< ||| === 77 81 a0 ~~~ ^^^ &&& 12 0c', 0],
+      ['Old maps show the river in a different place, because the bank on the outer side of a bend is slowly worn away.', 1],
+      ['Accept all cookies | Manage cookie choices | Share this page', 0],
+      ['El gato duerme en la silla de la cocina y no quiere salir porque hace mucho frío en la calle.', 0],
+      ['The bus to the station leaves every ten minutes from the stop in front of the school, and the trip takes a quarter of an hour.', 1],
+      ['The bus to the airport leaves every ten minutes from the stop in front of the school, and the trip takes half of an hour.', 1],
+      ['Glass is made by melting sand with soda and lime, and it is shaped while it is still hot enough to flow.', 1],
+      ['Home | Glass is made by melting sand with soda and lime, and it is shaped while it is still hot enough to flow. | Share this page', 0],
+      ['win win win click here click here click here win win win click here', 0],
+      ['A good knot holds under load and is still easy to untie when the load is gone, and that is why sailors like the bowline.', 1],
+      ['Le train part de la gare à huit heures et arrive dans la petite ville avant midi.', 0],
+      ['The cat sat in the window of the shop and watched the people who hurried home in the rain.', 1],
+      ['Copyright | All rights reserved | Privacy | Terms', 0],
+      ['Bees tell each other where the flowers are by dancing in the dark of the hive, and the angle of the dance gives the direction.', 1],
+      ['Bees tell each other where the flowers are by dancing in the dark of the hive, and the angle of the dance gives the way.', 0],
+      ['To sharpen a pencil with a knife, turn the pencil and not the blade, and take off a little wood at a time.', 1],
+      ['The kettle sings when the water inside it starts to boil, because steam is pushed through a narrow hole in the lid.', 0],
+      ['aaaaaaa aaaaaaa aaaaaaa aaaaaaa aaaaaaa aaaaaaa aaaaaaa aaaaaaa', 0],
+      ['The price of the ticket is lower in the winter, and it is a good time to see the museum without a queue.', 1],
+      ['An echo is a sound that has bounced off a hard surface and come back to the ear a moment later.', 1],
+      ['Il treno per il mare parte dalla stazione alle nove, ma oggi viaggia con mezz ora di ritardo.', 0],
+      ['Ink spreads in cheap paper because the fibers in the sheet pull the liquid along, as a sponge does.', 1],
+      ['Sign in | Sign up | Forgot password', 0],
+      ['The smell of rain on dry ground comes from oils in the soil that are thrown into the air by the drops.', 1],
+      ['When the clocks go back in the autumn, the hour between one and two in the night happens twice.', 1]
+    ];
+    var STOP = {}; 'the of and to a in is it that on by when each with an for from as at not'.split(' ').forEach(function (w) { STOP[w] = 1; });
+    var NAV = /^(home|menu|sign (in|up).*|subscribe.*|all rights reserved|accept all.*|manage cookie.*|share this.*|copyright|privacy|terms|forgot password|404|page not found)$/i;
+    var STAGES = [
+      { k: 'L', name: 'language', color: C.violet }, { k: 'S', name: 'too short', color: C.teal }, { k: 'J', name: 'junk text', color: C.orange },
+      { k: 'E', name: 'exact copy', color: C.rose }, { k: 'N', name: 'near copy', color: C.amber }];
+    var res = null, tiles = [];
+    function run(st) {
+      var kept = [], seen = {}, out = D.map(function (d, i) {
+        var lines = d[0].split('|').map(function (l) { return l.trim(); });
+        if (st.strip) lines = lines.filter(function (l) { return !NAV.test(l); });
+        var text = lines.join(' '), w = words(text), r = { text: text, w: w.length, stage: -1, why: '' };
+        var stops = w.filter(function (x) { return STOP[x]; }).length / Math.max(1, w.length);
+        var letters = (text.match(/[A-Za-zÀ-ÿ\s.,']/g) || []).length / Math.max(1, text.length), uniq = {}, u = 0;
+        w.forEach(function (x) { if (!uniq['_' + x]) { uniq['_' + x] = 1; u++; } });
+        if (st.lang && w.length >= 8 && letters > 0.85 && u / w.length > 0.5 && stops < 0.15) { r.stage = 0; r.why = 'only ' + Math.round(stops * 100) + '% of its words are common English words'; return r; }
+        if (w.length < st.minw || !w.length) { r.stage = 1; r.why = w.length + ' words, and the minimum is ' + Math.max(1, st.minw); return r; }
+        if (st.junk && letters < 0.85) { r.stage = 2; r.why = 'only ' + Math.round(letters * 100) + '% of its characters are ordinary text'; return r; }
+        if (st.junk && u / w.length < 0.5) { r.stage = 2; r.why = 'repetitive: ' + u + ' distinct words out of ' + w.length; return r; }
+        var h = hash(w.join(' '), 0);
+        if (st.exact && seen[h] != null) { r.stage = 3; r.why = 'same text as document ' + (seen[h] + 1); return r; }
+        if (seen[h] == null) seen[h] = i;
+        r.sh = shingles(text, 2);
+        if (st.near < 1) for (var k = 0; k < kept.length; k++) {
+          var j = jaccard(r.sh, kept[k].sh).j; if (j >= st.near) { r.stage = 4; r.why = 'Jaccard ' + VZ.fmt(j, 2) + ' with document ' + (kept[k].i + 1); return r; }
+        }
+        r.i = i; kept.push(r); r.why = 'passed every filter'; return r;
+      });
+      var counts = [D.length]; STAGES.forEach(function (_, s) { counts.push(counts[s] - out.filter(function (r) { return r.stage === s; }).length); });
+      var good = 0, junk = 0, want = 0; out.forEach(function (r, i) { want += D[i][1]; if (r.stage < 0) { if (D[i][1]) good++; else junk++; } });
+      res = { out: out, counts: counts, good: good, junk: junk, want: want };
+    }
+    VZ.stage('#v-funnel', {
+      height: function (w) { return w < 620 ? 600 : 400; },
+      state: { strip: true, lang: true, junk: true, exact: true, minw: 8, near: 0.75, doc: 14 },
+      controls: [
+        { type: 'slider', key: 'doc', label: 'Read document', min: 1, max: 40, step: 1, value: 14 },
+        { type: 'toggle', key: 'strip', label: 'Strip boilerplate' }, { type: 'toggle', key: 'lang', label: 'English only' },
+        { type: 'toggle', key: 'junk', label: 'Junk filter' }, { type: 'toggle', key: 'exact', label: 'Exact dedup' },
+        { type: 'slider', key: 'minw', label: 'Minimum words', min: 0, max: 25, step: 1, value: 8 },
+        { type: 'slider', key: 'near', label: 'Near-copy threshold', min: 0.3, max: 1, step: 0.05, value: 0.75, fmt: function (v) { return v >= 1 ? 'off' : v.toFixed(2); } }
+      ],
+      init: function (st) { run(st); },
+      onChange: function (k, v, st) { if (k !== 'doc') run(st); },
+      onPointer: function (type, p, s, st) { if (type === 'leave' || type === 'up') return; for (var i = 0; i < tiles.length; i++) if (VZ.inRect(p, tiles[i])) st.doc = i + 1; },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, gx = 12, gw = nar ? s.w - 24 : s.w * 0.5 - 24, cw = gw / 8, ch = nar ? 36 : 42, gy = 34;
+        VZ.text(ctx, 'The crawl: 40 documents', gx + 2, 18, { size: 13, weight: 600 });
+        tiles = [];
+        res.out.forEach(function (r, i) {
+          var x = gx + (i % 8) * cw, y = gy + Math.floor(i / 8) * ch, ok = r.stage < 0, col = ok ? C.green : STAGES[r.stage].color;
+          tiles.push({ x: x, y: y, w: cw, h: ch });
+          VZ.rrect(ctx, x + 2, y + 2, cw - 4, ch - 4, 6, { fill: ok ? VZ.alpha(C.green, 0.3) : C.panel, stroke: i + 1 === st.doc ? C.white : null, width: 2 });
+          VZ.text(ctx, String(i + 1), x + cw / 2 - (ok ? 0 : 8), y + ch / 2, { size: 12, align: 'center', mono: true, color: ok ? C.ink : C.faint });
+          if (!ok) VZ.text(ctx, STAGES[r.stage].k, x + cw / 2 + 10, y + ch / 2, { size: 13, align: 'center', weight: 700, color: col });
+        });
+        var bx = nar ? 12 : s.w * 0.5 + 12, by = nar ? gy + 5 * ch + 32 : 34, bw = (nar ? s.w : s.w * 0.5) - 26, rh = nar ? 24 : 34, lw = 112;
+        VZ.text(ctx, 'Documents left after each stage', bx, by - 16, { size: 13, weight: 600 });
+        res.counts.forEach(function (n, k) {
+          var y = by + k * rh, col = k ? STAGES[k - 1].color : C.blue, full = bw - lw - 40;
+          VZ.text(ctx, k ? STAGES[k - 1].k : '', bx + 2, y + rh / 2, { size: 13, weight: 700, color: col });
+          VZ.text(ctx, k ? STAGES[k - 1].name : 'crawled', bx + 20, y + rh / 2, { size: 12, color: C.dim });
+          VZ.rrect(ctx, bx + lw, y + 4, full, rh - 8, 5, { fill: C.panel });
+          VZ.rrect(ctx, bx + lw, y + 4, full * n / 40, rh - 8, 5, { fill: k === 5 ? C.green : VZ.mix(C.panel, C.green, 0.45) });
+          if (k && res.counts[k - 1] > n) VZ.rrect(ctx, bx + lw + full * n / 40, y + 4, full * (res.counts[k - 1] - n) / 40, rh - 8, 3, { fill: VZ.alpha(col, 0.55) });
+          VZ.text(ctx, String(n), bx + lw + full + 10, y + rh / 2, { size: 12.5, mono: true });
+        });
+        var ty = nar ? by + 6 * rh + 14 : gy + 5 * ch + 16, r = res.out[st.doc - 1], ok = r.stage < 0;
+        VZ.rrect(ctx, 12, ty, s.w - 24, s.h - ty - 42, 8, { fill: C.panel });
+        VZ.wrap(ctx, 'Document ' + st.doc + (ok ? ': kept. ' : ': dropped by “' + STAGES[r.stage].name + '”: ') + (ok ? (D[st.doc - 1][1] ? '' : 'This one was marked as not worth keeping.') : r.why + '.'), 24, ty + 10, s.w - 48, { size: 12.5, weight: 600, color: ok ? C.green : STAGES[r.stage].color });
+        VZ.wrap(ctx, r.text || '(nothing left after stripping boilerplate)', 24, ty + (nar ? 48 : 34), s.w - 48, { size: 12.5, color: C.ink, mono: true });
+        VZ.text(ctx, 'Worth keeping and kept: ' + res.good + ' of ' + res.want + (nar ? '' : '.') + '   Unwanted but kept: ' + res.junk, s.w / 2, s.h - 20, { size: nar ? 11.5 : 13, weight: 600, align: 'center', color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: MinHash step by step */
+  (function () {
+    var A = 'the cat sat on the mat', B = 'the cat sat on the sofa', K = 6, SEED = 3;
+    var a = shingles(A, 2), b = shingles(B, 2), all = a.concat(b.filter(function (x) { return a.indexOf(x) < 0; }));
+    var H = all.map(function (sh) { return VZ.range(K).map(function (k) { return hash(sh, k * 17 + SEED) % 100; }); });
+    function mins(set) { return VZ.range(K).map(function (k) { var best = -1; all.forEach(function (x, i) { if (set.indexOf(x) >= 0 && (best < 0 || H[i][k] < H[best][k])) best = i; }); return best; }); }
+    var mA = mins(a), mB = mins(b), agree = VZ.range(K).filter(function (k) { return H[mA[k]][k] === H[mB[k]][k]; }), J = jaccard(a, b);
+    VZ.stage('#v-minhash', {
+      height: function (w) { return w < 620 ? 400 : 390; },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'Cut both sentences into two-word shingles. The table lists the union: every shingle that occurs in A, in B or in both.',
+        'Six hash functions, h1 to h6, give each shingle a number. The number depends only on the shingle, so A and B see the same one.',
+        'Document A keeps the smallest number in each column, looking only at its own shingles (blue frames).',
+        'Document B does the same with its shingles (green frames).',
+        'Compare the two signatures. The minimums agree on ' + agree.length + ' of ' + K + ' hash functions, so the estimate is ' + VZ.fmt(agree.length / K, 2) + '. The true Jaccard similarity is ' + J.both + '/' + J.union + ' = ' + VZ.fmt(J.j, 2) + '. More hash functions would bring the two closer.'] }],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, x0 = 12, k = VZ.prog(s.stepT, 0.5, 0), lab = nar ? 78 : 150, mem = nar ? 40 : 90, cw = (s.w - 24 - lab - mem) / K, top = 84, rh = 30;
+        VZ.text(ctx, 'A: ' + A, x0, 18, { size: 13, mono: true, color: C.blue, weight: 600 }); VZ.text(ctx, 'B: ' + B, x0, 40, { size: 13, mono: true, color: C.green, weight: 600 });
+        VZ.text(ctx, 'shingle', x0, top - 14, { size: 12, color: C.dim }); VZ.text(ctx, 'in', x0 + lab + mem / 2 - 6, top - 14, { size: 12, color: C.dim, align: 'center' });
+        if (st.step >= 1) VZ.range(K).forEach(function (j) { VZ.text(ctx, 'h' + (j + 1), x0 + lab + mem + (j + 0.5) * cw, top - 14, { size: 12, color: C.amber, align: 'center', alpha: st.step === 1 ? k : 1 }); });
+        all.forEach(function (sh, i) {
+          var y = top + i * rh, ia = a.indexOf(sh) >= 0, ib = b.indexOf(sh) >= 0;
+          var dim = (st.step === 2 && !ia) || (st.step === 3 && !ib);
+          VZ.text(ctx, sh, x0, y + rh / 2, { size: nar ? 12 : 13, mono: true, color: dim ? C.faint : C.ink });
+          if (ia) VZ.text(ctx, 'A', x0 + lab + mem / 2 - 14, y + rh / 2, { size: 13, weight: 700, color: C.blue, align: 'center' });
+          if (ib) VZ.text(ctx, 'B', x0 + lab + mem / 2 + 2, y + rh / 2, { size: 13, weight: 700, color: C.green, align: 'center' });
+          if (st.step >= 1) VZ.range(K).forEach(function (j) {
+            var x = x0 + lab + mem + j * cw, isA = st.step >= 2 && mA[j] === i, isB = st.step >= 3 && mB[j] === i;
+            VZ.rrect(ctx, x + 2, y + 2, cw - 4, rh - 4, 5, { fill: C.panel, alpha: st.step === 1 ? k : 1 });
+            if (isA) VZ.rrect(ctx, x + 2, y + 2, cw - 4, rh - 4, 5, { stroke: C.blue, width: 2.5, alpha: st.step === 2 ? k : 1 });
+            if (isB) VZ.rrect(ctx, x + (isA ? 5.5 : 2), y + (isA ? 5.5 : 2), cw - (isA ? 11 : 4), rh - (isA ? 11 : 4), 4, { stroke: C.green, width: 2.5, alpha: st.step === 3 ? k : 1 });
+            VZ.text(ctx, String(H[i][j]), x + cw / 2, y + rh / 2, { size: 12.5, mono: true, align: 'center', color: dim ? C.faint : C.ink, alpha: st.step === 1 ? k : 1 });
+          });
+        });
+        var sy = top + all.length * rh + 16;
+        [['signature of A', mA, C.blue, 2], ['signature of B', mB, C.green, 3]].forEach(function (row, r) {
+          if (st.step < row[3]) return; var y = sy + r * 32, al = st.step === row[3] ? k : 1;
+          VZ.text(ctx, row[0], x0, y + 14, { size: nar ? 12 : 13, color: row[2], weight: 600, alpha: al });
+          row[1].forEach(function (i, j) { var x = x0 + lab + mem + j * cw, hit = st.step === 4 && agree.indexOf(j) >= 0;
+            VZ.rrect(ctx, x + 2, y, cw - 4, 28, 5, { fill: hit ? VZ.mix(C.panel, C.green, 0.45 * k) : C.panel, alpha: al });
+            VZ.text(ctx, String(H[i][j]), x + cw / 2, y + 14.5, { size: 12.5, weight: 700, mono: true, align: 'center', color: hit ? C.ink : row[2], alpha: al }); });
+        });
+        if (st.step === 4) VZ.text(ctx, agree.length + ' of ' + K + ' agree: estimate ' + VZ.fmt(agree.length / K, 2) + ',  true Jaccard ' + VZ.fmt(J.j, 2), s.w / 2, sy + 82, { size: 13, weight: 600, color: C.amber, align: 'center', alpha: k });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: explorer */
+  (function () {
+    var R = null, MAXK = 256;
+    function run(st) {
+      var a = shingles(st.a, st.n), b = shingles(st.b, st.n), J = jaccard(a, b), agree = [], est = [], c = 0;
+      for (var k = 0; k < MAXK; k++) {
+        var ma = Infinity, mb = Infinity; a.forEach(function (x) { ma = Math.min(ma, hash(x, k * 31 + 7)); }); b.forEach(function (x) { mb = Math.min(mb, hash(x, k * 31 + 7)); });
+        var ok = a.length > 0 && b.length > 0 && ma === mb; agree.push(ok); if (ok) c++; est.push(c / (k + 1));
+      }
+      R = { a: a, b: b, J: J, agree: agree, est: est };
+    }
+    VZ.stage('#v-jaccard', {
+      height: function (w) { return w < 620 ? 590 : 410; },
+      state: { a: 'the quick brown fox jumps over the lazy dog near the old stone bridge at night', b: 'the quick brown fox jumps over the sleepy dog near the old stone bridge at night', n: 2, e: 6 },
+      controls: [
+        { type: 'text', key: 'a', label: 'Text A', maxLength: 110 }, { type: 'text', key: 'b', label: 'Text B', maxLength: 110 },
+        { type: 'slider', key: 'n', label: 'Words per shingle', min: 1, max: 5, step: 1, value: 2 },
+        { type: 'slider', key: 'e', label: 'Hash functions', min: 2, max: 8, step: 1, value: 6, fmt: function (v) { return String(Math.pow(2, v)); } }
+      ],
+      init: function (st) { run(st); }, onChange: function (k, v, st) { run(st); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, K = Math.pow(2, st.e), J = R.J, lw = nar ? s.w - 28 : s.w * 0.44 - 20, x0 = 14, parts = [[R.a.length - J.both, 'only in A', C.blue], [J.both, 'in both', C.green], [R.b.length - J.both, 'only in B', C.amber]];
+        VZ.text(ctx, 'Shingles in the union: ' + J.union, x0, 18, { size: 13, weight: 600 });
+        var x = x0; parts.forEach(function (p) { var w = J.union ? lw * p[0] / J.union : 0; if (w > 0) { VZ.rrect(ctx, x, 32, w - 2, 34, 5, { fill: VZ.alpha(p[2], 0.55) }); if (w > 18) VZ.text(ctx, String(p[0]), x + w / 2, 49.5, { size: 13, weight: 700, align: 'center', mono: true }); } x += w; });
+        VZ.legend(ctx, parts.map(function (p) { return { label: p[1], color: p[2] }; }), x0, 82);
+        var est = R.est[K - 1];
+        VZ.text(ctx, 'True Jaccard', x0, 116, { size: 12.5, color: C.dim }); VZ.text(ctx, VZ.fmt(J.j, 3), x0, 140, { size: 24, weight: 700, color: C.amber, mono: true });
+        VZ.text(ctx, 'MinHash estimate', x0 + lw * 0.5, 116, { size: 12.5, color: C.dim }); VZ.text(ctx, VZ.fmt(est, 3), x0 + lw * 0.5, 140, { size: 24, weight: 700, color: C.green, mono: true });
+        VZ.text(ctx, 'Agreement of each of the ' + K + ' minimums', x0, 176, { size: 12.5, color: C.dim });
+        var cols = 32, c = Math.floor(lw / cols), rows = Math.ceil(K / cols);
+        for (var k = 0; k < K; k++) VZ.rrect(ctx, x0 + (k % cols) * c, 190 + Math.floor(k / cols) * c, c - 1.5, c - 1.5, 2, { fill: R.agree[k] ? C.green : VZ.alpha(C.rose, 0.45) });
+        var box = nar ? { x: 4, y: 300, w: s.w - 10, h: s.h - 306 } : { x: s.w * 0.44 + 10, y: 24, w: s.w * 0.56 - 18, h: s.h - 34 };
+        if (!nar) VZ.text(ctx, 'typical error at k = ' + K + ':  ±' + VZ.fmt(Math.sqrt(J.j * (1 - J.j) / K), 3), x0, 190 + 8 * c + 26, { size: 12.5, color: C.dim });
+        var P = VZ.plot(ctx, box, { xmin: 1, xmax: MAXK, ymin: 0, ymax: 1, xlabel: 'hash functions used', ylabel: 'similarity', xticks: [1, 64, 128, 192, 256] });
+        var ks = VZ.range(MAXK).map(function (i) { return i + 1; }), se = ks.map(function (q) { return 2 * Math.sqrt(J.j * (1 - J.j) / q); });
+        ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+        VZ.poly(ctx, ks.map(function (q, i) { return [P.X(q), P.Y(Math.min(1, J.j + se[i]))]; }).concat(ks.slice().reverse().map(function (q) { return [P.X(q), P.Y(Math.max(0, J.j - se[q - 1]))]; })), { fill: VZ.alpha(C.amber, 0.13) }); ctx.restore();
+        VZ.line(ctx, P.x, P.Y(J.j), P.x + P.w, P.Y(J.j), { color: C.amber, dash: [6, 5], width: 2 });
+        VZ.curve(ctx, P, ks, R.est, { color: C.green, width: 2 });
+        VZ.circle(ctx, P.X(K), P.Y(est), 6, { fill: C.green, stroke: C.white });
+        VZ.legend(ctx, [{ label: 'true', color: C.amber }, { label: 'estimate', color: C.green }], P.x + 12, J.j > 0.5 ? P.y + P.h - 16 : P.y + 16);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: sliding window */
+  (function () {
+    var TOK = 'the kettle sings when the water boils <end> bread rises because yeast makes gas <end> the tide comes in twice a day <end>'.split(' '), N = TOK.length, pos = null, clock = 0;
+    function starts(st) { var o = []; for (var i = 0; i + st.T + 1 <= N; i += st.stride) o.push(i); return o; }
+    var stage = VZ.stage('#v-window', {
+      height: function (w) { return w < 620 ? 440 : 310; }, animate: true,
+      controls: [
+        { type: 'slider', key: 'T', label: 'Context length T', min: 2, max: 8, step: 1, value: 4 },
+        { type: 'slider', key: 'stride', label: 'Stride', min: 1, max: 8, step: 1, value: 4 },
+        { type: 'slider', key: 'win', label: 'Window', min: 1, max: 21, step: 1, value: 1 }
+      ],
+      onChange: function (k, v, st) { var n = starts(st).length; if (st.win > n) st.win = n; clock = 0; if (k === 'win' && stage) stage.pause(); },
+      tick: function (s, st, api) { clock += s.dt; if (clock > 1.4) { clock = 0; api.set({ win: st.win % starts(st).length + 1 }); } },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, cols = nar ? 6 : 12, cw = (s.w - 24) / cols, rowsN = Math.ceil(N / cols), rh = nar ? 74 : 98, y0 = 16, S = starts(st), a = S[Math.min(st.win, S.length) - 1];
+        pos = VZ.follow(pos, a, s, 8);
+        var cover = VZ.range(N).map(function () { return 0; }); S.forEach(function (b) { for (var i = 1; i <= st.T; i++) cover[b + i]++; });
+        TOK.forEach(function (t, i) {
+          var x = 12 + (i % cols) * cw, y = y0 + Math.floor(i / cols) * rh, inx = i >= pos - 0.5 && i < pos + st.T - 0.5, iny = i >= pos + 0.5 && i < pos + st.T + 0.5;
+          VZ.rrect(ctx, x + 2, y, cw - 4, 32, 6, { fill: C.panel });
+          VZ.text(ctx, t, x + cw / 2, y + 16.5, { size: nar ? 11 : 12.5, mono: true, align: 'center', weight: 600, color: t === '<end>' ? C.faint : C.ink });
+          if (inx) VZ.rrect(ctx, x + 2, y, cw - 4, 32, 6, { stroke: C.blue, width: 2.5 });
+          if (iny) VZ.rrect(ctx, x + 5.5, y + 3.5, cw - 11, 25, 4, { stroke: C.green, width: 2 });
+          var u = nar ? 5 : 7; for (var c = 0; c < cover[i]; c++) VZ.rrect(ctx, x + cw * 0.3, y + 38 + c * (nar ? 4 : 7), cw * 0.4, u - 2, 1, { fill: C.amber });
+          if (cover[i] === 0 && i > 0) VZ.text(ctx, 'unused', x + cw / 2, y + 44, { size: 11, align: 'center', color: C.rose });
+        });
+        var y = y0 + rowsN * rh + 8, xt = TOK.slice(a, a + st.T).join(' '), yt = TOK.slice(a + 1, a + st.T + 1).join(' ');
+        y += VZ.wrap(ctx, 'x = ' + xt, 14, y, s.w - 28, { size: 12.5, mono: true, color: C.blue });
+        y += VZ.wrap(ctx, 'y = ' + yt, 14, y + 4, s.w - 28, { size: 12.5, mono: true, color: C.green }) + 4;
+        var never = cover.filter(function (v, i) { return i > 0 && !v; }).length;
+        VZ.wrap(ctx, 'Window ' + Math.min(st.win, S.length) + ' of ' + S.length + '.  Targets: ' + S.length * st.T + ' from ' + (N - 1) + ' distinct tokens, ' + never + ' never used.', 14, y + 6, s.w - 28, { size: 12.5, weight: 600, color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: loader against GPU */
+  (function () {
+    var BATCH = 100, sim;                      /* one batch = 100 thousand tokens; slow motion: 1 screen second = 0.5 simulated seconds */
+    function reset() { sim = { q: 0, load: 0, gpu: 0, busy: false, hist: [], stall: 0, acc: 0, total: 0, work: 0 }; }
+    reset();
+    VZ.stage('#v-loader', {
+      height: function (w) { return w < 620 ? 410 : 330; }, animate: true,
+      controls: [
+        { type: 'slider', key: 'workers', label: 'Loader workers', min: 1, max: 8, step: 1, value: 2 },
+        { type: 'slider', key: 'rate', label: 'Tokens/s per worker', min: 50, max: 400, step: 25, value: 100, fmt: function (v) { return v + 'k'; } },
+        { type: 'slider', key: 'G', label: 'GPU tokens/s', min: 100, max: 1000, step: 50, value: 400, fmt: function (v) { return v + 'k'; } },
+        { type: 'slider', key: 'cap', label: 'Queue length', min: 1, max: 8, step: 1, value: 4 },
+        { type: 'button', label: 'Stall the loader', onClick: function () { sim.stall = 0.8; } }
+      ],
+      onChange: function () { var h = sim.hist; reset(); sim.hist = h; },
+      tick: function (s, st) {
+        var left = s.dt * 0.5, h = 0.005; 
+        while (left > 0) {
+          var d = Math.min(h, left); left -= d; sim.total += d;
+          if (sim.stall > 0) sim.stall -= d; else if (sim.q < st.cap) { sim.load += d * st.workers * st.rate / BATCH; if (sim.load >= 1) { sim.load -= 1; sim.q++; } }
+          if (!sim.busy && sim.q > 0) { sim.q--; sim.busy = true; }
+          if (sim.busy) { sim.work += d; sim.gpu += d * st.G / BATCH; if (sim.gpu >= 1) { sim.gpu = 0; sim.busy = false; if (sim.q > 0) { sim.q--; sim.busy = true; } } }
+          sim.acc += d; if (sim.acc >= 0.02) { sim.acc = 0; sim.hist.push(sim.busy ? 1 : 0); if (sim.hist.length > 220) sim.hist.shift(); }
+        }
+      },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, L = st.workers * st.rate, u = Math.min(1, L / st.G), qy = nar ? 60 : 56, bw = nar ? 92 : 150, bh = 92, gx = s.w - bw - 12;
+        var stalled = sim.stall > 0;
+        VZ.text(ctx, 'Loader', 12 + bw / 2, qy - 20, { size: 13, weight: 600, align: 'center' }); VZ.text(ctx, 'GPU', gx + bw / 2, qy - 20, { size: 13, weight: 600, align: 'center' });
+        VZ.rrect(ctx, 12, qy, bw, bh, 10, { fill: C.panel, stroke: stalled ? C.rose : C.blue, width: 2 });
+        var wc = Math.min(4, st.workers), sq = nar ? 15 : 22; for (var i = 0; i < st.workers; i++) VZ.rrect(ctx, 12 + bw / 2 - wc * (sq + 4) / 2 + (i % 4) * (sq + 4) + 2, qy + 12 + Math.floor(i / 4) * (sq + 4), sq, sq, 4, { fill: stalled ? C.faint : C.blue });
+        VZ.text(ctx, stalled ? 'stalled' : L + 'k tok/s', 12 + bw / 2, qy + bh - 16, { size: 12, mono: true, align: 'center', color: stalled ? C.rose : C.ink });
+        VZ.rrect(ctx, gx, qy, bw, bh, 10, { fill: C.panel, stroke: sim.busy ? C.green : C.rose, width: 2 });
+        VZ.rrect(ctx, gx + 12, qy + 24, bw - 24, 16, 4, { fill: C.bg }); if (sim.busy) VZ.rrect(ctx, gx + 12, qy + 24, (bw - 24) * Math.min(1, sim.gpu), 16, 4, { fill: C.green });
+        VZ.text(ctx, sim.busy ? 'computing' : 'waiting', gx + bw / 2, qy + bh - 38 + 4, { size: 12, align: 'center', color: sim.busy ? C.green : C.rose, weight: 600 });
+        VZ.text(ctx, st.G + 'k tok/s', gx + bw / 2, qy + bh - 14, { size: 12, mono: true, align: 'center' });
+        var qx = 12 + bw + 14, qw = gx - 14 - qx, sw = Math.min(40, qw / st.cap); qx += (qw - sw * st.cap) / 2;
+        VZ.text(ctx, 'Queue ' + sim.q + ' / ' + st.cap, qx + sw * st.cap / 2, qy - 20, { size: 13, weight: 600, align: 'center' });
+        for (i = 0; i < st.cap; i++) VZ.rrect(ctx, qx + i * sw + 2, qy + 26, sw - 4, 38, 4, { fill: st.cap - 1 - i < sim.q ? C.amber : C.panel, stroke: C.axis, width: 1 });
+        var y = qy + bh + 32;
+        VZ.text(ctx, 'GPU, recent history', 12, y, { size: 12.5, color: C.dim }); VZ.legend(ctx, [{ label: 'computing', color: C.green }, { label: 'waiting', color: C.rose }], nar ? 12 : 170, y + (nar ? 20 : 0));
+        y += nar ? 36 : 16; VZ.rrect(ctx, 12, y, s.w - 24, 30, 4, { fill: C.panel }); var hw = (s.w - 24) / 220;
+        sim.hist.forEach(function (v, k) { ctx.fillStyle = v ? C.green : C.rose; ctx.fillRect(12 + (k + 220 - sim.hist.length) * hw, y, hw + 0.4, 30); });
+        y += 62; VZ.text(ctx, 'Long-run utilization = min(1, ' + L + ' / ' + st.G + ') = ' + Math.round(u * 100) + '%', 12, y, { size: nar ? 12 : 14, weight: 600, color: u < 1 ? C.rose : C.green });
+        VZ.rrect(ctx, 12, y + 16, s.w - 24, 14, 5, { fill: VZ.alpha(C.rose, 0.4) }); VZ.rrect(ctx, 12, y + 16, (s.w - 24) * u, 14, 5, { fill: C.green });
+        VZ.wrap(ctx, u < 1 ? 'The loader is the bottleneck: out of every hour you pay for, ' + Math.round((1 - u) * 60) + ' minutes are spent waiting.' : 'The GPU is the bottleneck, which is what you want: the loader has ' + VZ.fmt(L / st.G, 1) + ' times the rate it needs.', 12, y + 42, s.w - 24, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'Document A has 40 distinct shingles, document B has 50, and 30 are in both. What is their Jaccard similarity?',
+      options: ['30 / 90 ≈ 0.33', '30 / 40 = 0.75', '30 / 60 = 0.50', '30 / 50 = 0.60'],
+      answer: 2, why: 'The union has \\(40 + 50 - 30 = 60\\) shingles, because the 30 shared ones must be counted once and not twice. So \\(J = 30/60\\). See “Near copies”.' },
+    { q: 'Two documents have a true Jaccard similarity of 0.8. You compare their MinHash signatures of 200 numbers. About how many positions agree?',
+      options: ['About 160, give or take a few', 'Exactly 160', 'All 200, because they are near copies', 'About 40'],
+      answer: 0, why: 'Each position agrees with probability \\(J = 0.8\\), so 160 is expected. It is a random count with a typical error of \\(\\sqrt{0.8 \\cdot 0.2 / 200} \\approx 0.028\\), or about 6 positions.' },
+    { q: 'A team shuffles its crawl, holds back 5% for validation, and then removes duplicates inside the training part and inside the validation part separately. What is wrong?',
+      options: ['Nothing, both parts are free of duplicates', 'Validation is too small to be useful', 'The training part should not be deduplicated', 'A document can still have one copy in training and one in validation, so the loss is too optimistic'],
+      answer: 3, why: 'Removing copies within each part says nothing about copies across the two. Deduplicate the whole corpus first and split afterwards. See “Leakage”.' },
+    { q: 'A stream has 1,001 tokens and the context length is 100. How many windows do you get with stride 100, and how many with stride 50?',
+      options: ['10 and 20', '10 and 19', '11 and 21', '100 and 200'],
+      answer: 1, why: 'A window needs 101 tokens, so the last possible start is \\(1001 - 101 = 900\\). Starts at 0, 100, …, 900 make 10 windows, and starts at 0, 50, …, 900 make 19. The second set trains on the same text again, not on more text.' },
+    { q: 'Your loader delivers 300k tokens per second and the GPU could train on 500k. Someone suggests a longer prefetch queue. What happens to utilization over a long run?',
+      options: ['It stays near 60%, because the queue drains and then stays empty', 'It rises to 100%', 'It falls, because the queue uses memory', 'It rises in proportion to the queue length'],
+      answer: 0, why: 'A queue smooths short stalls. It cannot change the average rates, and \\(300/500 = 0.6\\). More workers or cheaper loading would help. See “Feeding the GPU”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

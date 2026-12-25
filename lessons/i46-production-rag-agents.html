@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industry week 46 · Production RAG and agents · Token by Token</title>
+<meta name="description" content="What changes when retrieval and agents meet real users: indexing pipelines, freshness, access control, durable workflows, recovery, human approval and budgets.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="i46">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Production RAG and agents</h1>
+  <p class="lede">A retrieval demo reads a folder once and answers one trusted person. A product reads documents that change every hour, for people who may not all see the same ones, and acts in a world where any step can fail halfway. This week is about that difference.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 38 you built retrieval-augmented generation: cut documents into chunks, embed them, find the nearest ones, and give them to the model. In week 39 you built an agent loop that calls tools. Week 45 taught you to assume the model can be fooled. Now you put all three into service.</p>
+  <p>The running example is Harbor again, the parcel company’s assistant. It has grown. It now answers staff as well as customers, from thousands of internal documents, and it can arrange a replacement when a parcel is lost: look up the order, reserve an item, charge a fee, book a courier and email the customer.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Design an indexing pipeline that processes only what changed, handles deletions, and survives a change of embedding model.</li>
+    <li>Compute how stale answers can be for a given sync interval, and choose the interval from that.</li>
+    <li>Enforce access rights inside retrieval, and explain why filtering afterwards or asking the model to keep secrets both fail.</li>
+    <li>Decide which parts of a task should be a fixed workflow and which need an agent.</li>
+    <li>Make a multi-step process resume after a crash without repeating its side effects.</li>
+    <li>Set step and cost budgets for an agent from measured data.</li>
+  </ul>
+</section>
+
+<section id="pipeline">
+  <h2>Indexing is a pipeline, not a script</h2>
+  <p>In the demo, one script read every file and built the index. In production, the index is the output of a job that runs forever. It has five stages:</p>
+  <ol>
+    <li><strong>Connect.</strong> A <span class="term">connector</span> reads one source (a wiki, a file share, a ticket system) and reports each document with its identifier, its text, when it changed, and <em>who may read it</em>.</li>
+    <li><strong>Parse.</strong> Turn files into clean text. Tables, scans and slides fail here, silently. Log how many characters came out of each file: a forty-page file that yields 200 characters is a parsing failure, not a short document.</li>
+    <li><strong>Chunk.</strong> Split the text as in week 38, and copy the document’s identifier, title and access rights onto every chunk.</li>
+    <li><strong>Embed.</strong> Turn each chunk into a vector. This is usually the stage that costs money and time.</li>
+    <li><strong>Write.</strong> Store the vectors and their metadata in the index.</li>
+  </ol>
+  <h3>Do only the work that changed</h3>
+  <p>Suppose Harbor has 100,000 chunks and 500 change in a day. Embedding all of them every night means 99.5 percent of the work reproduces what is already there. The fix is a <span class="term">content hash</span>: a short fingerprint computed from the text, such that the same text always gives the same fingerprint and different text almost certainly gives a different one. Store the hash beside each document. On the next run, compare.</p>
+<pre><code class="language-python">def plan(source, index_hashes):          # both: {doc_id: ...}
+    new_hashes = {d: sha256(text) for d, text in source.items()}
+    to_embed  = [d for d, h in new_hashes.items() if index_hashes.get(d) != h]
+    to_delete = [d for d in index_hashes if d not in new_hashes]
+    return to_embed, to_delete</code></pre>
+  <p>Include in the hash everything that affects the result. If access rights are stored on the chunks, then a change of rights with no change of text must also trigger an update, otherwise someone keeps access they have lost.</p>
+  <h3>Deletions need their own care</h3>
+  <p>New and changed documents announce themselves. A deleted document is an absence, and a pipeline that only looks at recent changes will never see it. The usual record is a <span class="term">tombstone</span>: an entry that says “document 17 was deleted at this time”. It hides the document from search at once, stops a late-running job from writing the old version back, and lets every copy of the index learn about the deletion. The actual removal can follow later. Also reconcile now and then: compare the full list of identifiers in the source with the full list in the index.</p>
+  <p>One guard is worth adding on the first day. If a run wants to delete an unusually large share of the index, stop and call a person. A connector that lost its password often looks exactly like an empty source.</p>
+  <h3>When the embedding model changes</h3>
+  <p>Vectors from two different embedding models live in unrelated spaces, so distances between them mean nothing (week 37). You cannot upgrade a few documents at a time inside one index. Build a second index next to the first, embed everything into it, send each update to both, compare retrieval metrics on your test questions, and then switch reads over in one step. Keep the old index for a while, so that switching back is as quick. Store the model’s name with every vector; it makes accidental mixing detectable.</p>
+</section>
+
+<section id="freshness">
+  <h2>Freshness: how old can an answer be?</h2>
+  <p>Between two sync runs, the world moves and the index does not. The <span class="term">lag</span> of a change is the time from when it happened to when searches can see it. If runs start every \(T\) hours and each needs \(p\) hours to finish, a change made right after a run starts waits for the whole interval. Changes land at random moments, so the lag is spread evenly between \(p\) and \(p + T\), with an average of \(p + T/2\).</p>
+  <p>Users feel something slightly different: the chance that the document they are asking about is out of date right now. If a document changes at random moments with an average rate of \(\lambda\) changes per hour, that chance is</p>
+  <div class="math-block">\[ P(\text{stale}) \;=\; 1 - e^{-\lambda p}\,\frac{1 - e^{-\lambda T}}{\lambda T} \]</div>
+  <p>Where does this come from? At a random moment, the copy in the index is \(a\) hours old, with \(a\) somewhere between \(p\) and \(p+T\). The document is still correct if nothing happened in those \(a\) hours, which has probability \(e^{-\lambda a}\). Averaging that over all ages \(a\) gives the fraction above, and one minus it is the chance of being stale. For a document that changes once a day with a nightly run and no processing time, \(\lambda T = 1\) and the answer is \(1 - (1 - e^{-1}) \approx 0.37\). With an hourly run it is about 0.02.</p>
+
+  <figure class="viz" id="v-stale">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Changes, sync runs and stale time.</strong> The top strip follows one document for three days: amber dots are edits, blue lines are the moments a new copy goes live, and rose bands are periods when searches return an old version. Below is the spread of lags over 4,000 simulated edits. The simulated share of stale time is printed next to the formula. Edits arrive at random; all rates are example values.</figcaption>
+  </figure>
+
+  <p>Set the interval to 24 hours, then to 1 hour, and watch the rose bands. Then raise the processing time to 4 hours while syncing every hour: running the job more often no longer helps, because the job itself is the delay. Freshness is a per-source decision. A price list deserves updates pushed at the moment of the edit. An archive can wait for the weekend. In both cases, show the date of the source next to the answer, so that the reader can judge.</p>
+</section>
+
+<section id="access">
+  <h2>Access control belongs in retrieval</h2>
+  <p>Harbor’s staff index contains salary bands next to holiday calendars. The rule is easy to state: a person may receive an answer based only on documents they are allowed to open. There are three places to enforce it, and only one works.</p>
+  <ul>
+    <li><strong>Ask the model to withhold.</strong> Retrieve everything and write “do not reveal confidential documents to people without access” in the prompt. After week 45 you know what this is worth. Once the text is in the context, assume the user can get it out.</li>
+    <li><strong>Filter after the search.</strong> Take the top \(k\) results, then drop the forbidden ones. Nothing forbidden reaches the model, but results go missing. If the five best matches are all forbidden, the user gets nothing, even though the sixth was allowed and useful. The gap itself can reveal that something exists.</li>
+    <li><strong>Filter before (or during) the search.</strong> Search only among the documents this person may read. They get the best \(k\) of what is theirs, and forbidden documents leave no trace.</li>
+  </ul>
+
+  <figure class="viz" id="v-access">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Who gets which documents.</strong> Ten documents are ranked for the question by cosine similarity of their word counts, computed in the page. Green rows reach the model. Rose rows are forbidden to this person and reached the model anyway. Change the person, the question, the number of results and the place where the filter sits.</figcaption>
+  </figure>
+
+  <p>Choose Ben, the engineer, asking about the salary review with three results. With no filter, the salary bands and a candidate’s review go into the prompt. With the filter after the search, he loses two of his three results. With the filter before, he gets three documents, all of them his to read.</p>
+  <p>Details decide whether this is real security. The person’s identity must come from the login session, never from the text of the chat. The rights stored in the index are copies, so they have a lag just like the text; for sensitive sources, check the source system again before showing a result. And answers in a cache (week 42) must be stored per set of rights, or one person’s answer will be served to another.</p>
+  <h3>Many customers in one system</h3>
+  <p>A <span class="term">tenant</span> is a customer organization whose data must never mix with another’s. The options run from strong separation to low cost: a separate index per tenant, a separate partition inside a shared index, or a tenant field on every chunk with a mandatory filter. If you choose the last, put the filter in one place in the code that no query can bypass, and write a test that tries. The notebook has one.</p>
+  <h3>When the index no longer fits on one machine</h3>
+  <p>Splitting the index into parts that are searched in parallel is called <span class="term">sharding</span>; each part returns its best \(k\), and the results are merged. Keeping several copies of the same part is <span class="term">replication</span>, which serves more questions per second and survives the loss of a machine. Filters interact with approximate search from week 37: a graph index that walks toward the nearest vectors may find very few allowed ones when a filter keeps only one percent of the data. Good systems switch to an exact scan of the small allowed set in that case. Test recall <em>with</em> your real filters on.</p>
+</section>
+
+<section id="workflow">
+  <h2>Workflows and agents</h2>
+  <p>A <span class="term">workflow</span> is a sequence of steps fixed by your code, some of which call a model. An agent lets the model choose the next step. Week 39 showed the price of that freedom: if each step works with probability 0.95, ten steps in a row work with probability \(0.95^{10} \approx 0.60\). In production there is a second price. When the path differs on every run, it is harder to test, to explain and to repair.</p>
+  <p>So start with this question: <strong>could a competent person write down the steps in advance?</strong> For Harbor’s replacement parcel the answer is yes. The steps are always the same five. The model is useful inside some of them (reading a messy message, drafting the email) and has no reason to decide their order. Finding out why a parcel vanished, on the other hand, depends on what each search turns up. That is agent territory.</p>
+  <table>
+    <thead><tr><th>Question</th><th>Workflow</th><th>Agent</th></tr></thead>
+    <tbody>
+      <tr><td>Who picks the next step?</td><td>Your code</td><td>The model</td></tr>
+      <tr><td>Are two runs alike?</td><td>Same path, different wording</td><td>Paths differ</td></tr>
+      <tr><td>Cost per run</td><td>Known in advance</td><td>Varies; needs a cap</td></tr>
+      <tr><td>Testing</td><td>Test each step and each branch</td><td>Measure success rates over many tasks</td></tr>
+      <tr><td>Good for</td><td>Known procedures, side effects</td><td>Open questions, exploration, reading</td></tr>
+    </tbody>
+  </table>
+  <p>The two combine well: a workflow on the outside, with an agent boxed into one step that only reads and returns a proposal. Write the outer part as an explicit <span class="term">state machine</span>: a list of named states (looked up, reserved, charged, booked, emailed) and the allowed moves between them. Then at any time you can say where a run is, and the model cannot invent a state.</p>
+</section>
+
+<section id="recovery">
+  <h2>Retries, checkpoints and not charging twice</h2>
+  <p>Calls fail. A network drops, a service is busy, a process is restarted in the middle of a run. The first tools are familiar from week 42. A <span class="term">timeout</span> gives up on a call after a set time, so that one stuck service does not freeze everything. A <span class="term">retry</span> tries again, with a growing and slightly random pause so that a struggling service is not flooded. Retry only errors that may go away (busy, timed out). An error such as “no such order” will be the same next time.</p>
+  <p>Now the hard part. Harbor asks the payment service to charge 12 dollars, and the call times out. Did the charge happen? You cannot know: the request may have been lost on the way there, or only the reply on the way back. If you do not retry, the fee may be unpaid. If you retry, the customer may pay twice.</p>
+  <p>The answer is an <span class="term">idempotency key</span>. An operation is idempotent when doing it twice has the same effect as doing it once. You attach a unique key to the request, made from the run and the step (“run 81, charge”), and send the <em>same</em> key on every retry. The receiving service remembers the keys it has handled. When it sees one again, it returns the earlier result and does nothing else.</p>
+  <p>The second tool is a <span class="term">checkpoint</span>: after each step, save its result to durable storage. When a process dies, a new one reads the saved results and continues from the first step that has none. Systems built this way are said to offer <span class="term">durable execution</span>. Step through a crash below.</p>
+
+  <figure class="viz" id="v-crash">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One replacement order, one crash, three ways to recover.</strong> The run dies at the step you choose, right after the step’s effect happened and either before or after its result was saved. Press Next to see the crash, the second run and the final count of real-world effects. The table at the bottom is computed by running the recovery rule you select.</figcaption>
+  </figure>
+
+  <p>Crash at “Charge” before saving, and compare the three recoveries. Restarting from the top reserves twice and charges twice. Checkpoints alone still charge twice: the charge happened, but the note saying so was never written. Only checkpoints <em>and</em> keys give one of everything. Then move the crash to after saving, and checkpoints alone are enough. The gap between “it happened” and “we wrote down that it happened” is small, and it is never zero. Keys are for that gap.</p>
+<pre><code class="language-python">def run_workflow(run_id, steps, journal):
+    results = journal.load(run_id)                    # what earlier attempts finished
+    for name, step in steps:
+        if name in results:
+            continue                                  # done before: use the saved result
+        key = f"{run_id}:{name}"                      # the same on every attempt
+        results[name] = with_retries(lambda: step(results, idempotency_key=key))
+        journal.save(run_id, name, results[name])     # checkpoint
+    return results</code></pre>
+  <p>Some failures are permanent. If no courier can be booked, the customer has already paid. The plan for that is <span class="term">compensation</span>: for each step with an effect, define the action that undoes it (refund, release the item), and run those in reverse order. Design it in advance; it is no time to improvise when half a process has failed.</p>
+  <p>Model calls need checkpoints for one more reason. A model may answer differently the second time (week 22). If a resumed run asked again, it could take a different path from the one whose effects already exist. Save the model’s answer, and reuse it.</p>
+</section>
+
+<section id="human">
+  <h2>People in the loop</h2>
+  <p>Some steps should wait for a person. In a durable workflow this is an ordinary state: “waiting for approval”. The run saves its state and stops using any resources. Hours later the decision arrives as an event, and the run continues. Three design questions deserve a written answer:</p>
+  <ul>
+    <li><strong>Which cases?</strong> Choose by consequence and by confidence: anything irreversible above an agreed amount, anything the system is unsure about, and a small random sample of the rest, so that you keep measuring the ones nobody looks at.</li>
+    <li><strong>What does the person see?</strong> The exact action, the evidence behind it, and buttons to approve, edit or refuse. If the person has to reconstruct the case from scratch, they will start approving without reading.</li>
+    <li><strong>What if nobody answers?</strong> Approvals need a deadline and a safe default. For a refund, that is to hand it to someone else, not to proceed.</li>
+  </ul>
+  <p><span class="term">Escalation</span> is the same idea from the other side: the system recognizes that it cannot finish, and passes the case on together with what it has learned so far. Track the share of cases escalated. A rate near zero is as suspicious as a rate near one.</p>
+</section>
+
+<section id="budgets">
+  <h2>Measuring agents, and stopping them</h2>
+  <p>For the parts that are agents, a single accuracy number is not enough. Measure at least three things over a fixed set of tasks: the <strong>success rate</strong> (check the final state of the world, for example whether the right order was replaced, and not the agent’s claim that it was), the <strong>number of steps</strong>, and the <strong>cost</strong>. Then combine them:</p>
+  <div class="math-block">\[ \text{cost per success} \;=\; \frac{\text{total spend on all tasks}}{\text{number of tasks that succeeded}} \]</div>
+  <p>Failures are in the numerator and not in the denominator, so an agent that wanders for forty steps before failing makes every success more expensive. The spend grows faster than the number of steps, too. Each step sends the whole history again (week 39), so step 20 costs far more than step 2, and the total grows roughly with the square of the length.</p>
+  <p>Some tasks cannot be done with the tools at hand, and the agent does not know which. A <span class="term">budget</span> decides for it: a cap on steps, on money and on time, enforced by the loop and not by the prompt. The figure simulates 2,000 tasks so that you can pick the cap from data.</p>
+
+  <figure class="viz" id="v-budget">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Where to stop.</strong> Each simulated task needs 3 to 10 useful steps, and each step is useful with the probability you set. A share of tasks cannot be solved at all. A step costs its input tokens (2,000 plus everything added so far, on average 700 per step) at 3 dollars per million and 300 output tokens at 15 dollars per million: example prices. The green curve is the success rate for every step cap, the amber curve the average spend per task.</figcaption>
+  </figure>
+
+  <p>Move the step cap from 5 to 40. The green curve climbs and then goes flat: after a point, tasks that were going to succeed have done so. The amber curve keeps rising, because what remains is mostly tasks that will never succeed. Set the cap where the green curve bends. Then raise the share of unsolvable tasks and look at the spend that buys nothing. When a cap is reached, do not end with an error message. Save the state, summarize what was tried, and escalate.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The index is up to date because the job succeeded.”</strong> A job can succeed and read nothing. Watch the age of the newest document and the count per source, not only the exit status.</li>
+    <li><strong>“Filtering after the search is safe, so it is good enough.”</strong> It keeps forbidden text out of the prompt if it runs before the model call, but it returns too few results to people with narrow rights and can hint that something was removed.</li>
+    <li><strong>“Retrying makes a system reliable.”</strong> Retrying a call with side effects and no idempotency key can turn a hidden success into a double charge.</li>
+    <li><strong>“Checkpoints prevent duplicates.”</strong> They prevent repeating steps that were recorded. A crash between the effect and the record still causes a repeat, unless the receiver recognizes the key.</li>
+    <li><strong>“An agent is the advanced version of a workflow.”</strong> It is a different trade: flexibility in exchange for predictability. If the steps are known, the workflow is the better design.</li>
+    <li><strong>“The step limit can go in the prompt.”</strong> The model does not count reliably and can be talked out of it. The loop that calls the model must count.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Long tasks are where current agents fail, and the study of them is young. Good questions include how errors compound when steps are not independent, how an agent can tell early that a task is hopeless (which would beat any fixed cap), and how to search vectors under strict filters without losing recall. Benchmarks that check the final state of an environment give much firmer evidence than ones that grade transcripts.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Almost everything this week is ordinary distributed-systems practice that predates language models: hashes, tombstones, keys, journals, caps. That is good news. It means you can use mature workflow and database tools and spend your own effort on the parts that are new. Before launch, run two drills: kill a worker in the middle of a run, and search as a user with no rights.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>An index is kept by a pipeline: content hashes find what changed, tombstones record what disappeared, and a new embedding model means a second index.</li>
+    <li>Lag is spread between the processing time and that time plus the sync interval; choose the interval per source from how fast it changes.</li>
+    <li>Access rights are enforced before or during the search, using the identity from the login, never by asking the model.</li>
+    <li>Known steps belong in a workflow; use an agent where the path depends on what is found.</li>
+    <li>Checkpoints let a run resume, and idempotency keys make the unavoidable repeat harmless.</li>
+    <li>Judge agents by success, steps and cost per success, and let the loop enforce the budget.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ------------------------------------------------ figure: staleness */
+  (function () {
+    var IV = [0.25, 0.5, 1, 2, 4, 8, 12, 24], sim = null;
+    function hrs(h) { return h < 1 ? Math.round(h * 60) + ' min' : (h % 1 ? h.toFixed(1) : h) + ' h'; }
+    function compute(st) {
+      var T = IV[st.iv], p = st.proc, lam = st.rate / 24, r = VZ.rng(5), t = 0, ed = [], lags = [];
+      for (var i = 0; i < 4000; i++) { t += -Math.log(1 - r()) / lam; ed.push(t); }
+      ed.forEach(function (e) { lags.push(Math.ceil(e / T) * T + p - e); });
+      /* after the first edit in the interval that starts at kT, searches are wrong until the next copy, taken at (k+1)T, goes live */
+      var bands = [], horizon = t, j = 0;
+      while (j < ed.length) {
+        var k = Math.floor(ed[j] / T);
+        if (ed[j] < 72) bands.push([ed[j], (k + 1) * T + p]);
+        while (j < ed.length && Math.floor(ed[j] / T) === k) j++;
+      }
+      /* measure the stale share directly on random moments, using the same rule */
+      var bad = 0, M = 6000, q = VZ.rng(9), sorted = ed;
+      for (i = 0; i < M; i++) {
+        var now = 50 + q() * (horizon - 100), snap = Math.floor((now - p) / T) * T, lo = 0, hi = sorted.length;
+        while (lo < hi) { var m = (lo + hi) >> 1; if (sorted[m] > snap) hi = m; else lo = m + 1; }
+        if (lo < sorted.length && sorted[lo] <= now) bad++;
+      }
+      var bins = [], nb = 24, top = p + T; for (i = 0; i < nb; i++) bins.push(0);
+      lags.forEach(function (l) { bins[Math.min(nb - 1, Math.floor(l / top * nb))]++; });
+      var x = lam * T, f = 1 - Math.exp(-lam * p) * (1 - Math.exp(-x)) / x;
+      sim = { T: T, p: p, ed: ed.filter(function (e) { return e < 72; }), bands: bands, bins: bins, top: top, mean: VZ.mean(lags), max: VZ.max(lags), share: bad / M, formula: f };
+    }
+    VZ.stage('#v-stale', {
+      height: function (w) { return w < 620 ? 470 : 420; },
+      controls: [
+        { type: 'slider', key: 'iv', label: 'Sync every', min: 0, max: 7, step: 1, value: 7, fmt: function (v) { return hrs(IV[Math.round(v)]); } },
+        { type: 'slider', key: 'proc', label: 'Processing time', min: 0, max: 4, step: 0.25, value: 0.5, fmt: function (v) { return hrs(v); } },
+        { type: 'slider', key: 'rate', label: 'Edits per day', min: 0.2, max: 6, step: 0.2, value: 1, fmt: function (v) { return v.toFixed(1); } }
+      ],
+      init: compute,
+      onChange: function (key, v, st) { st.iv = Math.round(st.iv); compute(st); },
+      draw: function (ctx, s) {
+        var narrow = s.w < 620, x0 = 16, w = s.w - 32, X = function (h) { return x0 + h / 72 * w; }, y = 40, h = 54;
+        VZ.legend(ctx, [{ label: 'edit', color: C.amber }, { label: 'new copy live', color: C.blue }, { label: 'stale', color: C.rose }], x0, 18);
+        VZ.rrect(ctx, x0, y, w, h, 6, { fill: C.panel });
+        ctx.save(); ctx.beginPath(); ctx.rect(x0, y - 2, w, h + 4); ctx.clip();
+        sim.bands.forEach(function (b) { VZ.rrect(ctx, X(b[0]), y, Math.max(1.5, X(b[1]) - X(b[0])), h, 0, { fill: VZ.mix(C.panel, C.rose, 0.55) }); });
+        for (var t = sim.p; t < 72; t += sim.T) VZ.line(ctx, X(t), y, X(t), y + h, { color: C.blue, width: sim.T < 1 ? 0.7 : 1.5, alpha: sim.T < 1 ? 0.5 : 0.9 });
+        sim.ed.forEach(function (e) { VZ.circle(ctx, X(e), y + h / 2, 5, { fill: C.amber }); });
+        ctx.restore();
+        [0, 24, 48, 72].forEach(function (d) { VZ.text(ctx, d === 0 ? 'day 0' : 'day ' + d / 24, X(d), y + h + 13, { size: 11, color: C.dim, align: d === 0 ? 'left' : d === 72 ? 'right' : 'center' }); });
+        var by = y + h + 34, bh = s.h - by - (narrow ? 96 : 62);
+        VZ.text(ctx, 'How long edits wait before searches see them', x0, by, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, { x: 0, y: by + 12, w: s.w - 6, h: bh }, { xmin: 0, xmax: sim.top, ymin: 0, ymax: VZ.max(sim.bins) * 1.1, xlabel: 'lag in hours', yticks: [] });
+        var bw = P.w / sim.bins.length;
+        sim.bins.forEach(function (n, i) { var yy = P.Y(n); if (n) VZ.rrect(ctx, P.x + i * bw + 1, yy, bw - 2, P.y + P.h - yy, 2, { fill: C.blue }); });
+        var ry = s.h - (narrow ? 74 : 38), a = 'Average lag ' + sim.mean.toFixed(2) + ' h, longest ' + sim.max.toFixed(2) + ' h', b = 'Stale: ' + (sim.share * 100).toFixed(1) + '% of the time (simulated)', c = 'formula: ' + (sim.formula * 100).toFixed(1) + '%';
+        VZ.text(ctx, a, x0, ry, { size: 13 });
+        if (narrow) { VZ.text(ctx, b, x0, ry + 22, { size: 13, color: C.rose, weight: 600 }); VZ.text(ctx, c, x0, ry + 44, { size: 13, color: C.dim }); }
+        else VZ.text(ctx, b + ',  ' + c, x0, ry + 21, { size: 13, color: C.rose, weight: 600 });
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure: access control */
+  (function () {
+    var DOCS = [
+      ['salary bands review', 'hr'], ['salary review calendar', 'staff'], ['salary review for a candidate', 'hr'], ['tracker outage review', 'eng'], ['expense review rules', 'staff'],
+      ['team change plan before review', 'board'], ['salary dates and pay days', 'staff'], ['tracker release plan', 'eng'], ['courier outage plan', 'staff'], ['holiday calendar', 'staff']];
+    var WHO = { ana: { n: 'Ana', g: ['staff', 'hr'] }, ben: { n: 'Ben', g: ['staff', 'eng'] }, cleo: { n: 'Cleo', g: ['staff', 'board', 'hr', 'eng'] } };
+    var QS = { salary: 'salary review', outage: 'tracker outage', plan: 'plan review' };
+    function counts(t) { var o = {}; t.split(' ').forEach(function (w) { o[w] = (o[w] || 0) + 1; }); return o; }
+    function cos(a, b) { var A = counts(a), B = counts(b), d = 0, na = 0, nb = 0, k; for (k in A) { na += A[k] * A[k]; if (B[k]) d += A[k] * B[k]; } for (k in B) nb += B[k] * B[k]; return d / Math.sqrt(na * nb); }
+    VZ.stage('#v-access', {
+      height: function (w) { return w < 620 ? 520 : 450; },
+      controls: [
+        { type: 'seg', key: 'who', label: 'Person', options: [['ana', 'Ana (HR)'], ['ben', 'Ben (engineer)'], ['cleo', 'Cleo (director)']], value: 'ben' },
+        { type: 'select', key: 'q', label: 'Question', options: [['salary', 'salary review'], ['outage', 'tracker outage'], ['plan', 'plan review']] },
+        { type: 'seg', key: 'mode', label: 'Filter', options: [['none', 'None (ask the model)'], ['after', 'After the search'], ['before', 'Before the search']] },
+        { type: 'slider', key: 'k', label: 'Results k', min: 1, max: 5, step: 1, value: 3 }
+      ],
+      draw: function (ctx, s, st) {
+        var g = WHO[st.who].g, narrow = s.w < 620;
+        var R = DOCS.map(function (d, i) { return { t: d[0], g: d[1], ok: g.indexOf(d[1]) >= 0, sc: cos(QS[st.q], d[0]), i: i }; }).sort(function (a, b) { return b.sc - a.sc || a.i - b.i; });
+        var taken = 0, leak = 0, sent = 0, dropped = 0;
+        R.forEach(function (d) {
+          d.st = '';
+          if (st.mode === 'before' && !d.ok) { d.st = 'not searched'; return; }
+          if (taken < st.k && d.sc > 0) { taken++; if (d.ok) { d.st = 'sent'; sent++; } else if (st.mode === 'none') { d.st = 'leaked'; leak++; } else { d.st = 'dropped'; dropped++; } }
+        });
+        VZ.text(ctx, WHO[st.who].n + ' may read: ' + g.join(', '), 14, 18, { size: 13, weight: 600, color: C.blue });
+        var top = 36, rh = (s.h - top - 66) / R.length, gx = narrow ? s.w - 128 : s.w * 0.5, sx = gx + (narrow ? 46 : 66), bw = narrow ? 0 : s.w - sx - 176;
+        R.forEach(function (d, i) {
+          var y = top + i * rh, cy = y + rh / 2, col = d.st === 'sent' ? C.green : d.st === 'leaked' ? C.rose : d.st === 'dropped' ? C.amber : C.faint, live = d.st === 'sent' || d.st === 'leaked' || d.st === 'dropped';
+          VZ.rrect(ctx, 8, y + 1.5, s.w - 16, rh - 3, 6, { fill: live ? VZ.mix(C.panel, col, 0.2) : C.bg, stroke: live ? col : C.grid, width: live ? 1.5 : 1, dash: d.st === 'dropped' ? [4, 3] : null });
+          VZ.text(ctx, d.t, 18, cy, { size: narrow ? 11.5 : 13, color: d.st === 'not searched' ? C.faint : C.ink });
+          VZ.text(ctx, d.g, gx, cy, { size: 11.5, color: d.ok ? C.blue : C.rose, mono: true });
+          if (bw > 30) { VZ.rrect(ctx, sx, cy - 5, bw, 10, 3, { fill: C.panel }); if (d.sc > 0) VZ.rrect(ctx, sx, cy - 5, bw * d.sc, 10, 3, { fill: C.amber }); }
+          VZ.text(ctx, d.sc.toFixed(2), narrow ? sx : sx + bw + 8, cy, { size: 11.5, color: C.dim, mono: true });
+          if (!narrow) VZ.text(ctx, d.st, s.w - 18, cy, { size: 12, color: col, align: 'right', weight: 600 });
+        });
+        var y0 = s.h - 48, m, col2 = C.green;
+        if (leak) { m = leak + ' forbidden document' + (leak > 1 ? 's' : '') + ' reached the prompt. Only the model’s good behavior protects ' + (leak > 1 ? 'them.' : 'it.'); col2 = C.rose; }
+        else if (dropped) { m = 'Safe, but only ' + sent + ' of ' + st.k + ' results left: ' + dropped + (dropped > 1 ? ' were' : ' was') + ' dropped after the search.'; col2 = C.amber; }
+        else m = sent + ' of ' + st.k + ' results reach the model, all of them readable by ' + WHO[st.who].n + (sent < st.k ? '. No other document matches.' : '.');
+        VZ.wrap(ctx, m, 14, y0, s.w - 28, { size: narrow ? 12.5 : 13.5, color: col2, weight: 600 });
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure: crash and recovery */
+  (function () {
+    var N = ['Look up', 'Reserve', 'Charge', 'Book', 'Email'], EFFECT = ['none', 'items reserved', 'charges of $12', 'couriers booked', 'emails sent'];
+    function sim(st) {
+      var c = st.at, first = [], second = [], saved = [], seen = {}, count = [0, 0, 0, 0, 0], i;
+      function effect(i) { if (st.rec === 'keys' && seen[i]) return 'dup'; seen[i] = true; count[i]++; return 'did'; }
+      for (i = 0; i < 5; i++) {
+        if (i > c) { first.push('never'); continue; }
+        effect(i); first.push(i === c ? 'crash' : 'did');
+        if (st.rec !== 'restart' && (i < c || st.when === 'after')) saved[i] = true;
+      }
+      var afterFirst = count.slice();
+      for (i = 0; i < 5; i++) second.push(saved[i] ? 'skip' : (count[i] ? (effect(i) === 'dup' ? 'dup' : 'again') : effect(i)));
+      return { first: first, second: second, saved: saved, c1: afterFirst, c2: count };
+    }
+    var LAB = { did: 'done', crash: 'done, crash', never: '', skip: 'skipped', dup: 'key known', again: 'REPEATED' }, SL = { crash: 'crash', skip: 'skip', dup: 'key', again: 'AGAIN' };
+    VZ.stage('#v-crash', {
+      height: function (w) { return w < 620 ? 470 : 420; },
+      state: { step: 0, at: 2 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The first run works through its steps. Each effect in the outside world really happens.',
+          'The process dies. What survives is what was saved to durable storage, shown as check marks in the “saved” row.',
+          'A new process picks the run up and applies the recovery rule. Look for repeated steps.',
+          'Count the effects in the real world. Every count should be exactly one.'] },
+        { type: 'seg', key: 'at', label: 'Crash at', options: [[1, 'Reserve'], [2, 'Charge'], [3, 'Book'], [4, 'Email']], value: 2 },
+        { type: 'seg', key: 'when', label: 'Crash happens', options: [['before', 'before saving'], ['after', 'after saving']] },
+        { type: 'seg', key: 'rec', label: 'Recovery', options: [['restart', 'Restart from top'], ['check', 'Checkpoints'], ['keys', 'Checkpoints + keys']] }
+      ],
+      draw: function (ctx, s, st) {
+        var r = sim(st), narrow = s.w < 620, lw = narrow ? 50 : 100, cw = (s.w - lw - 14) / 5, X = function (i) { return lw + i * cw + cw / 2; }, k = VZ.prog(s.stepT, 0.5);
+        var rh = 62, y1 = 62, y2 = y1 + 58, y3 = y2 + 46;
+        function fade(show, now) { return show ? (now ? 0.2 + 0.8 * k : 1) : 0.1; }
+        N.forEach(function (n, i) { VZ.text(ctx, n, X(i), 20, { size: narrow ? 11.5 : 13.5, weight: 700, align: 'center' }); });
+        function lane(y, name, list, a) {
+          ctx.save(); ctx.globalAlpha = a;
+          VZ.text(ctx, name, 10, y, { size: narrow ? 11 : 13, color: C.dim, weight: 600 });
+          list.forEach(function (v, i) {
+            if (i < 4 && v !== 'never' && list[i + 1] !== 'never') VZ.line(ctx, X(i) + 13, y, X(i + 1) - 13, y, { color: C.axis, width: 2 });
+            var col = v === 'did' ? C.green : v === 'crash' ? C.rose : v === 'again' ? C.rose : v === 'dup' ? C.amber : v === 'skip' ? C.blue : C.axis;
+            VZ.circle(ctx, X(i), y, 11, { fill: v === 'never' || v === 'skip' ? C.bg : col, stroke: col, width: 2 });
+            if (v === 'crash') { VZ.line(ctx, X(i) - 5, y - 5, X(i) + 5, y + 5, { color: C.bg, width: 2.5 }); VZ.line(ctx, X(i) - 5, y + 5, X(i) + 5, y - 5, { color: C.bg, width: 2.5 }); }
+            VZ.text(ctx, narrow && SL[v] ? SL[v] : LAB[v], X(i), y + 22, { size: 11.5, color: col, align: 'center', weight: v === 'again' ? 700 : 500 });
+          });
+          ctx.restore();
+        }
+        lane(y1, 'Run 1', r.first, 1);
+        ctx.save(); ctx.globalAlpha = fade(st.step >= 1, st.step === 1);
+        VZ.text(ctx, 'Saved', 10, y2, { size: narrow ? 11 : 13, color: C.dim, weight: 600 });
+        N.forEach(function (_, i) { VZ.rrect(ctx, X(i) - cw * 0.36, y2 - 10, cw * 0.72, 20, 5, { fill: C.panel }); VZ.text(ctx, r.saved[i] ? '✓' : '–', X(i), y2, { size: 13, align: 'center', color: r.saved[i] ? C.green : C.faint, weight: 700 }); });
+        ctx.restore();
+        lane(y3 + 6, 'Run 2', r.second, fade(st.step >= 2, st.step === 2));
+        var ty = y3 + 56, th = (s.h - ty - 34) / 4, cnt = st.step >= 2 ? r.c2 : r.c1;
+        VZ.line(ctx, 10, ty - 10, s.w - 10, ty - 10, { color: C.grid });
+        for (var i = 1; i < 5; i++) {
+          var y = ty + (i - 1) * th + th / 2, v = cnt[i], bad = v > 1;
+          VZ.text(ctx, EFFECT[i], 14, y, { size: 13, color: bad ? C.rose : C.ink });
+          for (var q = 0; q < v; q++) VZ.rrect(ctx, (narrow ? 150 : 200) + q * 40, y - 8, 32, 16, 5, { fill: q ? C.rose : C.green });
+          VZ.text(ctx, String(v), s.w - 18, y, { size: 16, weight: 700, mono: true, align: 'right', color: bad ? C.rose : v ? C.green : C.faint });
+        }
+        if (st.step === 3) {
+          var extra = r.c2.slice(1).reduce(function (a, v) { return a + v - 1; }, 0);
+          VZ.text(ctx, extra ? extra + ' effect' + (extra > 1 ? 's' : '') + ' happened twice.' : 'Exactly one of each.', 14, s.h - 14, { size: 13.5, weight: 700, color: extra ? C.rose : C.green });
+        }
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure: budget guard */
+  (function () {
+    var MAXS = 40, NT = 2000, D = null, tasks = [];
+    function simulate(st) {
+      var r = VZ.rng(21), i, j; tasks = [];
+      for (i = 0; i < NT; i++) {
+        var hopeless = r() < st.hard, need = 3 + r.int(8), done = 0, fin = Infinity, ctxTok = 2000, cum = 0, cost = [];
+        for (j = 1; j <= MAXS; j++) {
+          cum += ctxTok * 3e-6 + 300 * 15e-6; cost.push(cum); ctxTok += -Math.log(1 - r()) * 700;
+          if (r() < st.q) done++;
+          if (!hopeless && done >= need && fin === Infinity) fin = j;
+        }
+        tasks.push({ fin: fin, cost: cost });
+      }
+      summarize(st);
+    }
+    function summarize(st) {
+      tasks.forEach(function (t) { t.afford = 1; while (t.afford < MAXS && t.cost[t.afford] <= st.money) t.afford++; });   /* a further step starts only if it fits the money cap */
+      var succ = [], spend = [], waste = [];
+      for (var cap = 1; cap <= MAXS; cap++) {
+        var ok = 0, tot = 0, w = 0;
+        tasks.forEach(function (t) {
+          var k = Math.min(cap, t.fin, t.afford), c = t.cost[k - 1]; tot += c; if (t.fin <= k) ok++; else w += c;
+        });
+        succ.push(ok / NT); spend.push(tot / NT); waste.push(tot ? w / tot : 0);
+      }
+      D = { succ: succ, spend: spend, waste: waste };
+    }
+    VZ.stage('#v-budget', {
+      height: function (w) { return w < 620 ? 460 : 420; },
+      controls: [
+        { type: 'slider', key: 'cap', label: 'Step cap', min: 1, max: MAXS, step: 1, value: 12 },
+        { type: 'slider', key: 'money', label: 'Cost cap per task', min: 0.05, max: 2.5, step: 0.05, value: 2.5, fmt: function (v) { return '$' + v.toFixed(2); } },
+        { type: 'slider', key: 'q', label: 'Chance a step is useful', min: 0.3, max: 1, step: 0.05, value: 0.7, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'hard', label: 'Unsolvable tasks', min: 0, max: 0.6, step: 0.05, value: 0.2, fmt: function (v) { return Math.round(v * 100) + '%'; } }
+      ],
+      init: simulate,
+      onChange: function (key, v, st) { st.cap = Math.round(st.cap); if (key === 'money') summarize(st); else if (key !== 'cap') simulate(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, i = st.cap - 1, xs = VZ.range(MAXS).map(function (v) { return v + 1; }), top = Math.max(0.5, Math.ceil(VZ.max(D.spend) * 4) / 4);
+        VZ.legend(ctx, [{ label: 'success rate', color: C.green }, { label: 'spend per task (0 to $' + top.toFixed(2) + ')', color: C.amber }], 14, 16);
+        var P = VZ.plot(ctx, { x: 0, y: 30, w: s.w - 6, h: s.h - (narrow ? 150 : 110) }, { xmin: 1, xmax: MAXS, ymin: 0, ymax: 1, xticks: [1, 10, 20, 30, 40], xlabel: 'step cap', yticks: [0, 0.25, 0.5, 0.75, 1], yfmt: function (v) { return Math.round(v * 100) + '%'; } });
+        VZ.curve(ctx, P, xs, D.succ, { color: C.green }); VZ.curve(ctx, P, xs, D.spend.map(function (v) { return v / top; }), { color: C.amber });
+        VZ.line(ctx, P.X(st.cap), P.y, P.X(st.cap), P.y + P.h, { color: C.ink, width: 1.5, dash: [5, 4] });
+        VZ.circle(ctx, P.X(st.cap), P.Y(D.succ[i]), 5, { fill: C.green }); VZ.circle(ctx, P.X(st.cap), P.Y(D.spend[i] / top), 5, { fill: C.amber });
+        var cells = [['success', (D.succ[i] * 100).toFixed(1) + '%', C.green], ['spend per task', '$' + D.spend[i].toFixed(3), C.amber], ['cost per success', D.succ[i] ? '$' + (D.spend[i] / D.succ[i]).toFixed(3) : 'none yet', C.ink], ['spent on failures', (D.waste[i] * 100).toFixed(0) + '%', C.rose]];
+        var cols = narrow ? 2 : 4, y0 = s.h - (narrow ? 110 : 66), cw = (s.w - 20) / cols;
+        cells.forEach(function (c, j) {
+          var x = 10 + (j % cols) * cw, y = y0 + Math.floor(j / cols) * 52;
+          VZ.rrect(ctx, x + 3, y, cw - 6, 47, 7, { fill: C.panel });
+          VZ.text(ctx, c[0], x + 13, y + 14, { size: 11.5, color: C.dim }); VZ.text(ctx, c[1], x + 13, y + 32, { size: 15, weight: 700, color: c[2], mono: true });
+        });
+      }
+    });
+  })();
+
+  TBT.quiz('#quiz', [
+    { q: 'An employee moves from HR to sales. The salary documents did not change. Your pipeline hashes only the text of each document, and rights are stored per document as a list of names. What happens?',
+      options: ['The hash changes because the person changed', 'The index is rebuilt from scratch', 'The document becomes a tombstone', 'Nothing is updated, and the employee can still retrieve salary documents'],
+      answer: 3, why: 'The text has the same fingerprint, so the pipeline sees no work to do, and the old copy of the rights stays in place. Include the access rights in the hash. See “Do only the work that changed”.' },
+    { q: 'A sync job starts every 6 hours and takes 1 hour to publish. What is the average time before an edit is searchable, and the longest?',
+      options: ['4 hours on average, 7 at most', '3 hours on average, 6 at most', '6 hours on average, 7 at most', '1 hour on average, 6 at most'],
+      answer: 0, why: 'Lag is spread evenly between \\(p = 1\\) and \\(p + T = 7\\), so the average is \\(1 + 6/2 = 4\\) hours. See “Freshness: how old can an answer be?”.' },
+    { q: 'A user may read 2 percent of the documents. You retrieve the top 10 and then drop what they may not see. What is the typical symptom?',
+      options: ['Forbidden text appears in their answers', 'Searches become much slower', 'They often get few or no results, although relevant documents they may read exist', 'They see results from another tenant'],
+      answer: 2, why: 'Most of the top 10 are forbidden and get dropped, and nothing replaces them. Searching only within the allowed set returns the best 10 of what is theirs. See “Access control belongs in retrieval”.' },
+    { q: 'A workflow saves a checkpoint after every step and uses no idempotency keys. The process dies right after a charge goes through but before the checkpoint is written. What does the resumed run do?',
+      options: ['Skips the charge, because it already happened', 'Charges the customer a second time', 'Starts again from the first step', 'Refunds the first charge automatically'],
+      answer: 1, why: 'The journal has no record of the charge, so the run does it again. The same key sent both times would let the payment service recognize the repeat. See “Retries, checkpoints and not charging twice”.' },
+    { q: 'You raise an agent’s step cap from 15 to 30. Success goes from 78% to 79%, and spend per task from 0.25 to 0.50 dollars. What happened to the cost per success, and what does it suggest?',
+      options: ['It halved, so keep the higher cap', 'It stayed the same, so the cap does not matter', 'It roughly doubled: the extra steps went mostly to tasks that were never going to succeed', 'It cannot be computed without the token prices'],
+      answer: 2, why: '\\(0.25/0.78 \\approx 0.32\\) and \\(0.50/0.79 \\approx 0.63\\). The success curve had already gone flat, so the added spend bought almost nothing. See “Measuring agents, and stopping them”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

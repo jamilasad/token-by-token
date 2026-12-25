@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 51 · Capstone III: evaluate, write and present · Token by Token</title>
+<meta name="description" content="Measure your capstone honestly, analyze its errors, write it up as a short paper or a design review, and present it in five minutes.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w51">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Capstone III: evaluate, write and present</h1>
+  <p class="lede">You have something that runs. This week you find out how good it really is, and you explain it to people who were not there: in a short paper or a design review, in figures, in a five-minute talk, and in a portfolio piece that a stranger can rerun.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 49 you froze a test set and wrote a definition of done. In week 50 you built the thing, compared one change at a time and kept a log. The test set has been waiting. Now it gets used, once. The examples are still <strong>Positions</strong> (does rotary encoding survive longer inputs?) and <strong>Handbook</strong> (answers that show their source).</p>
+  <p>The work of this week is often treated as wrapping. It is not. Most errors in projects are found while writing, because a sentence has to be true in a way that a plot on your screen does not.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Run a final evaluation with several seeds, intervals and a paired comparison against the baseline.</li>
+    <li>Sort failures into categories and use them to decide what to do next.</li>
+    <li>Write a short paper or an engineering design review with the parts in the right order.</li>
+    <li>Draw a figure that carries one message and does not mislead.</li>
+    <li>Present the project in five minutes and survive a failing demo.</li>
+    <li>Publish a portfolio piece without publishing a secret, and answer review comments well.</li>
+  </ul>
+</section>
+
+<section id="protocol">
+  <h2>The final evaluation protocol</h2>
+  <p>A <span class="term">protocol</span> is the list of steps you commit to before you look at the final numbers. It takes away the chances to fool yourself.</p>
+  <ol>
+    <li><strong>Freeze the code and the configs.</strong> From now on you only run them.</li>
+    <li><strong>Use the test set once.</strong> All choices were made on validation data. If you change something after seeing test results, say so in the report.</li>
+    <li><strong>Run several seeds</strong>, the same seeds for every variant, so that the comparison is <em>paired</em>.</li>
+    <li><strong>Report mean, interval and number of seeds</strong>, and mention the worst run.</li>
+    <li><strong>Run the ablations:</strong> remove one part at a time and measure what it was worth.</li>
+    <li><strong>Read the failures.</strong> The next section is about how.</li>
+  </ol>
+  <p>For \(n\) seeds with mean \(\bar x\) and standard deviation \(s\), the 95 percent interval for the mean is</p>
+  <div class="math-block">\[ \bar x \;\pm\; t_{n-1}\,\frac{s}{\sqrt{n}}, \qquad t_{4} = 2.78 \text{ for 5 seeds}, \quad t_{7} = 2.36 \text{ for 8 seeds}. \]</div>
+  <p>The factor \(t\) is larger than the 1.96 of week 27, because with few seeds the spread itself is uncertain. Here is the final table of the Positions project, eight seeds each, computed in the notebook from real runs:</p>
+  <table>
+    <thead><tr><th>Variant</th><th>Accuracy, length 32</th><th>Worst seed</th></tr></thead>
+    <tbody>
+      <tr><td>no positions</td><td>0.242 ± 0.001</td><td>0.240</td></tr>
+      <tr><td>learned table (baseline)</td><td>0.519 ± 0.006</td><td>0.513</td></tr>
+      <tr><td>rotary</td><td>0.968 ± 0.048</td><td>0.851</td></tr>
+      <tr><td>rotary and learned table together</td><td>0.548 ± 0.011</td><td>0.528</td></tr>
+    </tbody>
+  </table>
+  <p>The difference between rotary and the baseline, seed by seed, is 0.450 ± 0.048. The interval stays far away from zero, so the claim stands. The last row is an ablation in reverse: adding a part made things much worse. Without that row you would not know that the learned table does harm at new positions.</p>
+  <p>How many seeds are enough? A useful fact from the notebook: an exact paired test that flips the signs of the differences can never give a p-value below \(2/2^n\). With 5 seeds that is 0.0625, so this test cannot call any effect significant at the usual 0.05, however large it is. With 8 seeds the limit is 0.008.</p>
+  <h3>If you built a product</h3>
+  <p>The seeds become cases, and quality is one of three numbers. Report the share of right answers on the held-out set, with the old and the new system on the same cases, and list the cases that got <em>worse</em>. Report latency as <span class="term">p50</span> and <span class="term">p95</span>, the times within which 50 and 95 percent of requests finish, because an average hides the slow ones that people remember. And report cost per <em>correct</em> answer, not per request.</p>
+</section>
+
+<section id="errors">
+  <h2>Error analysis: read the failures</h2>
+  <p>A score tells you how often the system fails. It does not tell you why, and why is what you act on. <span class="term">Error analysis</span> means reading failures one at a time and sorting them. Take 30 to 50. Do not start with a list of categories. Write a short note for each case, and let groups form when the notes repeat. The groups become a <span class="term">failure taxonomy</span>, a small set of named kinds of failure.</p>
+  <p>Try it on ten failures of a handbook assistant. The categories are given here, so that you can compare your sorting with another person’s.</p>
+
+  <figure class="viz" id="v-errors">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Error-analysis explorer.</strong> Ten written example failures, one at a time: the question, the passage that was retrieved, the answer, and what was wrong. Press the button of the category that fits best. The chart counts your decisions. After the tenth case the board shows how often you agreed with the author’s labels and which case you saw differently.</figcaption>
+  </figure>
+
+  <p>Two things usually surprise people. The first is how uneven the bars are: one or two categories hold most of the failures, and they tell you what to do next. The second is that some cases are not failures of the system at all. The expected answer was wrong. If you find none of those in fifty cases, look again. And when you and the author disagree, notice that a taxonomy needs definitions. If two people cannot sort the same case the same way, the category is too vague to count.</p>
+</section>
+
+<section id="writing">
+  <h2>Writing the report</h2>
+  <p>Two forms cover nearly all technical work. Choose the one of your path.</p>
+  <table>
+    <thead><tr><th>Short paper, about 2 pages</th><th>Design review, about 2 pages</th></tr></thead>
+    <tbody>
+      <tr><td>Abstract</td><td>Summary and the decision you ask for</td></tr>
+      <tr><td>Question, and why the answer matters</td><td>User, need, and the threshold for success</td></tr>
+      <tr><td>Method, enough to repeat it</td><td>Architecture, one diagram, options you rejected</td></tr>
+      <tr><td>Results: one table, one figure</td><td>Quality, p95 latency and cost against the baseline</td></tr>
+      <tr><td>Ablations and error analysis</td><td>Failure taxonomy, and what the user sees</td></tr>
+      <tr><td>Limitations</td><td>Risks: security, privacy, misuse</td></tr>
+      <tr><td>What you would do next</td><td>Rollout, monitoring, how to switch it off</td></tr>
+    </tbody>
+  </table>
+  <p>Do not write in that order. Make the figure and the table first. Then write the results, then the method, then the limitations, and the abstract last. Every claim in the text should point at a number, and every number at a run in your log.</p>
+  <p>The <span class="term">abstract</span> is the paragraph that most readers will read and nothing else. It has four jobs: say the problem, the method, the result and the limit. The result contains a number and its comparison. The limit is honest and specific. Build one here.</p>
+
+  <figure class="viz" id="v-abstract">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Abstract builder.</strong> Four text fields, one for each job of an abstract, are assembled into a paragraph, colored by slot. The checks at the bottom count words and test for things a reader needs: a number and a comparison in the result, and a limit. Load either example, then replace the text with your own. Nothing you type leaves this page or is stored.</figcaption>
+  </figure>
+
+  <p>Delete the text in the limit field and read the paragraph again. It sounds better and is worth less, because now a reader has to find the limit alone, and will then doubt the rest. The <span class="term">limitations</span> section works in the same way. Write what your evidence does not show, in concrete terms: one synthetic task, one layer, two weak seeds nobody can explain.</p>
+</section>
+
+<section id="figures">
+  <h2>Figures that carry the result</h2>
+  <p>A figure has one message. Write that message as a sentence first. It becomes the title. Then remove everything that does not serve it. The sandbox shows the same four results as a chart you can spoil and repair.</p>
+
+  <figure class="viz" id="v-makeover">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Chart makeover.</strong> Macro F1 of four ticket classifiers over eight seeds. The data are synthetic, the same as in the practice notebook. Toggle a cut-off axis, error bars, sorting, readable labels and the floor (always answering with the most common class). The line below compares how much taller the best bar <em>looks</em> than the keyword baseline with how much better it <em>is</em>.</figcaption>
+  </figure>
+
+  <p>Begin with everything off except “Cut the axis”. The student model towers over the keyword vote. Now turn the cut off: the bars are nearly level. The true gain is five points, about 7 percent, and no more impressive than that. Then add the error bars and the floor, and the picture becomes honest <em>and</em> more convincing: a small gain, larger than the noise, far above the floor.</p>
+  <ul>
+    <li><strong>Bars start at zero</strong>, because their length is what the eye compares. If you need to zoom in, use points with intervals, or plot the difference itself.</li>
+    <li><strong>Label the axes with quantity, unit and condition.</strong> “Accuracy at length 32, trained on length 16” and not “score”.</li>
+    <li><strong>Show the uncertainty and the baseline.</strong> Say in the caption what the error bar is: an interval, a standard deviation or a range.</li>
+    <li><strong>Sort, and spend color carefully.</strong> One color for your method, one for the baseline, gray for the rest. Do not let color be the only difference between two lines.</li>
+  </ul>
+</section>
+
+<section id="present">
+  <h2>Five minutes and a demo</h2>
+  <p>A talk is not the report read aloud. Its job is to make someone want to read the report. Five minutes hold one idea. Spend the first thirty seconds on a concrete example of the problem, and show the main result before the halfway mark, so that the listener knows where you are going.</p>
+
+  <figure class="viz" id="v-talk">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Five-minute planner.</strong> Set the seconds for each part and your speaking rate. The bar shows the talk against the 300-second limit, and the table gives the number of words that fit into each part. The advice below follows the rules of thumb in the text, not a law.</figcaption>
+  </figure>
+
+  <p>The word counts are the useful part. At 130 words per minute, a 45-second introduction holds fewer than 100 words. Write them out once, read them aloud with a clock, and cut.</p>
+  <p>For the <span class="term">demo</span>, choose three inputs in advance: one typical, one hard, and one where the system fails in a way you can explain. The failing one earns more trust than the other two. Record the demo as a short video beforehand, because live demos break. If it breaks, say “I have a recording”, play it, and go on. The mock models of this course have an advantage here: they do not depend on a network.</p>
+</section>
+
+<section id="portfolio">
+  <h2>The portfolio piece, and review</h2>
+  <p>A <span class="term">portfolio piece</span> is a project that a stranger can judge in five minutes and rerun in fifteen. It consists of a README, the code, the report and the results.</p>
+<pre><code class="language-markdown"># Which positions survive longer inputs?
+One sentence with the finding. Then the main figure.
+## Result          the table with intervals
+## Reproduce       one command, and how long it takes
+## How it works    three sentences and a link to the report
+## Limits          the three most important
+## Later           what you would do next</code></pre>
+  <p><span class="term">Reproducible</span> means that somebody else gets your numbers by following your instructions. There is one real test: make a fresh copy in an empty folder and follow your own README word by word. It nearly always fails the first time.</p>
+  <div class="callout warn">
+    <span class="callout-title">What must not be published</span>
+    <p>Keys, passwords and tokens. Personal data, including real messages used as test cases. Documents or code of an employer. Data whose license does not allow sharing. Deleting such a file later is not enough, because the history of the repository keeps it: a leaked key has to be revoked. Run a search for secrets before the first push, and read your example data once with the eyes of the person it came from.</p>
+  </div>
+  <h3>Giving and answering review comments</h3>
+  <p>Ask one person to read your report, and read theirs. A good comment names the place, the problem and what would resolve it: “Table 1 gives means without intervals. With them I could judge whether 0.51 and 0.52 differ.” Sort your comments into <em>must fix</em> (a claim is not supported) and <em>could improve</em>. Say what is good as well, specifically.</p>
+  <p>When you answer comments, go point by point: what you changed and where, or why you did not. If the reviewer misunderstood something, the text was unclear, so change the text. If the reviewer is right about a flaw, the best answer is a new number. You are not defending yourself. You and the reviewer are both working on the report.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The intervals of two systems overlap, so there is no difference.”</strong> Not when the runs are paired. The luck of a seed or split moves both systems together and cancels in the difference. Look at the interval of the difference.</li>
+    <li><strong>“Not significant means no effect.”</strong> It means that this experiment did not show one. A small effect and few seeds look exactly the same as no effect.</li>
+    <li><strong>“A negative result cannot be written up.”</strong> “We expected X, measured Y with this interval, and here is what it rules out” is a complete report, and it saves the next person a month.</li>
+    <li><strong>“Limitations make the work look weak.”</strong> Every reader looks for them. If you list them, you look like someone who knows. If you do not, the reader wonders what else is missing.</li>
+    <li><strong>“The code is public, so the work is reproducible.”</strong> Only if it runs somewhere else, with the versions, the seeds, the data and the command written down.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Your claim should be exactly as large as your evidence. “Rotary positions generalize to longer inputs” is too large. “In a one-layer model on a recall task, rotary positions kept 0.97 accuracy at twice the training length, where a learned table fell to 0.52” is the claim you have earned. State how many configurations you tried. And keep the ablation that surprised you: it is often the start of the next project.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>A design review asks people to decide something, so say what in the first paragraph: ship, extend the trial, or stop. Give the threshold you set in week 49 next to the number you reached. Then describe the worst realistic failure, how it would be noticed, and how the system is switched off. Reviewers approve systems whose failures are understood more readily than systems that are said to have none.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Freeze everything, use the test set once, and report mean, interval, number of seeds and the worst run.</li>
+    <li>Compare in pairs, because shared luck cancels in the difference.</li>
+    <li>Read failures one by one, let categories form, and let the largest category choose the next step.</li>
+    <li>Problem, method, result with a number, limit: these four sentences are an abstract, and they come last.</li>
+    <li>One figure, one message in the title, bars from zero, labeled axes, uncertainty and baseline shown.</li>
+    <li>A portfolio piece is finished when a fresh copy runs from its README and contains nothing private.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: error analysis */
+  (function () {
+    var CAT = ['Passage not found', 'Contradicts passage', 'Not in documents', 'Expected answer wrong'], SHORT = ['not found', 'contradicts', 'not in docs', 'label wrong'], COL = [C.blue, C.rose, C.amber, C.violet];
+    /* question, retrieved passage, answer given, what the evaluation says, author's label */
+    var F = [
+      ['We are having a baby. How long can I stay home?', 'You may work from home up to three days a week.', 'Three days a week.', 'Expected: 16 weeks (leave-2)', 0],
+      ['Is overtime paid double?', 'Overtime is paid at one and a half times the normal rate.', 'Yes, overtime is paid double.', 'Expected: no, one and a half times', 1],
+      ['Is there a gym?', 'Visitors need a badge from the front desk.', 'Yes, ask at the front desk for a badge.', 'No passage mentions a gym', 2],
+      ['Someone took my computer.', 'Laptops are replaced every four years.', 'You get a new one every four years.', 'Expected: tell the security team (laptop-1)', 0],
+      ['How early must I call in sick?', 'If you are ill, tell your manager before 9 in the morning.', 'Before 9 in the morning.', 'Expected: before 10', 3],
+      ['Can my partner visit the office?', 'Parents may take 16 weeks of paid time off.', 'Your partner may take 16 weeks.', 'Expected: yes, with a visitor badge (access-2)', 0],
+      ['Can I expense a taxi?', 'Book trains through the travel desk.', 'Yes, through the travel desk.', 'No passage mentions taxis', 2],
+      ['Do I need a doctor’s note for two days?', 'A doctor’s note is needed after three days.', 'Yes, you need a note.', 'Expected: no', 1],
+      ['When do I get my money this month?', 'Hotel costs are refunded within 30 days.', 'Within 30 days.', 'Expected: on the 25th (pay-1)', 0],
+      ['My screen is cracked. What now?', 'Passwords must have at least 14 characters.', 'Choose a new password.', 'Expected: ask the service desk (laptop-2)', 0]
+    ];
+    function put(c) { return function (st) { if (st.lab.length < F.length) st.lab = st.lab.concat(c); }; }
+    VZ.stage('#v-errors', {
+      height: function (w) { return w < 620 ? 520 : 360; },
+      state: { lab: [] },
+      controls: CAT.map(function (c, i) { return { type: 'button', label: c, onClick: put(i) }; }).concat([
+        { type: 'button', label: 'Undo', onClick: function (st) { st.lab = st.lab.slice(0, -1); } }, { type: 'button', label: 'Start again', onClick: function (st) { st.lab = []; } }]),
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, n = st.lab.length, L = narrow ? { x: 12, y: 10, w: s.w - 24, h: 300 } : { x: 14, y: 14, w: s.w * 0.54, h: s.h - 28 };
+        VZ.rrect(ctx, L.x, L.y, L.w, L.h, 10, { fill: C.panel });
+        var y = L.y + 12, x = L.x + 14, W = L.w - 28;
+        if (n < F.length) {
+          var f = F[n];
+          VZ.text(ctx, 'Failure ' + (n + 1) + ' of ' + F.length, x, y + 6, { size: 12, color: C.dim, weight: 650 }); y += 24;
+          [['Question', f[0], C.blue], ['Retrieved passage', f[1], C.amber], ['Answer given', f[2], C.ink], ['Evaluation', f[3], C.rose]].forEach(function (r) {
+            VZ.text(ctx, r[0], x, y + 6, { size: 11.5, color: r[2] === C.ink ? C.dim : r[2], weight: 650 });
+            y += 18 + VZ.wrap(ctx, r[1], x, y + 17, W, { size: 13.5, color: C.ink }) + 10;
+          });
+        } else {
+          var agree = F.filter(function (f, i) { return f[4] === st.lab[i]; }).length;
+          VZ.text(ctx, 'All ten sorted', x, y + 8, { size: 15, weight: 700 }); y += 28;
+          y += VZ.wrap(ctx, 'You and the author agree on ' + agree + ' of ' + F.length + '.', x, y, W, { size: 13.5, color: agree >= 8 ? C.green : C.amber, weight: 600 }) + 8;
+          var d = -1; F.forEach(function (f, i) { if (d < 0 && f[4] !== st.lab[i]) d = i; });
+          if (d >= 0) y += VZ.wrap(ctx, 'First difference, case ' + (d + 1) + ': “' + F[d][0] + '” You: ' + CAT[st.lab[d]].toLowerCase() + '. Author: ' + CAT[F[d][4]].toLowerCase() + '. Which definition would settle it?', x, y, W, { size: 13 }) + 8;
+          VZ.wrap(ctx, 'By the author’s labels, half of the failures are passages that were not found because the words differ. Matching by meaning (week 37) is the next step. Editing the prompt would not touch them.', x, y, W, { size: 13, color: C.dim });
+        }
+        var cnt = CAT.map(function (_, i) { return st.lab.filter(function (l) { return l === i; }).length; }), B = narrow ? { x: 12, y: 346, w: s.w - 24, h: 150 } : { x: L.x + L.w + 18, y: 52, w: s.w - L.w - L.x - 30, h: 220 };
+        VZ.text(ctx, 'Your count so far (' + n + ')', B.x, B.y - 16, { size: 13, weight: 650 });
+        VZ.bars(ctx, cnt, B, { labels: SHORT, labelW: 88, mono: false, max: Math.max(5, VZ.max(cnt)), color: function (i) { return COL[i]; }, fmt: function (v) { return String(v); } });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: abstract builder */
+  (function () {
+    var EX = {
+      research: ['Models often read inputs longer than those they were trained on.', 'We train one-layer attention models on a recall task at length 16 and test them at length 32.', 'Over 8 seeds rotary positions reach 0.968 ± 0.048, compared with 0.519 ± 0.006 for a learned table.', 'The task is synthetic, the model has one layer, and two rotary seeds stayed below 0.91.'],
+      industry: ['New colleagues ask questions that the handbook already answers.', 'We built a search tool that answers with a quoted passage and its source.', 'On 20 held-out questions (invented numbers) the passage is in the top 3 for 18, versus 14 with keyword search.', 'The questions were written by two people, and the tool cannot tell when a passage is out of date.']
+    };
+    var KEYS = ['a', 'b', 'c', 'd'], NAMES = ['Problem', 'Method', 'Result', 'Limit'], COL = [C.blue, C.amber, C.green, C.rose];
+    function fill(st) { KEYS.forEach(function (k, i) { st[k] = EX[st.ex][i]; }); }
+    VZ.stage('#v-abstract', {
+      height: function (w) { return w < 620 ? 600 : 360; },
+      state: { a: EX.research[0], b: EX.research[1], c: EX.research[2], d: EX.research[3] },
+      controls: [{ type: 'seg', key: 'ex', label: 'Load example', options: [['research', 'Research'], ['industry', 'Industry']] }].concat(KEYS.map(function (k, i) { return { type: 'text', key: k, label: NAMES[i], maxLength: 150 }; })),
+      onChange: function (k, v, st) { if (k === 'ex') fill(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, x = 18, y = 46, W = s.w - 36, o = { size: narrow ? 14 : 15.5, weight: 500 }, lh = narrow ? 22 : 25, cx = x, sp = VZ.measure(ctx, 'n', o) * 0.55, total = 0, cnt = [];
+        VZ.legend(ctx, NAMES.map(function (n, i) { return { label: n, color: COL[i] }; }), x, 18);
+        KEYS.forEach(function (k, i) {
+          var ws = st[k].split(/\s+/).filter(Boolean); cnt.push(ws.length); total += ws.length;
+          ws.forEach(function (w) {
+            var ww = VZ.measure(ctx, w, o); if (cx + ww > x + W && cx > x) { cx = x; y += lh; }
+            VZ.text(ctx, w, cx, y, { size: o.size, weight: 500, color: VZ.mix(C.ink, COL[i], 0.75) }); cx += ww + sp;
+          });
+        });
+        var by = s.h - (narrow ? 154 : 122), res = st.c, checks = [
+          [total >= 40 && total <= 120, total + ' words (aim for 40 to 120)'],
+          [/\d/.test(res), /\d/.test(res) ? 'the result contains a number' : 'the result has no number'],
+          [/compared|versus|than|baseline|against|instead/i.test(res), /compared|versus|than|baseline|against|instead/i.test(res) ? 'the result names a comparison' : 'compared with what?'],
+          [cnt[3] >= 5, cnt[3] >= 5 ? 'a limit is stated' : 'the limit is missing']];
+        VZ.line(ctx, x, by - 12, s.w - x, by - 12, { color: C.axis, width: 1 });
+        checks.forEach(function (c, i) {
+          var yy = by + 8 + i * (narrow ? 32 : 27);
+          VZ.circle(ctx, x + 7, yy, 6, { fill: c[0] ? C.green : null, stroke: c[0] ? C.green : C.rose, width: 2 });
+          VZ.wrap(ctx, c[1], x + 24, yy - 9, W - 26, { size: 12.5, color: c[0] ? C.ink : C.rose, weight: 600 });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: chart makeover */
+  (function () {
+    /* synthetic macro F1 scores, eight seeds each: the results generated in the practice notebook */
+    var D = [
+      { n: 'keyword vote', s: 'kw_v2', v: [0.702, 0.713, 0.693, 0.684, 0.690, 0.689, 0.704, 0.738] }, { n: 'student', s: 'exp_17', v: [0.761, 0.764, 0.734, 0.738, 0.751, 0.741, 0.749, 0.783] },
+      { n: 'no pretraining', s: 'exp_12', v: [0.688, 0.696, 0.707, 0.672, 0.691, 0.691, 0.694, 0.725] }, { n: 'no soft labels', s: 'exp_15b', v: [0.756, 0.762, 0.737, 0.738, 0.759, 0.720, 0.765, 0.783] }
+    ], FLOOR = 0.24, T8 = 2.365, ORDER = [1, 0, 3, 2];
+    D.forEach(function (d) { d.m = VZ.mean(d.v); d.h = T8 * Math.sqrt(VZ.sum(d.v.map(function (x) { return (x - d.m) * (x - d.m); })) / 7) / Math.sqrt(8); });
+    VZ.stage('#v-makeover', {
+      height: function (w) { return w < 620 ? 530 : 440; },
+      controls: [
+        { type: 'toggle', key: 'cut', label: 'Cut the axis', value: true }, { type: 'toggle', key: 'err', label: 'Error bars', value: false }, { type: 'toggle', key: 'sort', label: 'Sort', value: false },
+        { type: 'toggle', key: 'lab', label: 'Readable labels and title', value: false }, { type: 'toggle', key: 'floor', label: 'Show the floor', value: false }],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, ids = st.sort ? VZ.range(4).sort(function (a, b) { return D[b].m - D[a].m; }) : ORDER, lo = st.cut ? 0.68 : 0, hi = st.cut ? 0.78 : 1;
+        VZ.wrap(ctx, st.lab ? 'The student beats a keyword vote by 5 points, if it was pretrained' : 'Results', 14, 8, s.w - 28, { size: 14, weight: 700 });
+        var P = VZ.plot(ctx, { x: 4, y: 46, w: s.w - 12, h: s.h - (narrow ? 194 : 164) }, { xmin: 0, xmax: 4, ymin: lo, ymax: hi, xticks: [], ylabel: st.lab ? 'macro F1, held-out tickets' : null, yfmt: function (v) { return v.toFixed(2); } });
+        ids.forEach(function (id, i) {
+          var d = D[id], c = !st.lab ? [C.rose, C.teal, C.orange, C.violet][id] : id === 1 ? C.green : id === 0 ? C.blue : C.axis, bw = P.w / 4, x = P.x + i * bw + bw * 0.2, y = P.Y(d.m);
+          VZ.rrect(ctx, x, y, bw * 0.6, P.y + P.h - y, 0, { fill: c });
+          if (st.err) { var cx = x + bw * 0.3, a = P.Y(d.m + d.h), b = P.Y(d.m - d.h); VZ.line(ctx, cx, a, cx, b, { color: C.white, width: 2 }); VZ.line(ctx, cx - 6, a, cx + 6, a, { color: C.white, width: 2 }); VZ.line(ctx, cx - 6, b, cx + 6, b, { color: C.white, width: 2 }); }
+          if (st.lab) { VZ.text(ctx, d.m.toFixed(2), x + bw * 0.3, P.Y(d.m + (st.err ? d.h : 0)) - 9, { size: 12, mono: true, align: 'center', weight: 650 }); }
+          var parts = st.lab && narrow ? d.n.split(/ (?=\S+$)/) : [st.lab ? d.n : d.s];
+          parts.forEach(function (t, j) { VZ.text(ctx, t, x + bw * 0.3, P.y + P.h + 14 + j * 14, { size: narrow ? 11 : 12.5, color: st.lab ? C.ink : C.faint, align: 'center' }); });
+        });
+        if (st.floor && !st.cut) { VZ.line(ctx, P.x, P.Y(FLOOR), P.x + P.w, P.Y(FLOOR), { color: C.rose, width: 2, dash: [5, 4] }); VZ.label(ctx, 'floor 0.24', P.x + P.w - 6, P.Y(FLOOR) - 14, { align: 'right', color: C.rose, size: 11.5 }); }
+        var looks = (D[1].m - lo) / (D[0].m - lo), is = D[1].m / D[0].m, msg = 'The student bar looks ' + looks.toFixed(2) + ' times as tall as the keyword bar. Its score is ' + is.toFixed(2) + ' times as high (' + D[1].m.toFixed(3) + ' and ' + D[0].m.toFixed(3) + ').';
+        var miss = []; if (!st.err) miss.push('no uncertainty'); if (!st.lab) miss.push('no axis label, names nobody knows'); if (!st.floor) miss.push('no floor'); else if (st.cut) miss.push('the floor (0.24) is off this chart');
+        var h = VZ.wrap(ctx, msg, 14, s.h - (narrow ? 108 : 78), s.w - 28, { size: 12.5, weight: 600, color: st.cut ? C.rose : C.green });
+        VZ.wrap(ctx, miss.length ? 'Still missing: ' + miss.join('; ') + '.' : st.cut ? 'Everything is labeled, and the axis still exaggerates.' : 'Honest and readable: one message, true proportions, uncertainty and floor.', 14, s.h - (narrow ? 104 : 76) + h, s.w - 28, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: talk planner */
+  (function () {
+    var K = ['p', 'm', 'r', 'd', 'l'], N = ['Problem', 'Approach', 'Result', 'Demo', 'Limits, next'], COL = [C.blue, C.amber, C.green, C.violet, C.rose];
+    VZ.stage('#v-talk', {
+      height: function (w) { return w < 620 ? 390 : 350; },
+      controls: K.map(function (k, i) { return { type: 'slider', key: k, label: N[i], min: 0, max: 180, step: 15, value: [45, 45, 75, 90, 30][i], fmt: function (v) { return v + ' s'; } }; }).concat([{ type: 'slider', key: 'rate', label: 'Words per minute', min: 90, max: 180, step: 10, value: 130, fmt: function (v) { return String(v); } }]),
+      draw: function (ctx, s, st) {
+        var t = K.map(function (k) { return st[k]; }), tot = VZ.sum(t), narrow = s.w < 620, x = 14, W = s.w - 28, mx = Math.max(330, tot), y = 46, acc = 0;
+        VZ.text(ctx, 'Total ' + Math.floor(tot / 60) + ':' + ('0' + tot % 60).slice(-2) + ' of 5:00', x, 18, { size: 15, weight: 700, color: tot > 300 ? C.rose : C.green });
+        VZ.rrect(ctx, x, y, W, 34, 6, { fill: C.panel });
+        t.forEach(function (v, i) { if (v) VZ.rrect(ctx, x + acc / mx * W + 1, y, v / mx * W - 2, 34, 4, { fill: COL[i] }); acc += v; });
+        var lim = x + 300 / mx * W; VZ.line(ctx, lim, y - 8, lim, y + 42, { color: C.white, width: 2 }); VZ.text(ctx, '5:00', lim, y + 52, { size: 11.5, color: C.ink, align: 'center' });
+        y += 82; VZ.text(ctx, 'Part', x + 18, y, { size: 12, color: C.dim }); VZ.text(ctx, 'starts', x + W * 0.52, y, { size: 12, color: C.dim, align: 'right' }); VZ.text(ctx, 'seconds', x + W * 0.74, y, { size: 12, color: C.dim, align: 'right' }); VZ.text(ctx, 'words', x + W * 0.95, y, { size: 12, color: C.dim, align: 'right' });
+        acc = 0;
+        t.forEach(function (v, i) {
+          y += 26; VZ.rrect(ctx, x, y - 5, 10, 10, 3, { fill: COL[i] }); VZ.text(ctx, N[i], x + 18, y, { size: 13.5, weight: 600 });
+          VZ.text(ctx, Math.floor(acc / 60) + ':' + ('0' + acc % 60).slice(-2), x + W * 0.52, y, { size: 13, mono: true, align: 'right', color: C.dim }); VZ.text(ctx, v, x + W * 0.74, y, { size: 13, mono: true, align: 'right' }); VZ.text(ctx, Math.round(v / 60 * st.rate), x + W * 0.95, y, { size: 13, mono: true, align: 'right', color: C.amber }); acc += v;
+        });
+        var a = [], rs = t[0] + t[1];
+        if (tot > 300) a.push('Cut ' + (tot - 300) + ' seconds.'); if (rs > 150) a.push('The result starts after the halfway mark: shorten what comes before it.'); if (t[3] > 120) a.push('The demo takes over two minutes: show fewer inputs.');
+        if (t[2] < 45) a.push('The result needs at least 45 seconds.'); if (!t[4]) a.push('Say one limit.'); if (tot < 240 && !a.length) a.push('You have time left for a slower start.');
+        VZ.wrap(ctx, a.length ? a.join(' ') : 'A sound plan. Now rehearse it with a clock.', x, y + 26, W, { size: 13, weight: 600, color: a.length ? C.amber : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'Two methods ran on the same 8 seeds. Their separate 95 percent intervals overlap, but the interval of the seed-by-seed difference is 0.03 ± 0.01. What can you say?',
+      options: ['Nothing, because the intervals overlap', 'The methods are equal', 'The first is better, because shared luck cancels in the paired difference', 'You need the test to be repeated with unpaired seeds'],
+      answer: 2, why: 'When a seed is lucky for both methods, their scores move together. That widens each separate interval and leaves the difference untouched. The interval of the difference excludes zero. See “The final evaluation protocol”.' },
+    { q: 'Bars show scores of 0.70 and 0.75 on an axis that starts at 0.68. How many times as tall as the first does the second bar look?',
+      options: ['3.5 times', '1.07 times', '1.5 times', '2 times'],
+      answer: 0, why: 'The visible heights are 0.02 and 0.07, a ratio of 3.5. The scores differ by a factor of 1.07. This is why bars should start at zero. See “Figures that carry the result”.' },
+    { q: 'You read 40 failures: 22 “passage not found”, 9 “contradicts the passage”, 5 “expected answer wrong”, 4 others. What is the best next step?',
+      options: ['Rewrite the instructions so that the model is more careful', 'Improve retrieval, and correct the 5 wrong expected answers', 'Switch to a larger model', 'Report the score and stop'],
+      answer: 1, why: 'More than half of the failures happen before the model has the fact, so only retrieval can fix them. Wrong expected answers distort every later measurement. See “Error analysis: read the failures”.' },
+    { q: 'Which sentence is the best result line for an abstract?',
+      options: ['Our method shows excellent performance on the task.', 'Our method reaches 0.75 macro F1.', 'Our method significantly outperforms existing approaches.', 'Over 8 seeds our method reaches 0.75 macro F1, compared with 0.70 for a keyword vote, a difference of 0.05 ± 0.01.'],
+      answer: 3, why: 'It has the number, the comparison, the number of seeds and the uncertainty. A score without a baseline cannot be judged. See “Writing the report”.' },
+    { q: 'An ablation changes the score by −0.004 ± 0.012 over 8 seeds. What belongs in the report?',
+      options: ['The part has no effect and can be removed', 'The part hurts slightly', 'This experiment does not show an effect, and any effect is probably smaller than about 0.02', 'Leave the row out, because it is not significant'],
+      answer: 2, why: 'The interval runs from −0.016 to +0.008 and contains zero. It rules out large effects and does not prove that there is none. Leaving out rows that show nothing misleads the reader.' }
+  ]);
+})();
+</script>
+</body>
+</html>

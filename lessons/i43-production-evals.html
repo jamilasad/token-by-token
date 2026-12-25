@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industry week 43 · Evaluation in production · Token by Token</title>
+<meta name="description" content="Build an evaluation set from real traffic, catch regressions, calibrate a model judge against people, and run A/B tests with enough users and without peeking.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="i43">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Evaluation in production</h1>
+  <p class="lede">Somebody changes one sentence in a prompt, tries it on three questions and ships it. Did the product get better? This week you build the machinery that answers that question, from a set of real examples to an experiment on real users.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>Week 27 gave you the statistics of evaluation: metrics, error bars, and the idea of a model acting as a judge. Weeks 41 and 42 gave you a design and a system that serves it. Now the system is live, and it changes every week: a new prompt, a new model version, new documents. Each change can help some users and hurt others, and nothing crashes when the answers get worse.</p>
+  <p>We continue with Harbor, the invented camping shop from week 41, and its support assistant. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Build an evaluation set from real traffic that includes the rare cases that matter.</li>
+    <li>Write labeling guidelines and measure whether two people agree beyond chance.</li>
+    <li>Run a regression suite that shows which cases flipped, and not only the average.</li>
+    <li>Calibrate a model judge against people and correct a measured pass rate for its errors.</li>
+    <li>Compute the sample size of an A/B test, and explain why peeking breaks it.</li>
+    <li>Choose online signals and guardrails, and keep the evaluation set fresh.</li>
+  </ul>
+</section>
+
+<section id="evalset">
+  <h2>The evaluation set is the specification</h2>
+  <p>For ordinary software, a specification says what must happen for each input. Nobody can write that for “answer customers helpfully”. What a team can do is collect inputs and say, for each one, what a good answer must contain and must avoid. That collection is the <span class="term">evaluation set</span>, and it <em>is</em> the specification: when two people disagree about what the product should do, they settle it by writing a case.</p>
+  <p>Build it from real traffic, in five steps.</p>
+  <ol>
+    <li><strong>Collect</strong> logged requests, with the consent and retention rules your organization has agreed on.</li>
+    <li><strong>Remove personal data.</strong> Replace names, addresses, phone numbers and order numbers with placeholders such as <code>[EMAIL]</code>. Patterns catch emails and phone numbers. Names need a trained detector or a person, so review a sample by hand.</li>
+    <li><strong>Sample</strong> on purpose (see below).</li>
+    <li><strong>Label.</strong> Write the expected behavior or a pass/fail judgment for each case, following a guideline.</li>
+    <li><strong>Hold some back.</strong> Keep a part that nobody looks at while improving the prompt. Otherwise you tune to the set, as in week 15.</li>
+  </ol>
+  <h3>Random sampling misses what is rare</h3>
+  <p>Suppose 2% of Harbor’s questions are about safety, such as using a stove inside a tent. A random sample of 200 requests contains about 4 of them. If 3 of the 4 are answered well, is the true rate 75%? With 4 cases, it could be nearly anything. <span class="term">Stratified sampling</span> fixes this: divide the traffic into groups (called strata, or slices) and decide how many to take from each.</p>
+
+  <figure class="viz" id="v-strata">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Random or stratified?</strong> The dots are one simulated evaluation sample; amber dots belong to the rare slice. The assistant’s true pass rate is set to 92% on common questions and 60% on rare ones. On the right, 400 repeated samples show what you would have concluded about the rare slice each time. The stratified method reserves 30% of the sample for the rare slice.</figcaption>
+  </figure>
+
+  <p>Set the slice to 2% and switch between the two methods. With random sampling, the histogram spreads over almost the whole range: your conclusion depends on luck. With stratified sampling, it gathers around the truth. There is a price. The sample no longer looks like the traffic, so its plain average is wrong for the product as a whole. To estimate the overall rate, weight each slice by its real share of traffic: \(0.98 \times 0.92 + 0.02 \times 0.60 = 0.914\). The figure prints both numbers.</p>
+</section>
+
+<section id="labels">
+  <h2>Labels, guidelines and agreement</h2>
+  <p>A label is only worth something if another careful person would give the same one. A <span class="term">labeling guideline</span> is a short document that says what pass and fail mean, with examples on both sides of the line. “Is the answer helpful?” invites taste. Questions like these do not:</p>
+  <ul>
+    <li>Does it answer the question that was asked?</li>
+    <li>Is every statement about policy supported by the linked page?</li>
+    <li>If the assistant cannot help, does it say how to reach a person?</li>
+  </ul>
+  <p>To test the guideline, have two people label the same cases without talking to each other. Say they judge 200 answers. Both say pass on 130 and both say fail on 40. Ann passes 20 that Ben fails, and Ben passes 10 that Ann fails. They agree on \(170/200 = 85\%\).</p>
+  <p>That sounds good, but some agreement happens by luck. Ann passes 150 of 200 (75%), Ben 140 (70%). If each had labeled at random with those rates, they would agree \(0.75 \times 0.70 + 0.25 \times 0.30 = 60\%\) of the time. <span class="term">Cohen’s kappa</span> asks how much of the possible improvement over luck was achieved:</p>
+  <div class="math-block">\[ \kappa = \frac{p_{\text{observed}} - p_{\text{chance}}}{1 - p_{\text{chance}}} = \frac{0.85 - 0.60}{1 - 0.60} \approx 0.63 \]</div>
+  <p>Kappa is 1 for perfect agreement and 0 for no better than chance. There is no universal pass mark. When it is low, read the disagreements together before you blame a person: usually the guideline is silent on some situation. Add a rule and an example, then try again. The agreement between two people is also a useful reference point for a model judge. If people agree with each other 85% of the time, do not expect a judge to match one of them much more often than that.</p>
+</section>
+
+<section id="checks">
+  <h2>Kinds of checks</h2>
+  <p>Each case carries one or more checks. Use the cheapest kind that can decide the question:</p>
+  <table>
+    <thead><tr><th>Check</th><th>Passes when</th><th>Good for</th><th>Blind spot</th></tr></thead>
+    <tbody>
+      <tr><td>Exact</td><td>Output equals the expected text</td><td>Categories, codes, yes or no</td><td>Fails on a harmless rewording</td></tr>
+      <tr><td>Contains, or must not contain</td><td>A required phrase is present, a forbidden one absent</td><td>A policy number, a link, a banned promise</td><td>“We do <em>not</em> offer 30 days” contains “30 days”</td></tr>
+      <tr><td>Schema</td><td>Output parses and has the right fields and types</td><td>Structured output (week 36)</td><td>Valid form, wrong content</td></tr>
+      <tr><td>Similarity</td><td>Embedding close to a reference answer</td><td>Rough screening of free text</td><td>Opposite meanings can be close</td></tr>
+      <tr><td>Rubric with a model judge</td><td>A second model says the rubric is met</td><td>Tone, faithfulness, completeness</td><td>The judge makes mistakes too</td></tr>
+    </tbody>
+  </table>
+  <p>The first three are free, instant and always give the same verdict, so many teams run them on every request in production as well as in tests. Only what they cannot decide goes to a judge, and only what the judge cannot decide goes to people.</p>
+</section>
+
+<section id="regression">
+  <h2>Regression suites: look at the flips</h2>
+  <p>A <span class="term">regression</span> is something that used to work and no longer does. A <span class="term">regression suite</span> runs the whole evaluation set on every candidate release and compares it, case by case, with the release before. The comparison matters more than the score. In the figure, five releases of a tiny question sorter are run on fourteen cases. The sorter is a list of rules rather than a language model, so that every verdict on the board is really computed, but the pattern is the one you will meet with prompts.</p>
+
+  <figure class="viz" id="v-grid">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A regression grid.</strong> Each row is a test case and each column a release. Green means the predicted topic was right and rose means it was wrong. A ring marks a cell that changed from the release before: a white ring for a fix and an amber ring for a regression. Step through the releases and watch the total rise every time, even when something breaks.</figcaption>
+  </figure>
+
+  <p>Releases 3 and 5 both improve the total and both break a case that worked. An average alone would have hidden that. Whether to ship depends on <em>which</em> case broke, so mark some cases as critical: any failure there blocks the release, whatever the average says.</p>
+  <p>Language models add a complication, because the same input can give different outputs. Run each case several times and record the share of passes, or fix the sampling settings where the system allows it. Treat one flip in 200 cases as possible noise, and check it by running that case again. Then follow a rule that pays for itself: <strong>every bug a user reports becomes a new case before it is fixed.</strong></p>
+</section>
+
+<section id="judge">
+  <h2>Calibrating a model judge</h2>
+  <p>A model judge reads a rubric, a question and an answer, and says pass or fail. It is fast and cheap enough to grade thousands of answers a day. It is also a measuring instrument, and an instrument must be checked against something trusted. <span class="term">Calibration</span> here means letting people label a few hundred answers, letting the judge label the same ones, and counting the four outcomes. Two rates summarize them:</p>
+  <ul>
+    <li><span class="term">Sensitivity</span> \(s_1\): of the answers people call good, the share the judge passes.</li>
+    <li><span class="term">Specificity</span> \(s_0\): of the answers people call bad, the share the judge fails.</li>
+  </ul>
+  <p>Now let \(\theta\) be the true pass rate, the thing you want. The judge passes good answers at rate \(s_1\) and lets bad ones through at rate \(1 - s_0\). So the pass rate you measure is</p>
+  <div class="math-block">\[ m = \theta\, s_1 + (1 - \theta)(1 - s_0) \]</div>
+  <p>Take \(\theta = 0.70\), \(s_1 = 0.95\), \(s_0 = 0.70\). Then \(m = 0.665 + 0.09 = 0.755\). The dashboard shows 75.5% and the truth is 70%. The good news is that the equation can be solved for \(\theta\). Expand it to \(m = \theta(s_1 + s_0 - 1) + (1 - s_0)\) and rearrange:</p>
+  <div class="math-block">\[ \hat{\theta} = \frac{m + s_0 - 1}{s_1 + s_0 - 1} \]</div>
+  <p>Check it: \((0.755 + 0.70 - 1)/(0.95 + 0.70 - 1) = 0.455/0.65 = 0.70\).</p>
+
+  <figure class="viz" id="v-judge">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Judge calibration sandbox.</strong> On the left, the square holds all answers: its width is split into truly good and truly bad, and each part is split by the judge’s verdict. On the right, the measured rate is plotted against the true rate for this judge; a perfect judge would follow the dashed diagonal. The green bar is the corrected estimate with an approximate 95% interval, given 2,000 judged answers and your number of human labels.</figcaption>
+  </figure>
+
+  <p>Lower the specificity: the line tilts, and a bad product looks nearly as good as a good one. A generous judge is especially dangerous when the product is poor, because then there are many bad answers to let through. Next, lower the number of human labels. The estimate stays centered and its interval widens, since the correction is only as good as your knowledge of the judge. When \(s_1 + s_0\) comes near 1, the judge is guessing, the denominator nears zero, and no correction can help.</p>
+  <h3>Look for bias as well</h3>
+  <p>Model judges have been found to have systematic preferences. Test yours for them: swap the order of two answers and see if the verdict changes (position bias); pad an answer without adding content and see if its score rises (length bias); check whether it favors answers written by its own model family. Also recompute both rates per slice, since a judge can be reliable on returns and poor on safety. Recalibrate whenever the judge’s model or prompt changes.</p>
+</section>
+
+<section id="abtest">
+  <h2>From offline to online: A/B tests</h2>
+  <p>An <span class="term">offline</span> evaluation runs on stored cases before release. It cannot tell you whether users are better served, because it knows only the questions you collected and the answers you thought were good. An <span class="term">online</span> evaluation measures real users. The strongest form is the <span class="term">A/B test</span>: split users at random, give group A the current version and group B the new one, and compare.</p>
+  <p><strong>Randomize the user and not the request.</strong> If one person meets both versions, the experience of one spills into the other, and repeated requests from one person are not independent, so your error bars come out too small. Assign each user by a hash of their identifier, so that they always see the same version.</p>
+  <h3>How many users?</h3>
+  <p>Small effects need many users. For a yes/no metric with rates \(p_A\) and \(p_B\) and a difference \(\delta = p_B - p_A\), the number needed <em>in each group</em> is about</p>
+  <div class="math-block">\[ n \approx \frac{(1.96 + 0.84)^2 \,\bigl[p_A(1-p_A) + p_B(1-p_B)\bigr]}{\delta^2} \]</div>
+  <p>The 1.96 allows a 5% chance of declaring a winner when there is no difference. The 0.84 gives an 80% chance of detecting a real difference of size \(\delta\), which is called the <span class="term">power</span> of the test. Suppose Harbor resolves 60% of conversations and wants to detect a rise to 63%. Then \(n \approx 7.85 \times 0.473 / 0.0009 \approx 4{,}130\) users per group. To detect 61.5%, half the lift, you need about four times as many, because \(\delta\) is squared.</p>
+  <h3>Do not stop at the first good day</h3>
+  <p>The formula assumes that you look once, at the end. Watching the dashboard daily and stopping as soon as it says “significant” is called <span class="term">peeking</span>. Each look is another chance for luck to cross the line, and you stop only when it does.</p>
+
+  <figure class="viz" id="v-ab">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A thousand simulated A/B tests.</strong> On the left is the power curve from the formula, with your sample size marked. On the right, forty of the tests are drawn as they collect users: the height is the difference divided by its standard error, and the dashed lines at ±1.96 are the usual limits. With peeking on, a test stops the first time it is outside the limits at any of 20 equally spaced looks. Group counts are drawn from the normal approximation to the binomial.</figcaption>
+  </figure>
+
+  <p>Set the true lift to zero, so that every “winner” is false. Looking once, about 5% of tests declare one, as promised. Turn peeking on and the share rises to roughly a quarter. Nothing about the product changed, only when you allowed yourself to stop. So fix the sample size in advance and wait, or use a <span class="term">sequential test</span>, a method designed with stricter limits so that repeated looks are allowed. The notebook derives such a limit by simulation.</p>
+</section>
+
+<section id="online">
+  <h2>Online signals, guardrails and freshness</h2>
+  <p>Before and between experiments, production gives you clues about quality. None of them is a clean measurement:</p>
+  <ul>
+    <li><strong>Ratings.</strong> A thumb up or down is direct, but few people click, and those who do are not typical.</li>
+    <li><strong>Edits.</strong> If the user edits a drafted reply before sending it, the size of the edit says how far off it was.</li>
+    <li><strong>Escalations and repeats.</strong> Asking for a person, or asking the same thing again in other words, usually means the first answer failed.</li>
+    <li><strong>Retention.</strong> Do people come back? Slow to measure, and close to what the business cares about.</li>
+  </ul>
+  <p>In an A/B test choose <em>one</em> primary metric in advance. With 20 metrics at the 5% level, you should expect about one false alarm even when nothing changed. Add a few <span class="term">guardrail metrics</span>, such as latency, cost per conversation and complaints, which must not get clearly worse even if the primary metric improves.</p>
+  <p>Finally, the world moves. Harbor adds a product line, winter brings questions about stoves, and the set you built in June no longer looks like the traffic. Add new cases every month from fresh traffic, from low ratings and from reported bugs. Keep a stable core so that scores can be compared over time, give the set a version number, and retire cases only with a written reason. Then the loop closes: production finds failures, failures become cases, and cases guard the next release.</p>
+<pre><code class="language-python">def corrected_rate(m, sens, spec):
+    """True pass rate implied by a judge's measured pass rate."""
+    return (m + spec - 1) / (sens + spec - 1)
+
+def users_per_group(p_a, p_b, z=1.96 + 0.8416):
+    """5% false alarms, 80% power, one look at the end."""
+    return z ** 2 * (p_a * (1 - p_a) + p_b * (1 - p_b)) / (p_b - p_a) ** 2
+
+print(round(corrected_rate(0.755, 0.95, 0.70), 3))     # 0.7
+print(round(users_per_group(0.60, 0.63)))              # 4126</code></pre>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The pass rate went up, so the release is better.”</strong> It may have broken a critical case while fixing three trivial ones. Read the flips.</li>
+    <li><strong>“The judge agrees with people 90% of the time, so it is accurate.”</strong> If 90% of answers are good, a judge that passes everything also agrees 90% of the time. Look at sensitivity and specificity separately, or at kappa.</li>
+    <li><strong>“Not significant means no difference.”</strong> It means that this test could not tell. With too few users, even a large real difference goes unnoticed. Report the interval.</li>
+    <li><strong>“Significant means important.”</strong> With enough users, a rise of 0.1 percentage points can be significant and not worth the extra cost.</li>
+    <li><strong>“We have thousands of requests, so the sample is large.”</strong> If they come from 50 users, the sample is closer to 50. Count the unit you randomized.</li>
+    <li><strong>“A stratified set gives the product’s pass rate directly.”</strong> Only after weighting each slice by its share of real traffic.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Correcting for an imperfect test is an old problem in medicine, where the same formula estimates how common a disease is from a test with known error rates. For language models an active question is how to combine many cheap judge labels with few human ones so that the interval is valid and as narrow as possible. The weak point is the assumption that the judge errs at the same rate in production as it did in calibration. When the traffic shifts, that can fail quietly.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Teams that ship good LLM products are often the ones with the best evaluation set, and not the cleverest prompt. It lets them change a model in a day, because they can see what broke. Start with fifty cases this week, written by the people who know the customers. A small set that everyone trusts beats a large one that nobody reads.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>The evaluation set, built from real traffic with personal data removed, is the working definition of what the product should do.</li>
+    <li>Stratify so that rare but important cases are measured, and weight by traffic to get an overall rate.</li>
+    <li>Agreement between labelers must be compared with chance; kappa does this, and low values usually point at the guideline.</li>
+    <li>A regression suite reports which cases flipped, and critical cases block a release on their own.</li>
+    <li>A judge’s measured rate is biased by its errors, and can be corrected when its sensitivity and specificity are known from human labels.</li>
+    <li>An A/B test needs a sample size chosen in advance, randomization by user, one primary metric, and no early stopping without a sequential design.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Two of these take a line of arithmetic. Do it before reading the options.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function pc(v, d) { return (v * 100).toFixed(d == null ? 0 : d) + '%'; }
+  function thou(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  /* standard normal cumulative distribution (Abramowitz and Stegun style polynomial, error below 1e-7) */
+  function Phi(x) { var t = 1 / (1 + 0.2316419 * Math.abs(x)), d = Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI), p = d * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return x > 0 ? 1 - p : p; }
+
+  /* ---------------------------------------------------------------- figure 1: random vs stratified sampling */
+  (function () {
+    var PC = 0.92, PR = 0.6, sample = null, est = null;
+    function draw1(st, r) {
+      var nr = 0, i; if (st.how === 'strat') nr = Math.round(0.3 * st.n); else for (i = 0; i < st.n; i++) if (r() < st.f) nr++;
+      var okR = 0, okC = 0; for (i = 0; i < nr; i++) if (r() < PR) okR++; for (i = 0; i < st.n - nr; i++) if (r() < PC) okC++;
+      return { nr: nr, okR: okR, okC: okC };
+    }
+    function run(st) {
+      var r = VZ.rng(100 + st.seed); sample = draw1(st, r);
+      var q = VZ.rng(77), h = VZ.range(20).map(function () { return 0; }), none = 0, vals = [];
+      for (var k = 0; k < 400; k++) { var d = draw1(st, q); if (!d.nr) { none++; continue; } var v = d.okR / d.nr; vals.push(v); h[Math.min(19, Math.floor(v * 20))]++; }
+      vals.sort(function (a, b) { return a - b; }); est = { h: h, none: none, lo: vals.length ? vals[Math.floor(0.025 * vals.length)] : NaN, hi: vals.length ? vals[Math.floor(0.975 * vals.length)] : NaN };
+    }
+    VZ.stage('#v-strata', {
+      height: function (w) { return w < 620 ? 570 : 400; },
+      state: { seed: 1 },
+      controls: [
+        { type: 'seg', key: 'how', label: 'Sampling', options: [['random', 'Random'], ['strat', 'Stratified']] },
+        { type: 'slider', key: 'f', label: 'Rare slice, share of traffic', min: 0.01, max: 0.2, step: 0.01, value: 0.02, fmt: function (v) { return pc(v); } },
+        { type: 'slider', key: 'n', label: 'Sample size', min: 50, max: 500, step: 10, value: 200 },
+        { type: 'button', label: 'Draw another sample', onClick: function (st) { st.seed++; run(st); } }
+      ],
+      init: function (st) { run(st); }, onChange: function (k, v, st) { run(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, A = { x: 14, y: 62, w: narrow ? s.w - 28 : s.w * 0.42, h: narrow ? 150 : 210 }, cols = narrow ? 32 : 25, rows = Math.ceil(st.n / cols), cell = Math.min(A.w / cols, A.h / rows), r = VZ.rng(st.seed * 31 + 7);
+        VZ.text(ctx, 'One evaluation sample', 14, 18, { size: 13, weight: 600 }); VZ.legend(ctx, [{ label: 'common', color: C.faint }, { label: 'rare slice', color: C.amber }], 14, 40);
+        var idx = VZ.range(st.n); for (var i = st.n - 1; i > 0; i--) { var j = r.int(i + 1), t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
+        idx.forEach(function (v, k) { var rare = v < sample.nr; VZ.circle(ctx, A.x + (k % cols + 0.5) * cell, A.y + (Math.floor(k / cols) + 0.5) * cell, Math.min(5, cell * 0.38), { fill: rare ? C.amber : C.faint, alpha: rare ? 1 : 0.55 }); });
+        var y = A.y + rows * cell + 20, nc = st.n - sample.nr, rr = sample.nr ? sample.okR / sample.nr : NaN, rc = sample.okC / nc;
+        VZ.text(ctx, 'Rare slice: ' + sample.okR + ' of ' + sample.nr + ' pass' + (sample.nr ? ' (' + pc(rr) + ')' : ''), 14, y, { size: 13, weight: 600, color: C.amber });
+        VZ.text(ctx, 'Plain average ' + pc((sample.okR + sample.okC) / st.n, 1) + ', weighted ' + (sample.nr ? pc((1 - st.f) * rc + st.f * rr, 1) : 'not possible'), 14, y + 22, { size: 12.5 });
+        VZ.text(ctx, 'True overall rate ' + pc((1 - st.f) * PC + st.f * PR, 1), 14, y + 43, { size: 12.5, color: C.dim });
+        var B = narrow ? { x: 2, y: 318, w: s.w - 8, h: 204 } : { x: s.w * 0.47, y: 40, w: s.w * 0.53 - 6, h: s.h - 84 };
+        VZ.text(ctx, 'What 400 samples say about the rare slice', B.x + (narrow ? 12 : 38), B.y - 20, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, B, { xmin: 0, xmax: 1, ymin: 0, ymax: Math.max(40, VZ.max(est.h) * 1.12), xlabel: 'estimated pass rate, rare slice', xfmt: function (v) { return pc(v); }, xticks: [0, 0.2, 0.4, 0.6, 0.8, 1] });
+        est.h.forEach(function (v, i) { if (v) VZ.rrect(ctx, P.X(i / 20) + 1, P.Y(v), P.w / 20 - 2, P.Y(0) - P.Y(v), 2, { fill: C.blue }); });
+        VZ.line(ctx, P.X(PR), P.y, P.X(PR), P.y + P.h, { color: C.green, width: 2, dash: [5, 4] }); VZ.label(ctx, 'truth ' + pc(PR), P.X(PR) - 6, P.y + 14, { size: 11, color: C.green, align: 'right' });
+        var sum = '95% of samples say ' + pc(est.lo) + ' to ' + pc(est.hi) + (est.none ? '; ' + est.none + ' had no rare case' : '');
+        VZ.text(ctx, sum, narrow ? 14 : Math.min(B.x + 38, s.w - 14 - VZ.measure(ctx, sum, { size: 13, weight: 600 })), s.h - 18, { size: narrow ? 11.5 : 13, weight: 600, color: est.hi - est.lo > 0.4 ? C.rose : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: regression grid */
+  (function () {
+    var CASES = [['where is my order', 'track'], ['my parcel is late', 'track'], ['has it arrived yet', 'track'], ['i want my money back', 'refund'], ['refund order 5512', 'refund'],
+      ['return this tent', 'return'], ['can i send it back', 'return'], ['the zip is broken', 'fault'], ['tent arrived broken', 'fault'], ['a pole snapped', 'fault'],
+      ['cancel my order', 'cancel'], ['stop order 5512', 'cancel'], ['do you ship to norway', 'shipping'], ['cost of delivery', 'shipping']];
+    var REL = [
+      [[/order/, 'track'], [/refund/, 'refund'], [/return/, 'return'], [/broken/, 'fault']],
+      [[/refund|money/, 'refund'], [/cancel/, 'cancel'], [/order/, 'track'], [/return/, 'return'], [/broken/, 'fault']],
+      [[/refund|money/, 'refund'], [/cancel/, 'cancel'], [/order|parcel|arrived/, 'track'], [/return/, 'return'], [/broken/, 'fault']],
+      [[/refund|money/, 'refund'], [/cancel|stop/, 'cancel'], [/ship|deliver/, 'shipping'], [/order|parcel|arrived/, 'track'], [/return/, 'return'], [/broken/, 'fault']],
+      [[/broken|snapped/, 'fault'], [/return|back/, 'return'], [/refund|money/, 'refund'], [/cancel|stop/, 'cancel'], [/ship|deliver/, 'shipping'], [/order|parcel|arrived/, 'track']]
+    ];
+    function predict(rules, text) { for (var i = 0; i < rules.length; i++) if (rules[i][0].test(text)) return rules[i][1]; return 'other'; }
+    var OUT = REL.map(function (r) { return CASES.map(function (c) { return predict(r, c[0]); }); }), OK = OUT.map(function (o) { return o.map(function (p, i) { return p === CASES[i][1]; }); });
+    VZ.stage('#v-grid', {
+      height: function (w) { return w < 620 ? 500 : 470; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'Release 1: four rules, 4 of 14 cases right. A weak start is normal, and now it is a measured one.',
+        'Release 2 looks for “money” and “cancel” before “order”. Three fixes and nothing broken.',
+        'Release 3 adds “parcel” and “arrived” to the tracking rule. Two cases are fixed, and “tent arrived broken” is now sent to tracking.',
+        'Release 4 adds shipping and “stop”. Three fixes. The case broken by release 3 is still broken, and an average would not remind you.',
+        'Release 5 moves faults to the front and sends “back” to returns. Three fixes, and “i want my money back” breaks.'] }],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, n = CASES.length, lw = narrow ? 144 : 190, top = 66, foot = 34, rh = (s.h - top - foot) / n, cw = (s.w - lw - 14) / REL.length, k = VZ.prog(s.stepT, 0.45);
+        VZ.text(ctx, 'Test case', 14, top - 12, { size: 11.5, color: C.dim });
+        CASES.forEach(function (c, i) { VZ.text(ctx, c[0], 14, top + rh * (i + 0.5), { size: narrow ? 11.5 : 12.5, color: C.ink }); });
+        REL.forEach(function (_, j) {
+          var x = lw + j * cw, on = j <= st.step, pass = OK[j].filter(Boolean).length;
+          VZ.text(ctx, (narrow ? 'R' : 'Release ') + (j + 1), x + cw / 2, 16, { size: 12, align: 'center', color: j === st.step ? C.ink : C.dim, weight: j === st.step ? 700 : 500 });
+          if (!on) { VZ.rrect(ctx, x + 3, top, cw - 6, rh * n, 6, { stroke: C.grid, width: 1 }); return; }
+          var a = j === st.step ? k : 1;
+          VZ.text(ctx, pass + '/' + n, x + cw / 2, 38, { size: narrow ? 13 : 15, weight: 700, align: 'center', color: C.ink, alpha: a });
+          CASES.forEach(function (c, i) {
+            var y = top + i * rh, ok = OK[j][i], flip = j > 0 && OK[j - 1][i] !== ok, fill = ok ? C.green : C.rose;
+            VZ.rrect(ctx, x + 3, y + 2, cw - 6, rh - 4, 5, { fill: VZ.mix(C.panel, fill, 0.62), stroke: flip ? (ok ? C.white : C.amber) : null, width: 2.5, alpha: a });
+            VZ.text(ctx, narrow ? (ok ? 'pass' : 'fail') : OUT[j][i], x + cw / 2, y + rh / 2 + 0.5, { size: 11.5, weight: 600, align: 'center', color: C.bg, alpha: a });
+          });
+        });
+        var fixed = 0, broke = 0; if (st.step) OK[st.step].forEach(function (v, i) { if (v && !OK[st.step - 1][i]) fixed++; if (!v && OK[st.step - 1][i]) broke++; });
+        VZ.text(ctx, st.step ? 'Since the last release: ' + fixed + ' fixed, ' + broke + ' broken' : 'First release: nothing to compare with yet', 14, s.h - 14, { size: 13, weight: 600, color: broke ? C.amber : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: judge calibration */
+  (function () {
+    var N = 2000;
+    VZ.stage('#v-judge', {
+      height: function (w) { return w < 620 ? 640 : 410; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'th', label: 'True pass rate θ', min: 0.05, max: 0.95, step: 0.05, value: 0.7, fmt: function (v) { return pc(v); } },
+        { type: 'slider', key: 's1', label: 'Sensitivity (good answers passed)', min: 0.5, max: 1, step: 0.01, value: 0.95, fmt: function (v) { return pc(v); } },
+        { type: 'slider', key: 's0', label: 'Specificity (bad answers failed)', min: 0.5, max: 1, step: 0.01, value: 0.7, fmt: function (v) { return pc(v); } },
+        { type: 'slider', key: 'n', label: 'Human labels', min: 50, max: 2000, step: 50, value: 300 }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, th = st.th, m = th * st.s1 + (1 - th) * (1 - st.s0), J = st.s1 + st.s0 - 1;
+        var agree = th * st.s1 + (1 - th) * st.s0, chance = th * m + (1 - th) * (1 - m), kap = (agree - chance) / (1 - chance);
+        var side = narrow ? Math.min(220, s.w - 28) : Math.min(250, s.h - 150), x = 14, y = 44, wg = side * th;
+        VZ.text(ctx, 'All answers, truth by verdict', x, 16, { size: 13, weight: 600 });
+        [[x, y, wg, side * st.s1, C.green, 'judge: pass'], [x, y + side * st.s1, wg, side * (1 - st.s1), C.orange, ''], [x + wg, y, side - wg, side * (1 - st.s0), C.rose, ''], [x + wg, y + side * (1 - st.s0), side - wg, side * st.s0, C.faint, '']].forEach(function (q) {
+          VZ.rrect(ctx, q[0] + 1, q[1] + 1, Math.max(0, q[2] - 2), Math.max(0, q[3] - 2), 3, { fill: q[4] }); var area = q[2] * q[3] / side / side; if (q[2] > 40 && q[3] > 18) VZ.text(ctx, pc(area), q[0] + q[2] / 2, q[1] + q[3] / 2, { size: 12.5, weight: 700, align: 'center', color: C.bg });
+        });
+        if (th >= 0.3) VZ.text(ctx, 'truly good', x, y - 9, { size: 11, color: C.dim }); if (th <= 0.7) VZ.text(ctx, 'truly bad', x + side, y - 9, { size: 11, color: C.dim, align: 'right' });
+        var lx = narrow ? x : x, ly = y + side + 16; VZ.legend(ctx, [{ label: 'good, passed', color: C.green }, { label: 'good, failed', color: C.orange }], lx, ly, { size: 11.5 }); VZ.legend(ctx, [{ label: 'bad, passed', color: C.rose }, { label: 'bad, failed', color: C.faint }], lx, ly + 19, { size: 11.5 });
+        VZ.text(ctx, 'Agreement ' + pc(agree) + ', kappa ' + VZ.fmt(kap, 2), x, ly + 42, { size: 12.5, weight: 600 });
+        var B = narrow ? { x: 2, y: ly + 76, w: s.w - 6, h: s.h - ly - 76 - 62 } : { x: side + 40, y: 28, w: s.w - side - 46, h: s.h - 28 - 66 };
+        VZ.text(ctx, 'Measured against true pass rate', B.x + 52, B.y - 11, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, B, { xmin: 0, xmax: 1, ymin: 0, ymax: 1, xlabel: 'true pass rate', ylabel: 'measured by the judge', xfmt: function (v) { return pc(v); }, yfmt: function (v) { return pc(v); } });
+        VZ.line(ctx, P.X(0), P.Y(0), P.X(1), P.Y(1), { color: C.dim, dash: [5, 4] });
+        VZ.fn(ctx, P, function (t) { return t * st.s1 + (1 - t) * (1 - st.s0); }, { color: C.blue, n: 2 });
+        VZ.line(ctx, P.X(th), P.Y(0), P.X(th), P.Y(m), { color: C.green, dash: [3, 4] }); VZ.line(ctx, P.X(0), P.Y(m), P.X(th), P.Y(m), { color: C.blue, dash: [3, 4] }); VZ.circle(ctx, P.X(th), P.Y(m), 6, { fill: C.blue, stroke: C.white });
+        var msg = 'the judge is guessing: no estimate', col = C.rose;
+        if (J > 0.02) {
+          var se = Math.sqrt(m * (1 - m) / N + th * th * st.s1 * (1 - st.s1) / (st.n * th) + (1 - th) * (1 - th) * st.s0 * (1 - st.s0) / (st.n * (1 - th))) / J, lo = VZ.clamp(th - 1.96 * se, 0, 1), hi = VZ.clamp(th + 1.96 * se, 0, 1), yy = P.Y(0) - 10;
+          VZ.line(ctx, P.X(lo), yy, P.X(hi), yy, { color: C.green, width: 5 }); VZ.circle(ctx, P.X(th), yy, 5, { fill: C.green, stroke: C.white }); msg = 'corrected ' + pc((m + st.s0 - 1) / J) + ', interval ' + pc(lo) + ' to ' + pc(hi); col = C.green;
+        }
+        VZ.text(ctx, 'measured ' + pc(m, 1) + ' (off by ' + (m >= th ? '+' : '') + VZ.fmt((m - th) * 100, 1) + ' points)', B.x + (narrow ? 12 : 52), s.h - 42, { size: narrow ? 12 : 13.5, weight: 600, color: C.blue });
+        VZ.text(ctx, msg, B.x + (narrow ? 12 : 52), s.h - 18, { size: narrow ? 12 : 13.5, weight: 600, color: col });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: A/B tests and peeking */
+  (function () {
+    var LOOKS = 20, TESTS = 1000, Z = null, first = null, endSig = 0, anySig = 0;
+    function run(st) {
+      var r = VZ.rng(2024), m = st.n / LOOKS, pa = st.p, pb = st.p + st.d, sa = Math.sqrt(m * pa * (1 - pa)), sb = Math.sqrt(m * pb * (1 - pb)); Z = []; first = []; endSig = anySig = 0;
+      for (var t = 0; t < TESTS; t++) {
+        var a = 0, b = 0, path = [], hit = -1;
+        for (var k = 1; k <= LOOKS; k++) { a += m * pa + sa * r.normal(); b += m * pb + sb * r.normal(); var N = m * k, q = (a + b) / (2 * N), z = (b - a) / N / Math.sqrt(2 * q * (1 - q) / N); path.push(z); if (hit < 0 && Math.abs(z) > 1.96) hit = k - 1; }
+        if (Math.abs(path[LOOKS - 1]) > 1.96) endSig++; if (hit >= 0) anySig++; if (t < 40) { Z.push(path); first.push(hit); }
+      }
+    }
+    VZ.stage('#v-ab', {
+      height: function (w) { return w < 620 ? 620 : 420; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'p', label: 'Current rate', min: 0.1, max: 0.8, step: 0.05, value: 0.6, fmt: function (v) { return pc(v); } },
+        { type: 'slider', key: 'd', label: 'True lift (points)', min: 0, max: 0.06, step: 0.005, value: 0.03, fmt: function (v) { return (v * 100).toFixed(1); } },
+        { type: 'slider', key: 'n', label: 'Users per group', min: 200, max: 10000, step: 200, value: 4200, fmt: thou },
+        { type: 'toggle', key: 'peek', label: 'Peek 20 times and stop early' }
+      ],
+      init: function (st) { run(st); }, onChange: function (k, v, st) { if (k !== 'peek') run(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, pa = st.p, pb = pa + st.d, v = pa * (1 - pa) + pb * (1 - pb), pow = function (n) { var z = st.d / Math.sqrt(v / n); return Phi(z - 1.96) + Phi(-z - 1.96); };
+        var share = (st.peek ? anySig : endSig) / TESTS, need = st.d > 0 ? 7.849 * v / st.d / st.d : Infinity;
+        VZ.text(ctx, 'Simulated tests that declare a difference', 14, 16, { size: 12, color: C.dim }); VZ.text(ctx, pc(share, 1), 14, 42, { size: 24, weight: 700, color: st.d === 0 ? (share > 0.08 ? C.rose : C.green) : C.blue });
+        VZ.text(ctx, st.d === 0 ? 'all of them false alarms' : 'true lift ' + (st.d * 100).toFixed(1) + ' points', 110, 43, { size: 12, color: C.dim });
+        var nx = narrow ? 14 : s.w * 0.52, ny = narrow ? 70 : 16; VZ.text(ctx, 'Needed for 80% power: ' + (isFinite(need) ? thou(need) + ' users per group' : 'no lift to detect'), nx, ny, { size: 12.5, weight: 600, color: C.amber });
+        if (!narrow) VZ.text(ctx, 'looking once, at the end', nx, ny + 22, { size: 12, color: C.dim });
+        var top = narrow ? 88 : 66, H = narrow ? (s.h - top - 12) / 2 : s.h - top - 6, A = { x: 2, y: top, w: narrow ? s.w - 6 : s.w * 0.46, h: H }, B = narrow ? { x: 2, y: top + H + 8, w: s.w - 6, h: H } : { x: s.w * 0.48, y: top, w: s.w * 0.52 - 6, h: H };
+        var kf = function (x) { return x ? (x / 1000) + 'k' : '0'; };
+        var P = VZ.plot(ctx, A, { xmin: 0, xmax: 10000, ymin: 0, ymax: 1, xlabel: 'users per group', ylabel: 'chance to declare', xfmt: kf, xticks: [0, 2000, 4000, 6000, 8000, 10000], yfmt: function (q) { return pc(q); } });
+        VZ.line(ctx, P.x, P.Y(0.8), P.x + P.w, P.Y(0.8), { color: C.amber, dash: [5, 4] }); VZ.fn(ctx, P, function (n) { return pow(Math.max(1, n)); }, { color: C.blue });
+        VZ.line(ctx, P.X(st.n), P.y, P.X(st.n), P.y + P.h, { color: C.dim, dash: [3, 4] }); VZ.circle(ctx, P.X(st.n), P.Y(pow(st.n)), 6, { fill: C.blue, stroke: C.white });
+        VZ.label(ctx, 'formula: ' + pc(pow(st.n)), P.X(st.n) + (st.n > 5500 ? -10 : 10), P.Y(pow(st.n)) + (pow(st.n) > 0.2 ? 20 : -20), { size: 11.5, color: C.blue, align: st.n > 5500 ? 'right' : 'left' });
+        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: st.n, ymin: -5, ymax: 6, xlabel: 'users per group so far', ylabel: 'difference / standard error', xfmt: function (x) { return x >= 1000 ? (x / 1000) + 'k' : String(x); } }), xs = VZ.range(LOOKS + 1).map(function (k) { return k * st.n / LOOKS; });
+        Z.forEach(function (z, i) {
+          var hit = first[i], sig = st.peek ? hit >= 0 : Math.abs(z[LOOKS - 1]) > 1.96, stop = st.peek && hit >= 0 ? hit : LOOKS - 1;
+          VZ.curve(ctx, Q, xs.slice(0, stop + 2), [0].concat(z).slice(0, stop + 2), { color: sig ? (st.d === 0 ? C.rose : C.green) : C.faint, width: sig ? 1.6 : 1, alpha: sig ? 0.95 : 0.55 }); if (sig) VZ.dots(ctx, Q, [xs[stop + 1]], [z[stop]], { r: 3.5, color: st.d === 0 ? C.rose : C.green });
+        });
+        [1.96, -1.96].forEach(function (y) { VZ.line(ctx, Q.x, Q.Y(y), Q.x + Q.w, Q.Y(y), { color: C.white, dash: [5, 4], width: 1.3 }); });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A judge passes 90% of truly good answers and fails 80% of truly bad ones. It reports a pass rate of 55%. What is the corrected estimate?',
+      options: ['50%', '55%', '61%', '69%'],
+      answer: 0, why: '\\((0.55 + 0.80 - 1)/(0.90 + 0.80 - 1) = 0.35/0.70 = 0.50\\). Check: \\(0.5 \\times 0.9 + 0.5 \\times 0.2 = 0.55\\). Dividing 0.55 by the sensitivity alone gives 61% and ignores the bad answers that slipped through. See “Calibrating a model judge”.' },
+    { q: 'A test needs 4,000 users per group to detect a lift of 3 points. About how many does it need for a lift of 1 point?',
+      options: ['4,000', '12,000', '36,000', '1,300'],
+      answer: 2, why: 'The sample size grows with \\(1/\\delta^2\\). A lift three times smaller needs about \\(3^2 = 9\\) times as many users. See “From offline to online”.' },
+    { q: 'Your set has 100 common and 100 safety questions. The assistant passes 95 and 70 of them. Safety questions are 5% of traffic. What pass rate should you report for the product?',
+      options: ['82.5%', '93.75%', '95%', '70%'],
+      answer: 1, why: 'Weight by traffic: \\(0.95 \\times 0.95 + 0.05 \\times 0.70 = 0.9375\\). The plain average, 82.5%, treats safety questions as half of the traffic. Report the 70% beside it, because that slice needs work. See “The evaluation set is the specification”.' },
+    { q: 'An A/B test of two identical versions is checked every day for 20 days, and stopped the first time it looks significant at the 5% level. What is the chance of declaring a false winner?',
+      options: ['Exactly 5%', 'Less than 5%, since more data is used', '100%', 'Well above 5%, roughly a quarter'],
+      answer: 3, why: 'Every look gives chance another opportunity, and the test stops only when luck crosses the line. The looks overlap in data, so it is less than \\(1 - 0.95^{20}\\), and still several times the promised 5%. See the last figure.' },
+    { q: '95% of answers are good. A judge that always says “pass” agrees with people 95% of the time. What is its kappa?',
+      options: ['0.95', '0', '0.5', '1'],
+      answer: 1, why: 'Chance agreement is also 95%, because the judge passes everything and people pass 95%. So \\(\\kappa = (0.95 - 0.95)/(1 - 0.95) = 0\\). High agreement can come entirely from an uneven mix. See “Labels, guidelines and agreement”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

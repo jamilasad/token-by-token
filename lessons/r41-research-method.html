@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 41 · Reading papers and running experiments · Token by Token</title>
+<meta name="description" content="How to read a paper in three passes and run an experiment you can defend: hypotheses, tuned baselines, ablations, seeds, intervals, equal compute, tracking and honest reporting.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r41">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Reading papers and running experiments</h1>
+  <p class="lede">For forty weeks you learned what is known. The research path is about how anyone comes to know it. This week you learn to question a paper, and then to run an experiment that would survive the same questions.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You can build, train and evaluate a small transformer. In week 27 you put error bars on an evaluation score. Research adds a harder problem: <em>you</em> choose the experiment, you want it to succeed, and nobody is checking. Most wrong results are not fraud. They come from ordinary choices made by hopeful people: one seed, an untuned baseline, a peek at the test set. This week is a set of habits that protect you from yourself.</p>
+  <p>Almost every number on this page comes from one small study in the lesson notebook: 144 training runs of a tiny transformer that learns to sort eight digits. You will run it yourself.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Read a paper in three passes and write down its claim, its evidence and what would show it false.</li>
+    <li>State a hypothesis, a metric and a refuting outcome before running anything.</li>
+    <li>Run a comparison over several seeds, pair the results and put an interval on the difference.</li>
+    <li>Design an ablation that changes one thing, and check whether the parts interact.</li>
+    <li>Compare two methods at equal tuning effort and equal compute.</li>
+    <li>Write a claim that is as wide as the evidence and no wider.</li>
+  </ul>
+</section>
+
+<section id="passes">
+  <h2>Reading a paper in three passes</h2>
+  <p>Reading a paper from the first word to the last is slow and leaves you with little. Read it three times, with a different question each time, and stop as soon as you have what you need.</p>
+  <ul>
+    <li><strong>Pass one, ten minutes: what is claimed?</strong> Title, abstract, figures with their captions, conclusion. Finish by writing the claim in one sentence of your own. If you cannot, note that too: sometimes the fault is the paper's.</li>
+    <li><strong>Pass two, an hour: what is the evidence?</strong> Go to the main table. What was measured, on what data, and against which <span class="term">baseline</span>, the existing method that the new one is compared with? How many runs are behind each number? Skip the proofs.</li>
+    <li><strong>Pass three, half a day or more: could I rebuild it?</strong> Read the method line by line with a pencil. Work a tiny example by hand. List every setting you would need, and mark the ones the paper does not give. Few papers deserve this pass. The ones you build on do.</li>
+  </ul>
+
+  <figure class="viz" id="v-passes">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Three passes over one paper.</strong> The page on the board is an invented paper about the experiment in this week's notebook. Step through the passes: the lit blocks are what you read, and the list says what you should have written down by the end. The last step is the question that connects reading to research.</figcaption>
+  </figure>
+
+  <p>The last question is the most useful one: <em>what result would have shown this claim to be false?</em> If the authors ran the experiment that could have sunk their idea, and it survived, trust goes up. If no possible result could have counted against the claim, it was never tested. To <span class="term">reproduce</span> a result means getting the same finding again from the description, ideally with your own code. Start with the smallest number in the main table that carries the claim, and match the baseline before you touch the new method.</p>
+</section>
+
+<section id="hypothesis">
+  <h2>Write the hypothesis first</h2>
+  <p>A <span class="term">hypothesis</span> is a statement that an experiment could contradict. “Warmup is important” is a mood. This is a hypothesis: “With learning rate 0.03, 50 steps of warmup raise the sorting accuracy of a two-block post-norm transformer. For the pre-norm version the change is under three points.” (Post-norm normalizes after each block's output is added back; pre-norm, the layout you built in week 20, normalizes before each block.)</p>
+  <p>Before running, write down five things: the question, the prediction, the metric, the number of runs, and the outcome that would prove you wrong. Do it in a file with a date. Afterwards your memory will tell you that you expected whatever happened. The file will not.</p>
+  <p>Here is what the notebook found, as mean accuracy over 8 seeds at learning rate 0.03:</p>
+  <table>
+    <thead><tr><th>Layout</th><th>No warmup</th><th>50 steps of warmup</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td>Post-norm</td><td>0.631</td><td>0.773</td><td>+0.142</td></tr>
+      <tr><td>Pre-norm</td><td>0.876</td><td>0.866</td><td>−0.009</td></tr>
+    </tbody>
+  </table>
+  <p>The prediction held. Before you believe it, ask how much these averages would move if the runs were repeated.</p>
+</section>
+
+<section id="seeds">
+  <h2>Seeds, variance and significance</h2>
+  <p>A <span class="term">seed</span> is the number that starts the random generator. It sets the starting weights and the order of the training data. Two runs that differ only in the seed give different accuracies. In the notebook, one unchanged configuration ran with 8 seeds and scored anywhere from 0.869 to 0.919. A paper that reports one run is showing you one draw from that range.</p>
+  <p>So the spread between runs competes with the effect you want to see. Say method A is truly better by \(\delta\), and each run has a standard deviation \(\sigma\). With \(n\) seeds each, the difference between the two averages has a standard deviation of</p>
+  <div class="math-block">\[ \sigma_{\text{diff}} = \sqrt{\frac{\sigma^2}{n} + \frac{\sigma^2}{n}} = \sigma\sqrt{\frac{2}{n}} \]</div>
+  <p>With \(\delta = 1\) point, \(\sigma = 2\) points and \(n = 3\), that is \(2\sqrt{2/3} \approx 1.63\) points: larger than the effect. The worse method will often win.</p>
+
+  <figure class="viz" id="v-seeds">
+    <div class="viz-stage"></div>
+    <figcaption><strong>How often does the worse method win?</strong> Method A is truly better than B by the amount you set. Each dot is one simulated training run with normal noise, and the bars are averages. Run one experiment at a time, then a hundred, and compare the share of wrong conclusions with the value the formula predicts.</figcaption>
+  </figure>
+
+  <p>Start with an effect of 1, noise of 2 and three seeds, and press “Run 1” until the worse method wins. It takes only a few presses. Then find how many seeds bring the wrong conclusions under 5%. You will need 22 or more. Halving the noise helps as much as taking four times as many seeds.</p>
+
+  <h3>Pair the runs</h3>
+  <p>There is a cheap way to cut the noise. Give both methods the same seeds, so that run 3 of each starts from the same weights and sees the same data, and subtract seed by seed. This is a <span class="term">paired comparison</span>. Luck that the two runs share cancels. The eight paired differences for warmup in the post-norm model were +0.159, +0.028, +0.194, +0.291, +0.210, +0.022, +0.028 and +0.204. Every one is positive.</p>
+  <h3>Put an interval on the difference</h3>
+  <p>Now apply the bootstrap from week 27 to those eight numbers: resample them with replacement 10,000 times and keep the middle 95% of the averages. The result is [+0.075, +0.208]. For pre-norm it is [−0.024, +0.004], which includes zero.</p>
+  <p>A result is called <span class="term">statistically significant</span> when chance alone would rarely produce one as large. For eight pairs you can count exactly: if warmup did nothing, each difference would be equally likely to be positive or negative, giving \(2^8 = 256\) equally likely sign patterns. Only two, all plus and all minus, are as extreme as what we saw, so the <span class="term">p-value</span> is \(2/256 \approx 0.008\).</p>
+  <div class="callout warn"><span class="callout-title">What a p-value does not say</span>
+  <p>It is not the probability that your hypothesis is wrong, and it says nothing about whether the effect is large enough to matter. Report the size and the interval first.</p></div>
+</section>
+
+<section id="forking">
+  <h2>The garden of forking paths</h2>
+  <p>Suppose you try 20 variants of a method and none of them does anything. Each gets a slightly different test score by chance. Report the best one, and you have an “improvement”. No number was faked. The selection did it.</p>
+  <p>Statisticians call this the <span class="term">garden of forking paths</span>. It does not need a deliberate search. Every small decision made after seeing results (drop that seed, train a bit longer, switch the metric) is another fork, and each gives chance one more opportunity to look like progress.</p>
+
+  <figure class="viz" id="v-forks">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Useless variants, impressive score.</strong> Every variant has the same true accuracy, 0.70. On the left, each dot is one variant's score on the test set. The best is chosen and scored again on fresh questions. On the right is the average over 400 repeats of the whole procedure. Raise the number of variants, then change the size of the test set, then choose on a validation set instead.</figcaption>
+  </figure>
+
+  <p>With 20 variants and 200 test questions the reported score is inflated by about six points on average, although nothing works. A larger test set shrinks the inflation. Choosing on a separate validation set removes it from the reported number, because the test score of the winner had no part in making it the winner.</p>
+  <p>That gives two rules. Do all choosing on validation data, and open the test set once. And say how many things you tried. The same trap catches seeds: picking the best seed and calling it “our result” is a search over a variable that means nothing.</p>
+</section>
+
+<section id="ablations">
+  <h2>Ablations: change one thing</h2>
+  <p>A new method often arrives as a bundle: a new layer, a new schedule, more data. An <span class="term">ablation</span> removes one part, keeps everything else fixed, and measures what is lost. Without one you cannot say which part earned the gain.</p>
+  <p>The figure holds a real ablation from the notebook. The full model is a pre-norm transformer with two blocks. Three parts can be switched off: normalization, the feed-forward layer and the residual connections. All 8 combinations were trained with the same 8 seeds.</p>
+
+  <figure class="viz" id="v-ablate">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A real ablation, all eight combinations.</strong> The accuracies are copied from the lesson notebook: 64 runs of a tiny transformer on digit sorting, 200 steps each at learning rate 0.01. Switch parts off and on. The top panel shows the 8 seeds of the full model and of your choice, and the interval is a bootstrap over paired seeds computed in the page.</figcaption>
+  </figure>
+
+  <p>Switch off one part at a time first. Residual connections matter most: without them accuracy falls by about 29 points. The other two cost about 5 points each. Now switch the residual off and leave it off, and toggle the feed-forward layer. Removing it <em>raises</em> accuracy, from 0.611 to 0.730. With the skip path gone, each extra layer is one more place where the signal is scrambled.</p>
+  <p>When the effect of one part depends on another, the parts <span class="term">interact</span>. A table that removes one part at a time cannot show this. You do not need the full grid every time, but when two parts might do the same job, or rely on each other, test the pair.</p>
+</section>
+
+<section id="fair">
+  <h2>Fair comparisons: tuning and compute</h2>
+  <p>At learning rate 0.03 and without warmup, pre-norm beat post-norm by 24.5 points. That number is real, it is significant, and it is misleading. The learning rate suited one side.</p>
+  <p>The notebook then gave both layouts 16 trials, with learning rates from 0.001 to 0.1. The figure treats post-norm as the baseline and pre-norm as the new method, and asks what you would report if the two had received different amounts of tuning.</p>
+
+  <figure class="viz" id="v-tuning">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Unequal tuning budgets.</strong> The curves show the average best validation accuracy when you try that many of the 16 learning rates at random and keep the best, computed exactly from the notebook's 32 real runs. Set the two budgets and read the gap you would report. The second view shows the 32 runs themselves.</figcaption>
+  </figure>
+
+  <p>Give the new method 16 trials and the baseline one, and you can report a gain of 25 points. Give both 16 and half a point is left. Reverse the budgets and the baseline wins. This is why experienced readers look for one sentence in every paper: how the baseline was tuned.</p>
+  <p>There is a second lesson hidden here. When each layout was run again at its chosen learning rate, with 8 fresh seeds and the test set, the scores were 0.895 and 0.842: a gap of 5.3 points, not half a point. The best of 16 noisy trials is partly the best setting and partly the luckiest run. Always rerun the winner before you report it.</p>
+  <h3>Equal compute</h3>
+  <p>Tuning is one budget. Computation is the other. In the practice notebook, a two-layer model and a one-layer model reach the same accuracy after the same number of steps. But a step of the two-layer model costs about twice as much. Give the one-layer model twice the steps, so that both use about the same computation, and it wins by about 10 points. So state what you held equal: steps, tokens, parameters, wall-clock time or arithmetic operations. Each answers a different question.</p>
+</section>
+
+<section id="tracking">
+  <h2>Tracking and reporting</h2>
+  <p>In three weeks you will look at a plot and wonder what made it. <span class="term">Experiment tracking</span> means that every run leaves a record good enough to repeat it: the full <span class="term">config</span> (every setting in one object), the seed, the version of the code, the results and the loss curve.</p>
+<pre><code class="language-python">@dataclass(frozen=True)
+class Config:
+    norm: str = "pre"
+    residual: bool = True
+    warmup: int = 0
+    lr: float = 0.01
+    steps: int = 200
+
+def fingerprint(cfg):                      # same settings, same label
+    text = json.dumps(asdict(cfg), sort_keys=True) + CODE_VERSION
+    return hashlib.sha1(text.encode()).hexdigest()[:8]
+
+LOG.append(dict(id=fingerprint(cfg), config=asdict(cfg), code=CODE_VERSION,
+                seed=seed, val=val_acc, test=test_acc, curve=losses))</code></pre>
+  <p>You can use a tracking service or a text file with one line per run. What matters is that recording is automatic and that failed runs are kept. Never edit a config inside the training script by hand: that change is invisible a week later.</p>
+  <h3>Write the claim with its limits</h3>
+  <p>Compare two sentences about the same runs.</p>
+  <blockquote>Warmup is essential for post-norm transformers.</blockquote>
+  <blockquote>On eight-digit sorting, at learning rate 0.03, warmup raised the accuracy of a two-block post-norm transformer by 14 points (95% interval 7.5 to 20.8, 8 paired seeds). We did not test other tasks or sizes.</blockquote>
+  <p>The second is longer and duller, and a stranger can check it. Add how many configurations you tried and what else you ran. Then report what did not work. A <span class="term">negative result</span> (the effect was absent or the reverse of the prediction) saves the next person the same month. Be careful with its wording: “we found no effect” is honest only next to the interval that says which effects you could have missed.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Fixing the seed makes the result reliable.”</strong> It makes the run repeatable. The same lucky draw will come back every time. Reliability comes from varying the seed and seeing that the conclusion holds.</li>
+    <li><strong>“Error bars overlap, so there is no difference.”</strong> Bars showing the spread of single runs can overlap a great deal while the difference of the averages is clear, above all when runs are paired. Look at the interval of the difference.</li>
+    <li><strong>“The interval includes zero, so the method does nothing.”</strong> It means this experiment could not tell. An interval of [−0.4, +2.1] is compatible with a useful gain. Say what you ruled out.</li>
+    <li><strong>“I never trained on the test set, so it is clean.”</strong> Looking at test scores to pick a setting uses the test set too. Twenty looks inflate a score without one gradient step.</li>
+    <li><strong>“We used the baseline's published settings, so it is fair.”</strong> Those settings were chosen for another task, size or budget. Tune the baseline here, with as many trials as you gave your own method.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Your reputation is the average of your claims. The researchers whose papers get built on are those whose numbers come back when someone else runs the code. Spend your compute on the experiment most likely to kill your idea, and do it early. If the idea dies, you have saved a month. If it lives, you have your main table.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The same habits decide whether to ship. A new prompt that wins by one point on 200 examples after 20 attempts is most likely a fork in the garden. Keep a held-out set that nobody tunes on, log every prompt and model version with its score, and give the current system the same effort as its replacement before you switch.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Read in passes: the claim, then the evidence and the baseline, then the details, and ask what would have shown the claim false.</li>
+    <li>Write the hypothesis, the metric and the refuting outcome before the first run.</li>
+    <li>Run several seeds, pair them, and report the difference with an interval.</li>
+    <li>Ablate one part at a time, and test combinations when parts may interact.</li>
+    <li>Choose on validation data, open the test set once, and say how many things you tried.</li>
+    <li>Give the baseline equal tuning and equal compute, and write a claim no wider than the evidence.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: three passes */
+  (function () {
+    /* blocks of an invented paper, in page fractions: x, y, w, h */
+    var B = [
+      { k: 'title', t: 'Title', x: 0.08, y: 0.03, w: 0.84, h: 0.08 }, { k: 'abs', t: 'Abstract', x: 0.08, y: 0.13, w: 0.84, h: 0.12 },
+      { k: 'method', t: 'Method', x: 0.08, y: 0.28, w: 0.4, h: 0.4 }, { k: 'fig', t: 'Figure 1', x: 0.52, y: 0.28, w: 0.4, h: 0.19 },
+      { k: 'table', t: 'Main table', x: 0.52, y: 0.49, w: 0.4, h: 0.19 }, { k: 'setup', t: 'Setup and tuning', x: 0.08, y: 0.71, w: 0.4, h: 0.12 },
+      { k: 'abl', t: 'Ablations', x: 0.52, y: 0.71, w: 0.4, h: 0.12 }, { k: 'conc', t: 'Conclusion', x: 0.08, y: 0.86, w: 0.84, h: 0.1 }];
+    var LIT = [[], ['title', 'abs', 'fig', 'conc'], ['table', 'setup', 'abl'], ['method', 'setup'], ['conc', 'table']];
+    var NOTE = [
+      ['Before you start', 'Why am I reading this?', 'What do I already believe about it?'],
+      ['Pass 1: the claim', 'Claim: warmup rescues post-norm at a high learning rate.', 'Kind of paper: one controlled comparison.', 'Worth a second pass? Yes.'],
+      ['Pass 2: the evidence', 'Metric: accuracy on fresh sequences.', 'Baseline: the same model without warmup.', 'Runs behind each number: 8 seeds.', 'Baseline tuned? Only one learning rate.'],
+      ['Pass 3: could I rebuild it?', 'Given: width, blocks, steps, batch size.', 'Missing: how weights start, optimizer settings.', 'Smallest number to match first: the baseline.'],
+      ['What would show it false?', 'An interval for the gain that includes zero.', 'Then: does it hold at each model’s own best learning rate?', 'That question is your next experiment.']];
+    VZ.stage('#v-passes', {
+      height: function (w) { return w < 620 ? 620 : 400; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'An unread paper. Decide what you want from it before you open it.',
+        'Pass one: title, abstract, figures, conclusion. You leave with the claim in your own words.',
+        'Pass two: the main table, the setup and the ablations. You leave knowing what was measured, against what, and how many runs stand behind it.',
+        'Pass three: the method, line by line. You leave with a list of everything you would need to rebuild it, including what the paper does not say.',
+        'Last question: which result would have contradicted the claim, and did anybody look for it?'] }],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, k = VZ.prog(s.stepT, 0.5), ph = narrow ? 340 : s.h - 28, pw = Math.min(narrow ? s.w - 60 : s.w * 0.46, ph * 0.86);
+        var px = narrow ? (s.w - pw) / 2 : 24, py = 14;
+        VZ.rrect(ctx, px, py, pw, ph, 8, { fill: C.panel, stroke: C.axis });
+        B.forEach(function (b) {
+          var on = LIT[st.step].indexOf(b.k) >= 0, a = on ? 0.35 + 0.65 * k : 0.35, x = px + b.x * pw, y = py + b.y * ph, w = b.w * pw, h = b.h * ph;
+          VZ.rrect(ctx, x, y, w, h, 5, { fill: on ? VZ.mix(C.panel, C.amber, 0.22 * k) : C.bg, stroke: on ? C.amber : C.grid, width: on ? 2 : 1, alpha: on ? 1 : 0.8 });
+          VZ.text(ctx, b.t, x + 8, y + 12, { size: 12, weight: 600, color: on ? C.ink : C.dim, alpha: on ? a : 1 });
+          for (var yy = y + 26, i = 0; yy < y + h - 5; yy += 9, i++) VZ.line(ctx, x + 8, yy, x + 8 + (w - 16) * (0.72 + 0.28 * Math.abs(Math.sin(i * 1.7 + b.y * 9))), yy, { color: on ? C.amber : C.axis, width: 2, alpha: on ? 0.55 : 0.4 });
+        });
+        var nx = narrow ? 18 : px + pw + 34, ny = narrow ? py + ph + 24 : 34, nw = s.w - nx - 18, note = NOTE[st.step];
+        VZ.text(ctx, note[0], nx, ny, { size: 16, weight: 700, color: C.amber }); ny += 24;
+        note.slice(1).forEach(function (t, i) {
+          VZ.circle(ctx, nx + 4, ny + 9, 3, { fill: C.green, alpha: VZ.prog(s.stepT, 0.4, 0.15 * i) });
+          ny += VZ.wrap(ctx, t, nx + 18, ny, nw - 18, { size: narrow ? 13 : 14.5, color: C.ink, alpha: VZ.prog(s.stepT, 0.4, 0.15 * i) }) + (narrow ? 8 : 14);
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: seed variance */
+  (function () {
+    function phi(z) { /* normal distribution function, by summing the density */
+      var n = 400, h = z / n, sum = 0; for (var i = 0; i < n; i++) { var x = (i + 0.5) * h; sum += Math.exp(-x * x / 2) * h; } return 0.5 + sum / Math.sqrt(2 * Math.PI);
+    }
+    var r = VZ.rng(41);
+    function experiment(st) {
+      var A = [], B = []; for (var i = 0; i < st.n; i++) { A.push(80 + st.effect + st.noise * r.normal()); B.push(80 + st.noise * r.normal()); }
+      st.A = A; st.B = B; st.total++; if (VZ.mean(B) > VZ.mean(A)) st.wrong++;
+    }
+    function reset(st) { st.total = 0; st.wrong = 0; experiment(st); }
+    VZ.stage('#v-seeds', {
+      height: function (w) { return w < 620 ? 500 : 370; },
+      state: { total: 0, wrong: 0, A: [], B: [] },
+      controls: [
+        { type: 'slider', key: 'effect', label: 'True effect (points)', min: 0, max: 3, step: 0.1, value: 1, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'noise', label: 'Noise per run (points)', min: 0.2, max: 4, step: 0.1, value: 2, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'n', label: 'Seeds per method', min: 1, max: 40, step: 1, value: 3 },
+        { type: 'button', label: 'Run 1', onClick: function (st) { experiment(st); } },
+        { type: 'button', label: 'Run 100', onClick: function (st) { for (var i = 0; i < 100; i++) experiment(st); } }
+      ],
+      init: reset,
+      onChange: function (key, v, st) { reset(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, L = narrow ? { x: 4, y: 34, w: s.w - 8, h: 250 } : { x: 6, y: 34, w: s.w * 0.6, h: s.h - 44 };
+        VZ.text(ctx, 'Latest experiment', L.x + 40, 18, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, L, { xmin: 68, xmax: 94, ymin: 0, ymax: 3, yticks: [], xlabel: 'accuracy of each run (%)' });
+        [['A (truly better)', st.A, C.green, 2.1], ['B (truly worse)', st.B, C.rose, 0.8]].forEach(function (m) {
+          var y = P.Y(m[3]), mean = VZ.mean(m[1]);
+          VZ.line(ctx, P.x, y, P.x + P.w, y, { color: C.axis, width: 1 });
+          m[1].forEach(function (v, i) { VZ.circle(ctx, P.X(VZ.clamp(v, 68, 94)), y + ((i % 5) - 2) * 3.5, 4.5, { fill: m[2], alpha: 0.65 }); });
+          VZ.line(ctx, P.X(VZ.clamp(mean, 68, 94)), y - 24, P.X(VZ.clamp(mean, 68, 94)), y + 24, { color: C.white, width: 3 });
+          VZ.text(ctx, m[0], P.x + 8, y - 38, { size: 12.5, weight: 600, color: m[2] });
+          VZ.text(ctx, 'mean ' + VZ.fmt(mean, 1), P.x + P.w - 8, y - 38, { size: 12, color: C.ink, align: 'right', mono: true });
+        });
+        var bWins = VZ.mean(st.B) > VZ.mean(st.A);
+        VZ.label(ctx, bWins ? 'You would conclude: B is better. Wrong.' : 'You would conclude: A is better. Right.', P.x + P.w / 2, P.y + P.h - 16, { align: 'center', size: narrow ? 11.5 : 12.5, color: bWins ? C.rose : C.green });
+        var R = narrow ? { x: 18, y: 312, w: s.w - 36 } : { x: L.x + L.w + 26, y: 34, w: s.w - L.x - L.w - 46 };
+        var rate = st.wrong / Math.max(1, st.total), theory = 1 - phi(st.effect / (st.noise * Math.sqrt(2 / st.n)));
+        VZ.text(ctx, 'Wrong conclusions so far', R.x, R.y - (narrow ? 0 : 16), { size: 13, weight: 600 });
+        VZ.text(ctx, st.wrong + ' of ' + st.total + '  =  ' + VZ.fmt(rate * 100, 1) + '%', R.x, R.y + (narrow ? 26 : 18), { size: 20, weight: 700, color: C.rose });
+        var by = R.y + (narrow ? 50 : 54);
+        [['measured', rate, C.rose], ['predicted by the formula', theory, C.amber]].forEach(function (b, i) {
+          var y = by + i * (narrow ? 44 : 56);
+          VZ.text(ctx, b[0], R.x, y, { size: 12, color: C.dim });
+          VZ.rrect(ctx, R.x, y + 11, R.w, 14, 4, { fill: C.panel });
+          VZ.rrect(ctx, R.x, y + 11, Math.max(2, R.w * Math.min(1, b[1] / 0.6)), 14, 4, { fill: b[2] });
+          VZ.text(ctx, VZ.fmt(b[1] * 100, 1) + '%', R.x + R.w, y, { size: 12, align: 'right', color: C.ink, mono: true });
+        });
+        var ny = by + (narrow ? 94 : 126);
+        VZ.wrap(ctx, 'Noise of the difference: ' + VZ.fmt(st.noise, 1) + ' × √(2/' + st.n + ') = ' + VZ.fmt(st.noise * Math.sqrt(2 / st.n), 2) + ' points, against an effect of ' + VZ.fmt(st.effect, 1) + '.', R.x, ny, R.w, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: forking paths */
+  (function () {
+    var p = 0.7, K = 100, REP = 400, cdf = {}, avg = {};
+    function table(n) { /* cumulative binomial(n, 0.7) */
+      if (cdf[n]) return cdf[n]; var lf = [0], out = [], c = 0; for (var i = 1; i <= n; i++) lf.push(lf[i - 1] + Math.log(i));
+      for (i = 0; i <= n; i++) { c += Math.exp(lf[n] - lf[i] - lf[n - i] + i * Math.log(p) + (n - i) * Math.log(1 - p)); out.push(c); } return (cdf[n] = out);
+    }
+    function draw1(n, u) { var t = table(n), a = 0, b = n; while (a < b) { var m = (a + b) >> 1; if (t[m] > u) b = m; else a = m + 1; } return a / n; }
+    function averages(n) { /* average best-of-k score for every k, over REP repeats */
+      if (avg[n]) return avg[n]; var r = VZ.rng(1000 + n), out = VZ.range(K).map(function () { return 0; });
+      for (var j = 0; j < REP; j++) { var best = 0; for (var k = 0; k < K; k++) { best = Math.max(best, draw1(n, r())); out[k] += best / REP; } } return (avg[n] = out);
+    }
+    function redraw(st) {
+      var r = VZ.rng(st.seed * 101 + 7); st.val = []; st.test = []; for (var i = 0; i < K; i++) { st.test.push(draw1(st.n, r())); }
+      for (i = 0; i < K; i++) st.val.push(draw1(st.n, r())); st.fresh = draw1(st.n, r()); st.avg = averages(st.n);
+    }
+    VZ.stage('#v-forks', {
+      height: function (w) { return w < 620 ? 680 : 390; },
+      state: { seed: 2 },
+      controls: [
+        { type: 'slider', key: 'k', label: 'Variants tried', min: 1, max: 100, step: 1, value: 20 },
+        { type: 'seg', key: 'n', label: 'Test questions', options: [[50, '50'], [200, '200'], [1000, '1000']], value: 200 },
+        { type: 'toggle', key: 'useVal', label: 'Choose on validation' },
+        { type: 'button', label: 'Try again', onClick: function (st) { st.seed++; redraw(st); } }
+      ],
+      init: redraw,
+      onChange: function (key, v, st) { if (key === 'n') redraw(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, lf = s.w < 700 ? 0.48 : 0.52, L = narrow ? { x: 4, y: 36, w: s.w - 8, h: 262 } : { x: 6, y: 36, w: s.w * lf, h: s.h - 46 };
+        var R = narrow ? { x: 4, y: 336, w: s.w - 8, h: s.h - 342 } : { x: s.w * lf + 14, y: 36, w: s.w * (1 - lf) - 22, h: s.h - 46 };
+        var pickFrom = st.useVal ? st.val : st.test, shown = pickFrom.slice(0, st.k), bi = VZ.argmax(shown), reported = st.test[bi];
+        VZ.text(ctx, (st.useVal ? 'Validation' : 'Test') + ' scores of ' + st.k + ' useless variant' + (st.k > 1 ? 's' : ''), L.x + 38, 18, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, L, { xmin: 0.45, xmax: 0.95, ymin: 0, ymax: 1, yticks: [], xlabel: 'accuracy' }), stack = {};
+        VZ.line(ctx, P.X(p), P.y, P.X(p), P.y + P.h, { color: C.green, width: 1.5, dash: [5, 5] });
+        shown.forEach(function (v, i) {
+          var key = Math.round(v * 100); stack[key] = (stack[key] || 0) + 1;
+          VZ.circle(ctx, P.X(VZ.clamp(v, 0.45, 0.95)), P.Y(0.3) - (stack[key] - 1) * 8, i === bi ? 6 : 3.6, { fill: i === bi ? C.amber : C.blue, alpha: i === bi ? 1 : 0.7 });
+        });
+        VZ.text(ctx, 'true accuracy 0.70', P.X(p) - 8, P.y + 12, { size: 12, color: C.green, align: 'right' });
+        VZ.label(ctx, 'you report ' + VZ.fmt(reported, 3), P.x + 8, P.Y(0.18), { size: 12.5, color: C.amber });
+        VZ.label(ctx, 'fresh data ' + VZ.fmt(st.fresh, 3), P.x + 8, P.Y(0.07), { size: 12.5, color: C.green });
+        VZ.text(ctx, 'Average over 400 repeats', R.x + 52, R.y - 18, { size: 13, weight: 600 });
+        var Q = VZ.plot(ctx, R, { xmin: 1, xmax: 100, ymin: 0.68, ymax: 0.9, xticks: [1, 25, 50, 75, 100], xlabel: 'variants tried', ylabel: 'accuracy', yfmt: function (v) { return v.toFixed(2); } });
+        var ks = VZ.range(K).map(function (i) { return i + 1; });
+        VZ.line(ctx, Q.X(1), Q.Y(p), Q.X(100), Q.Y(p), { color: C.green, width: 2 });
+        VZ.curve(ctx, Q, ks, st.avg, { color: C.amber, alpha: st.useVal ? 0.35 : 1 });
+        VZ.circle(ctx, Q.X(st.k), Q.Y(st.useVal ? p : st.avg[st.k - 1]), 6, { fill: st.useVal ? C.green : C.amber });
+        VZ.text(ctx, 'best of k, on the scores used to choose', Q.x + 10, Q.y + 12, { size: 11.5, color: C.amber });
+        VZ.text(ctx, 'the chosen one, on other data', Q.x + 10, Q.y + 29, { size: 11.5, color: C.green });
+        VZ.label(ctx, (Q.w < 285 ? 'average inflation: ' : 'average inflation of your report: ') + (st.useVal ? '0' : '+' + VZ.fmt((st.avg[st.k - 1] - p) * 100, 1)) + ' points', Q.x + Q.w - 6, Q.y + 50, { align: 'right', size: 12, color: st.useVal ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: a real ablation (numbers from notebooks/r41/lesson) */
+  (function () {
+    /* key: normalization, feed-forward, residual; 8 seeds each */
+    var G = { '111': [0.893, 0.902, 0.916, 0.906, 0.897, 0.869, 0.919, 0.871], '011': [0.848, 0.766, 0.92, 0.871, 0.822, 0.832, 0.878, 0.868], '101': [0.866, 0.865, 0.814, 0.871, 0.873, 0.836, 0.83, 0.81],
+      '110': [0.536, 0.649, 0.655, 0.598, 0.543, 0.694, 0.623, 0.59], '100': [0.727, 0.749, 0.728, 0.695, 0.725, 0.68, 0.803, 0.731], '010': [0.6, 0.74, 0.735, 0.652, 0.637, 0.752, 0.71, 0.669],
+      '001': [0.877, 0.804, 0.817, 0.839, 0.831, 0.822, 0.82, 0.832], '000': [0.786, 0.682, 0.748, 0.733, 0.803, 0.749, 0.778, 0.76] };
+    var ORDER = ['111', '011', '101', '110', '001', '010', '100', '000'], NAMES = ['norm', 'feed-fwd', 'residual'];
+    function ci(d) {
+      var r = VZ.rng(5), m = []; for (var i = 0; i < 4000; i++) { var a = 0; for (var j = 0; j < d.length; j++) a += d[r.int(d.length)]; m.push(a / d.length); }
+      m.sort(function (a, b) { return a - b; }); return [m[100], m[3899]];
+    }
+    function keyOf(st) { return (st.norm ? '1' : '0') + (st.mlp ? '1' : '0') + (st.res ? '1' : '0'); }
+    function calc(st) { var d = VZ.sub(G[keyOf(st)], G['111']); st.d = VZ.mean(d); st.ci = ci(d); }
+    VZ.stage('#v-ablate', {
+      height: function (w) { return w < 620 ? 560 : 430; },
+      state: { norm: true, mlp: true, res: true },
+      controls: [{ type: 'toggle', key: 'norm', label: 'Normalization' }, { type: 'toggle', key: 'mlp', label: 'Feed-forward layer' }, { type: 'toggle', key: 'res', label: 'Residual connections' }],
+      init: calc, onChange: function (k, v, st) { calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, key = keyOf(st), P = VZ.plot(ctx, { x: 4, y: 26, w: s.w - 8, h: 138 }, { xmin: 0.5, xmax: 0.95, ymin: 0, ymax: 2, yticks: [], xlabel: 'accuracy, one dot per seed', xfmt: function (v) { return v.toFixed(1); }, xticks: [0.5, 0.6, 0.7, 0.8, 0.9] });
+        [['111', 1.45, C.blue], [key, 0.5, C.amber]].forEach(function (row) {
+          G[row[0]].forEach(function (v) { VZ.circle(ctx, P.X(v), P.Y(row[1]), 5, { fill: row[2], alpha: 0.7 }); });
+          var m = P.X(VZ.mean(G[row[0]])); VZ.line(ctx, m, P.Y(row[1]) - 13, m, P.Y(row[1]) + 13, { color: C.white, width: 3 });
+        });
+        VZ.legend(ctx, [{ label: 'full model', color: C.blue }, { label: 'your choice', color: C.amber }], P.x, 14);
+        var txt = key === '111' ? 'This is the full model. Switch something off.' : 'change ' + (st.d >= 0 ? '+' : '−') + VZ.fmt(Math.abs(st.d) * 100, 1) + ' points   95% interval [' + VZ.fmt(st.ci[0] * 100, 1) + ', ' + VZ.fmt(st.ci[1] * 100, 1) + ']';
+        VZ.wrap(ctx, txt, P.x, 178, s.w - P.x - 12, { size: narrow ? 12.5 : 14, weight: 600, color: key === '111' ? C.dim : C.rose });
+        var ty = 224, rh = (s.h - ty - 12) / 8, cx = narrow ? [40, 98, 156] : [70, 160, 250], barX = narrow ? 196 : 310, barW = s.w - barX - 62;
+        NAMES.forEach(function (n, i) { VZ.text(ctx, n, cx[i], ty - 10, { size: 11.5, color: C.dim, align: 'center' }); });
+        ORDER.forEach(function (k, i) {
+          var y = ty + i * rh + rh / 2, on = k === key, m = VZ.mean(G[k]);
+          if (on) VZ.rrect(ctx, 6, y - rh / 2 + 1, s.w - 12, rh - 2, 6, { fill: VZ.alpha(C.amber, 0.14), stroke: C.amber });
+          for (var j = 0; j < 3; j++) { if (k[j] === '1') VZ.circle(ctx, cx[j], y, 5, { fill: C.green }); else VZ.circle(ctx, cx[j], y, 5, { stroke: C.faint }); }
+          VZ.rrect(ctx, barX, y - 6, barW, 12, 3, { fill: C.panel });
+          VZ.rrect(ctx, barX, y - 6, barW * m, 12, 3, { fill: on ? C.amber : C.blue });
+          VZ.text(ctx, VZ.fmt(m, 3), barX + barW + 10, y, { size: 12, mono: true, color: on ? C.ink : C.dim });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: tuning budgets (numbers from notebooks/r41/lesson) */
+  (function () {
+    var PRE = [0.563, 0.616, 0.683, 0.747, 0.816, 0.831, 0.833, 0.91, 0.881, 0.893, 0.87, 0.893, 0.867, 0.797, 0.806, 0.31];
+    var POST = [0.568, 0.635, 0.654, 0.707, 0.79, 0.839, 0.842, 0.879, 0.905, 0.896, 0.786, 0.752, 0.589, 0.327, 0.285, 0.097];
+    var lx = VZ.linspace(-3, -1, 16), ks = VZ.range(16).map(function (i) { return i + 1; });
+    function choose(n, k) { if (k > n || k < 0) return 0; var r = 1; for (var i = 0; i < k; i++) r = r * (n - i) / (i + 1); return r; }
+    function expBest(a) { var s = a.slice().sort(function (p, q) { return p - q; }); return ks.map(function (k) { return VZ.sum(s.map(function (v, i) { return v * choose(i, k - 1) / choose(16, k); })); }); }
+    var eN = expBest(PRE), eB = expBest(POST);
+    VZ.stage('#v-tuning', {
+      height: function (w) { return w < 620 ? 430 : 400; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'kn', label: 'Trials for the new method', min: 1, max: 16, step: 1, value: 16 },
+        { type: 'slider', key: 'kb', label: 'Trials for the baseline', min: 1, max: 16, step: 1, value: 1 },
+        { type: 'seg', key: 'view', label: 'View', options: [['best', 'Best so far'], ['runs', 'All 32 runs']] }
+      ],
+      draw: function (ctx, s, st) {
+        var box = { x: 4, y: 62, w: s.w - 10, h: s.h - 68 }, a = eN[st.kn - 1], b = eB[st.kb - 1], gap = (a - b) * 100;
+        VZ.legend(ctx, [{ label: 'new method (pre-norm)', color: C.green }, { label: 'baseline (post-norm)', color: C.rose }], 16, 16, { size: s.w < 400 ? 11 : 12 });
+        if (st.view === 'runs') {
+          var P = VZ.plot(ctx, box, { xmin: -3, xmax: -1, ymin: 0, ymax: 1, xticks: [-3, -2.5, -2, -1.5, -1], xfmt: function (v) { return VZ.fmt(Math.pow(10, v), v === -3 ? 3 : v < -1.6 && v !== -2 ? 4 : v === -1.5 ? 3 : 2); }, xlabel: 'learning rate (log scale)', ylabel: 'validation accuracy' });
+          VZ.curve(ctx, P, lx, PRE, { color: C.green }); VZ.dots(ctx, P, lx, PRE, { color: C.green, r: 4 }); VZ.curve(ctx, P, lx, POST, { color: C.rose }); VZ.dots(ctx, P, lx, POST, { color: C.rose, r: 4 });
+          var note = 'One run per dot. The gap depends on the learning rate you pick.';
+          if (s.w < 420) VZ.wrap(ctx, note, 16, 31, s.w - 32, { size: 11, lh: 15, color: C.dim }); else VZ.text(ctx, note, 16, 42, { size: 12.5, color: C.dim }); return;
+        }
+        VZ.text(ctx, 'You would report: ' + (gap >= 0 ? '+' : '−') + VZ.fmt(Math.abs(gap), 1) + ' points for the new method', 16, 42, { size: s.w < 400 ? 12 : 14, weight: 700, color: C.amber });
+        var Q = VZ.plot(ctx, box, { xmin: 0.5, xmax: 16.5, ymin: 0.6, ymax: 0.95, xticks: [1, 4, 8, 12, 16], xlabel: 'tuning trials', ylabel: 'average best validation accuracy', yfmt: function (v) { return v.toFixed(2); } });
+        VZ.curve(ctx, Q, ks, eN, { color: C.green }); VZ.curve(ctx, Q, ks, eB, { color: C.rose });
+        var ya = Q.Y(a), yb = Q.Y(b), xa = Q.X(st.kn), xb = Q.X(st.kb);
+        VZ.line(ctx, xa, ya, xb, ya, { color: C.amber, dash: [4, 4] }); VZ.line(ctx, xb, ya, xb, yb, { color: C.amber, width: 2.5 });
+        VZ.circle(ctx, xa, ya, 7, { fill: C.green, stroke: C.white, width: 2 }); VZ.circle(ctx, xb, yb, 7, { fill: C.rose, stroke: C.white, width: 2 });
+        VZ.text(ctx, VZ.fmt(a, 3), VZ.clamp(xa, Q.x + 24, Q.x + Q.w - 24), ya - 18, { size: 12, align: 'center', mono: true, color: C.green }); VZ.text(ctx, VZ.fmt(b, 3), VZ.clamp(xb, Q.x + 24, Q.x + Q.w - 24), yb + 19, { size: 12, align: 'center', mono: true, color: C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'Method A is truly better by 1 point, and single runs vary with a standard deviation of 3 points. You run 18 seeds of each. What is the standard deviation of the difference between the two averages?',
+      options: ['3 points', 'About 0.17 points', '1 point', '6 points'],
+      answer: 2, why: 'It is \\(\\sigma\\sqrt{2/n} = 3\\sqrt{2/18} = 1\\) point, exactly as large as the effect. Even with 18 seeds the worse method would win about one time in six. See “Seeds, variance and significance”.' },
+    { q: 'You try 30 prompts, score each on the test set and report the best score. None of the prompts is really better than another. What will a fresh test set most likely show for your chosen prompt?',
+      options: ['A lower score, near the true accuracy that all of them share', 'The same score, because the test set was never trained on', 'A higher score, because the best prompt was found', 'A score of zero'],
+      answer: 0, why: 'The best of 30 noisy scores is high partly because of luck, and luck does not repeat. Choosing by test score uses up the test set even without training on it. See “The garden of forking paths”.' },
+    { q: 'In the ablation, removing the feed-forward layer costs 5 points when residual connections are present and gains 12 points when they are absent. What follows?',
+      options: ['The feed-forward layer is useless', 'The two parts interact, so the effect of one must be reported together with the state of the other', 'The experiment has a bug, because an effect cannot change sign', 'Residual connections are useless'],
+      answer: 1, why: 'The effect of a part depends on what else is in the model. A table that removes one part at a time from the full model cannot show this. See “Ablations: change one thing”.' },
+    { q: 'A paper tunes its new method with 50 trials and runs the baseline with the settings from its original publication. The new method wins by 2 points. What is the best reading?',
+      options: ['The new method is better, since both numbers are real', 'The baseline is better', 'The comparison is invalid only if the seeds differ', 'The gap mixes the method with the tuning effort, so it could shrink or vanish with an equally tuned baseline'],
+      answer: 3, why: 'In the notebook the same two models differ by 25 points or by half a point, depending only on how many trials each received. See “Fair comparisons: tuning and compute”.' },
+    { q: 'Your interval for an improvement is [−0.3, +1.9] points over 6 paired seeds. Which sentence belongs in the paper?',
+      options: ['“The method has no effect.”', '“The method improves accuracy by up to 1.9 points.”', '“Six seeds could not settle the sign of the effect. Gains above about 2 points are unlikely.”', 'Nothing: add seeds quietly until the interval excludes zero'],
+      answer: 2, why: 'The interval includes zero, so the direction is open, and it also bounds the effect. Adding seeds until the result looks right, without saying so, is another forking path. See “Tracking and reporting”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

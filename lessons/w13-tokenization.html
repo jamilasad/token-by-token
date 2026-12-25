@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 13 · Tokenization · Token by Token</title>
+<meta name="description" content="How text becomes integers: Unicode and UTF-8 bytes, character, word and subword tokenizers, byte-pair encoding from scratch, special tokens and the odd behaviors tokenizers cause.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w13">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Tokenization</h1>
+  <p class="lede">A neural network eats numbers, not text. Something has to cut a sentence into pieces and give every piece an integer. This week you build the piece-cutter that most large language models use, and you learn why so many strange model behaviors start here.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 12 you built a bigram model that predicts the next character. Characters were an easy choice: there are few of them, and a count table with 27 rows fits on a screen. But we picked them without asking whether they were a good choice. The unit a model reads and writes is called a <span class="term">token</span>, the full list of units it knows is its <span class="term">vocabulary</span>, and the program that turns text into token numbers and back is its <span class="term">tokenizer</span>. Every model in the rest of this course sees the world through one.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain what a Unicode code point is, and work out how many bytes a character takes in UTF-8.</li>
+    <li>Compare character, word and subword tokenizers on vocabulary size, unknown words and sequence length.</li>
+    <li>Train byte-pair encoding by hand on a tiny corpus, then encode a word it has never seen.</li>
+    <li>Say in two sentences how WordPiece and unigram tokenizers differ from byte-pair encoding.</li>
+    <li>Trace a strange model behavior, such as poor spelling, back to the tokenizer.</li>
+  </ul>
+</section>
+
+<section id="bytes">
+  <h2>Text is already numbers</h2>
+  <p>A computer never stores a letter. It stores a number and agrees on what the number means. The agreement almost everyone uses is <span class="term">Unicode</span>, a catalog that gives every character in every writing system its own number, called a <span class="term">code point</span>. Code points are usually written in hexadecimal (base 16, with the digits 0 to 9 and then A to F) after the prefix U+. The letter A is U+0041, which is 65 in ordinary decimal.</p>
+  <p>Code points run past one million, so one byte, which can only hold the numbers 0 to 255, is not enough for all of them. <span class="term">UTF-8</span> is the rule that turns a code point into bytes. It uses one byte for the most common English characters and up to four for the rest:</p>
+  <table>
+    <thead><tr><th>Character</th><th>Code point</th><th>UTF-8 bytes (hex)</th><th>Number of bytes</th></tr></thead>
+    <tbody>
+      <tr><td>A</td><td>U+0041</td><td>41</td><td>1</td></tr>
+      <tr><td>é</td><td>U+00E9</td><td>C3 A9</td><td>2</td></tr>
+      <tr><td>न (Hindi “na”)</td><td>U+0928</td><td>E0 A4 A8</td><td>3</td></tr>
+      <tr><td>𝄞 (a musical clef)</td><td>U+1D11E</td><td>F0 9D 84 9E</td><td>4</td></tr>
+    </tbody>
+  </table>
+  <p>Python shows you both views. <code>ord</code> gives the code point and <code>encode</code> gives the bytes:</p>
+<pre><code class="language-python">ord("é")                          # 233, which is 0xE9
+list("é".encode("utf-8"))         # [195, 169]: two bytes
+bytes([195, 169]).decode("utf-8") # 'é'
+len("café"), len("café".encode("utf-8"))   # (4, 5)</code></pre>
+  <p>This gives us a first tokenizer for free. Use the bytes themselves as tokens. The vocabulary has exactly 256 entries, and there is no text in any language that it cannot represent. The price is length. A page of English becomes thousands of tokens, a page of Hindi about three times as many again, and the model has to carry information across all of them. We want something that keeps the “nothing is unknown” property and gives shorter sequences.</p>
+</section>
+
+<section id="schemes">
+  <h2>Characters, words or something in between</h2>
+  <p>There are two obvious ways to cut text, and each fails in its own way.</p>
+  <p>A <span class="term">character tokenizer</span> makes every character a token. The vocabulary is small and nearly everything can be written with it. But sequences are long, and a single character carries almost no meaning, so the model must spend effort putting words back together.</p>
+  <p>A <span class="term">word tokenizer</span> makes every word a token. Sequences are short and each token means something. But languages have an enormous number of words, and new ones appear every day: names, typos, product codes. Any word that is not in the vocabulary has to be replaced by a stand-in called the <span class="term">unknown token</span>, often written [UNK]. The original word is lost and no later layer can recover it. Related words are a problem too. “train”, “trains” and “trained” get three unrelated numbers.</p>
+  <p>A <span class="term">subword tokenizer</span> sits between them. Common words stay whole, and rare words are split into smaller pieces that are in the vocabulary. In the worst case a word falls apart into single bytes, so nothing is ever unknown.</p>
+
+  <figure class="viz" id="v-schemes">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One sentence, three tokenizers.</strong> All three vocabularies were built from the same short story, which is embedded in this page. Rose boxes marked [UNK] are pieces the tokenizer has no entry for, and a dot stands for a space. Type a sentence of your own, or pick one of the prepared ones, and compare the number of tokens with the size of each vocabulary.</figcaption>
+  </figure>
+
+  <p>Pick “A new name” and look at the word row: the interesting words have vanished. The character row survives but is long. The subword row keeps every letter, and still uses fewer tokens than characters. Then type a word with a letter that never occurs in the story, such as “naïve”. The character tokenizer now fails too, because it only knows characters it has seen. The subword tokenizer does not fail, because it is built on bytes, and it has all 256 of those.</p>
+</section>
+
+<section id="bpe">
+  <h2>Byte-pair encoding: learning the pieces</h2>
+  <p>Which pieces should be in the vocabulary? Nobody writes the list by hand. It is learned from a large body of text, called a <span class="term">corpus</span>. The most common method is <span class="term">byte-pair encoding</span> (BPE). It began as a data-compression trick in the 1990s and was adapted to language models about twenty years later. The training loop is short:</p>
+  <ol>
+    <li>Start with every word split into its smallest symbols.</li>
+    <li>Count every pair of neighboring symbols in the corpus.</li>
+    <li>Take the most frequent pair and replace it everywhere by one new symbol. Write this <span class="term">merge</span> down.</li>
+    <li>Go back to step 2, until the vocabulary is as large as you want.</li>
+  </ol>
+  <p>Here is a corpus small enough to follow by eye: <em>rain</em> four times, <em>train</em> three times, <em>trained</em> twice, <em>rained</em> twice and <em>main</em> once. For readability the symbols start as letters. A real tokenizer starts from bytes, but for these letters that is the same thing.</p>
+
+  <figure class="viz" id="v-train">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Byte-pair encoding, one merge at a time.</strong> Each row is a word with its count and its current symbols. The bars show the most frequent neighboring pairs, counted over the whole corpus. Press Next to alternate between counting pairs and applying the winning merge. New symbols appear in green, and the vocabulary grows by one with each merge.</figcaption>
+  </figure>
+
+  <p>Check the first count yourself. The pair <code>a i</code> occurs once in every word, and there are 4 + 3 + 2 + 2 + 1 = 12 words, so its count is 12. The pair <code>i n</code> also has 12. A tie needs a rule, and any fixed rule will do. Ours is “the pair seen first wins”. After five merges the corpus, which began as 61 symbols, is down to 17. Notice what the method found: the word <em>train</em>, the word <em>rain</em> and the ending <em>ed</em>. No one told it about English grammar. It only counted.</p>
+  <h3>Encoding new text</h3>
+  <p>Training gives you an ordered list of merges, and that list is the tokenizer. To <span class="term">encode</span> a new word, split it into its smallest symbols and apply the merges <em>in the order they were learned</em>. Take the word “drained”, which is not in the corpus:</p>
+  <table>
+    <thead><tr><th>Merge applied</th><th>Symbols</th></tr></thead>
+    <tbody>
+      <tr><td>none yet</td><td>d r a i n e d</td></tr>
+      <tr><td>1: a + i</td><td>d r ai n e d</td></tr>
+      <tr><td>2: ai + n</td><td>d r ain e d</td></tr>
+      <tr><td>3: r + ain</td><td>d rain e d</td></tr>
+      <tr><td>4: t + rain</td><td>no “t rain” here, nothing changes</td></tr>
+      <tr><td>5: e + d</td><td>d rain ed</td></tr>
+    </tbody>
+  </table>
+  <p>Three tokens for a word the tokenizer has never seen. The order matters because later merges are built from earlier ones: “rain” cannot be formed before “ain” exists.</p>
+  <h3>Decoding</h3>
+  <p>To <span class="term">decode</span>, replace each token number by its bytes, join them all, and only then turn the bytes into text. Do not decode tokens one by one. A token can end in the middle of a character, since é is two bytes and those bytes may sit in two different tokens. This is also why a chat program sometimes has to wait for one more token before it can show the next character.</p>
+  <p>The core of the trainer is two small functions:</p>
+<pre><code class="language-python">def count_pairs(words):                  # words: {tuple of symbols: count}
+    pairs = {}
+    for symbols, n in words.items():
+        for a, b in zip(symbols, symbols[1:]):
+            pairs[(a, b)] = pairs.get((a, b), 0) + n
+    return pairs
+
+def apply_merge(symbols, pair, new):
+    out, i = [], 0
+    while i &lt; len(symbols):
+        if tuple(symbols[i:i + 2]) == pair:
+            out.append(new); i += 2      # two symbols become one
+        else:
+            out.append(symbols[i]); i += 1
+    return tuple(out)</code></pre>
+</section>
+
+<section id="live">
+  <h2>A real byte-level tokenizer</h2>
+  <p>Two details turn the toy into the kind of tokenizer used in practice. The first you know: start from the 256 bytes, so that no input is ever unknown. The second is called <span class="term">pre-tokenization</span>. Before any merging, the text is cut into chunks, roughly at word boundaries, with letters, digits and punctuation kept apart. Merges are never allowed to cross a chunk boundary. Without this, frequent phrases such as “of the” would become single tokens, and a word followed by a comma would become a different token from the same word without one.</p>
+  <p>In many tokenizers the space goes with the word <em>after</em> it. So “the” at the start of a text and “ the” in the middle of a sentence are different chunks, and end up as different tokens. The figure below was trained in your browser when this page loaded, using exactly these rules, on the same short story as before.</p>
+
+  <figure class="viz" id="v-live">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Your text as characters, bytes and tokens.</strong> The top row shows characters, the middle row their UTF-8 bytes in hexadecimal, and the bottom row the tokens with their numbers. Each byte has the color of the token it belongs to. The slider sets how many learned merges the tokenizer may use: at 0 every byte is its own token. A token that holds only part of a character is shown as its bytes in angle brackets.</figcaption>
+  </figure>
+
+  <p>Start with the slider at 0 and raise it slowly. The first merges join letters that often sit together, then whole short words appear, each with its leading dot. Next choose “Another script”. The story contains no Hindi, so no merge applies: every Hindi letter costs three tokens, however far you push the slider. That is not a fact about Hindi. It is a fact about what the tokenizer was trained on.</p>
+</section>
+
+<section id="size">
+  <h2>How large should the vocabulary be?</h2>
+  <p>The number of merges is a choice, and it is a trade. A larger vocabulary gives shorter sequences, so each document needs fewer steps to process. But every entry needs its own row of parameters in the model (you meet that table next week), and each entry is seen less often in training, so rare tokens are learned poorly. Production models have settled in the range of tens of thousands to a few hundred thousand entries.</p>
+
+  <figure class="viz" id="v-curve">
+    <div class="viz-stage"></div>
+    <figcaption><strong>What each extra merge buys.</strong> The curves show how many tokens are needed per character for four sample texts as the vocabulary grows from 256. The tokenizer was trained on English prose only. Move the slider to read the values at one vocabulary size, and choose a sample to see how it is cut there. Lower is better.</figcaption>
+  </figure>
+
+  <p>The English curve falls steeply and then flattens: the first merges capture the most common pairs, and later ones help less and less. Spanish shares letters and some letter pairs with English, so it gains a little. Hindi gains nothing at all, and starts almost three times higher. In a real service, where price and context limits are counted in tokens, the same message can cost speakers of one language several times more than speakers of another. The remedy is to train the tokenizer on a mix of text like the text it will be used on.</p>
+</section>
+
+<section id="others">
+  <h2>Two relatives: WordPiece and unigram</h2>
+  <p><strong>WordPiece</strong>, used by BERT and models like it, also builds a vocabulary by merging. It differs in how it picks the pair. BPE takes the most frequent pair. WordPiece asks how much more often the two symbols occur <em>together</em> than their separate frequencies would suggest:</p>
+  <div class="math-block">\[ \text{score}(a, b) = \frac{\text{count}(ab)}{\text{count}(a)\,\text{count}(b)} \]</div>
+  <p>On our rain corpus at the start, <code>a i</code> scores \(12 / (12 \times 12) \approx 0.083\), while <code>e d</code> scores \(4 / (4 \times 4) = 0.25\). So BPE merges <code>a i</code> first and WordPiece merges <code>e d</code> first: an e here is always followed by a d. When it encodes, WordPiece takes the longest vocabulary entry that matches the start of the word, then repeats on the rest. Pieces inside a word are marked with ##, so “trained” may become <code>train ##ed</code>.</p>
+  <p><strong>The unigram tokenizer</strong> works in the opposite direction. It starts with a very large set of candidate pieces and gives each a probability. A word can usually be cut in several ways, and the unigram tokenizer chooses the cut whose pieces have the highest product of probabilities. Say, as an example, that P(train) = 0.04, P(ed) = 0.05, P(t) = 0.03 and P(rain) = 0.05. Then <code>train ed</code> scores \(0.04 \times 0.05 = 0.002\) and <code>t rain ed</code> scores \(0.03 \times 0.05 \times 0.05 = 0.000075\), so the first cut wins. During training it repeatedly removes the pieces whose loss hurts the corpus probability least, until the vocabulary is small enough.</p>
+  <table>
+    <thead><tr><th></th><th>Direction</th><th>Picks by</th><th>Encodes by</th></tr></thead>
+    <tbody>
+      <tr><td>BPE</td><td>small to large, by merging</td><td>highest pair count</td><td>replaying merges in order</td></tr>
+      <tr><td>WordPiece</td><td>small to large, by merging</td><td>count relative to the parts</td><td>longest match first</td></tr>
+      <tr><td>Unigram</td><td>large to small, by pruning</td><td>least harm to corpus probability</td><td>most probable segmentation</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="quirks">
+  <h2>Special tokens, and what goes wrong</h2>
+  <p>Some tokens never come from text at all. A <span class="term">special token</span> is an extra vocabulary entry that carries structure. One marks where a document ends, so that a model trained on many documents in a row knows that the next one is unrelated. One is padding, used to make sequences in a batch equally long. Chat models use several more to mark who is speaking. The tokenizer looks for them before BPE runs and maps each straight to its own number.</p>
+  <p>That creates a security rule. If a user can type the text of a special token and have it converted into the real thing, the user can fake the end of a turn or a message from the system. Text from outside must be encoded with special tokens switched off, so that those characters become ordinary pieces.</p>
+  <p>Many odd behaviors have their roots in this week’s material:</p>
+  <ul>
+    <li><strong>Spelling and counting letters.</strong> If “strawberry” arrives as two or three tokens, the model receives two or three integers. The letters are not in its input. It can only know the spelling of a token if training text happened to reveal it.</li>
+    <li><strong>Arithmetic.</strong> A long number may be cut as 123|45 in one place and 12|345 in another, so digits of the same place value do not line up. Some tokenizers split digits in fixed groups to reduce this.</li>
+    <li><strong>Leading spaces.</strong> “rain” and “ rain” are different tokens. A prompt that ends with a stray space forces the model away from the tokens it would normally use next, because those already include their space.</li>
+    <li><strong>Casing.</strong> “rain”, “Rain” and “RAIN” are unrelated numbers. The model has to learn from data that they are the same word.</li>
+    <li><strong>Undertrained tokens.</strong> If the tokenizer was trained on different text than the model, a token can exist in the vocabulary and hardly ever occur in the model’s training data. Its behavior is then close to random.</li>
+  </ul>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“A token is a word.”</strong> Common words often are one token, usually together with their leading space. Rare words, names and other languages take several.</li>
+    <li><strong>“The tokenizer is trained along with the model.”</strong> It is trained first, by counting, with no neural network and no gradients. Then it is frozen. Changing it later means the model’s token numbers no longer mean the same thing.</li>
+    <li><strong>“Byte-level means that every token is one byte.”</strong> It means the starting symbols are bytes. After merging, a token may cover many bytes.</li>
+    <li><strong>“BPE finds prefixes, stems and endings.”</strong> It finds frequent neighbors. Sometimes these look like grammar, as with “ed”, and often they do not, as with “ain”.</li>
+    <li><strong>“To encode, take the longest token that matches.”</strong> That is WordPiece. BPE replays its merges in the order they were learned, and the results can differ.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The tokenizer is one of the few parts of a language model that is not learned by gradient descent, and it fixes what the model can easily see. A recurring line of research tries to remove it and work from raw bytes. The obstacle is sequence length, and the proposals differ mostly in how they group bytes inside the network. When you compare two models by loss per token, remember that their tokens may differ: convert to loss per byte first.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Price, speed and context limits are all counted in tokens. Measure your own traffic with the exact tokenizer of the model you use, in every language you serve, before you estimate a budget. Load tokenizer and model as a matched pair, keep special tokens out of user text, and check for a trailing space when a prompt template behaves oddly.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Unicode gives every character a number, and UTF-8 writes that number as one to four bytes.</li>
+    <li>Character tokenizers give long sequences, word tokenizers lose unknown words, and subword tokenizers avoid both problems.</li>
+    <li>BPE training counts neighboring pairs, merges the most frequent, and repeats; encoding replays the merges in order.</li>
+    <li>Starting from bytes guarantees that any text can be encoded and decoded without loss.</li>
+    <li>A tokenizer compresses text that resembles its training corpus, so other languages can cost several times more tokens.</li>
+    <li>Special tokens carry structure, and must never be created from untrusted text.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Work these out on paper before you choose. The explanations point to the section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ------------------------------------------------------- a byte-level BPE, trained on this story */
+  var STORY = 'The harbor was quiet in the morning. The rain had stopped before the light came, and the boats were still tied to the wall. ' +
+    'Mara walked down the stone steps with a small lamp in her hand. She was looking for the old man who kept the water clock. ' +
+    'Every morning he read the clock and wrote the time in a book, and every evening he read it again. The people of the town said that the clock was never wrong. ' +
+    'This morning the clock had stopped. The water in the glass was still, and the book was open on the table. ' +
+    '"There was too much rain in the night," said the old man. "The water came over the wall and into the clock. Now there is sand in it, and I cannot see where." ' +
+    'Mara looked at the clock for a long time. Then she put her lamp behind the glass, and the light went through the water and showed the sand at the bottom. ' +
+    '"There it is," she said. "We can take it out with a thin stick." They worked together for an hour. The boats went out and the boats came back. ' +
+    'The other children came down to the harbor to look, and the old man gave each of them something to hold. ' +
+    'When the last of the sand was out, the water started to move again, slowly at first and then faster. The old man opened the book and wrote down the time. ' +
+    'Then he gave the pen to Mara. "You write the next one," he said. She thought about it, and she wrote the word morning, and then she wrote the time. ' +
+    'After that she came to the harbor every day. She learned to read the water and the weather, and she learned the names of all the boats. ' +
+    'When the rain came again they were ready for it. They had built a higher wall around the clock, and they had put a small roof over the glass. ' +
+    'The water rose in the night, and it came over the steps, but it did not reach the clock. In the morning the time was right, and the book was dry, and the town was still there.';
+  var enc = new TextEncoder(), MAXM = 400;
+  function chunks(t) { return t.match(/ ?[\p{L}\p{M}]+| ?\p{N}+| ?[^\s\p{L}\p{M}\p{N}]+|\s+/gu) || []; }
+  function mergeIds(ids, a, b, id) { var o = []; for (var i = 0; i < ids.length; i++) { if (i + 1 < ids.length && ids[i] === a && ids[i + 1] === b) { o.push(id); i++; } else o.push(ids[i]); } return o; }
+  var vocab = VZ.range(256).map(function (i) { return [i]; }), rank = new Map();
+  (function train() {
+    var seen = new Map(); chunks(STORY).forEach(function (c) { seen.set(c, (seen.get(c) || 0) + 1); });
+    var words = Array.from(seen.entries()).map(function (e) { return { ids: Array.from(enc.encode(e[0])), n: e[1] }; });
+    for (var m = 0; m < MAXM; m++) {
+      var cnt = new Map();
+      words.forEach(function (w) { for (var i = 0; i + 1 < w.ids.length; i++) { var k = w.ids[i] * 1000 + w.ids[i + 1]; cnt.set(k, (cnt.get(k) || 0) + w.n); } });
+      var best = -1, bc = 1; cnt.forEach(function (v, k) { if (v > bc) { bc = v; best = k; } });
+      if (best < 0) { MAXM = m; break; }
+      var a = Math.floor(best / 1000), b = best % 1000, id = 256 + m;
+      rank.set(best, m); vocab.push(vocab[a].concat(vocab[b]));
+      words.forEach(function (w) { w.ids = mergeIds(w.ids, a, b, id); });
+    }
+  })();
+  function encode(text, k) {
+    var out = [];
+    chunks(text).forEach(function (c) {
+      var ids = Array.from(enc.encode(c));
+      for (;;) {
+        var best = Infinity, at = 0;
+        for (var i = 0; i + 1 < ids.length; i++) { var r = rank.get(ids[i] * 1000 + ids[i + 1]); if (r != null && r < k && r < best) { best = r; at = i; } }
+        if (best === Infinity) break;
+        ids = mergeIds(ids, ids[at], ids[at + 1], 256 + best);
+      }
+      out = out.concat(ids);
+    });
+    return out;
+  }
+  var dec = new TextDecoder('utf-8', { fatal: true });
+  function hex(b) { return (b < 16 ? '0' : '') + b.toString(16).toUpperCase(); }
+  function show(s) { return s.replace(/ /g, '·').replace(/\n/g, '↵').replace(/\t/g, '⇥'); }
+  function tokLabel(id) { try { return show(dec.decode(new Uint8Array(vocab[id]))); } catch (e) { return '<' + vocab[id].map(hex).join(' ') + '>'; } }
+
+  /* chips limited to a number of rows; the last box says how many are hidden */
+  function chipRows(ctx, labels, x, y, maxW, maxRows, o) {
+    var dry = VZ.chips(ctx, labels, x, y, Object.assign({}, o, { maxW: maxW, dry: true })), lim = y + maxRows * ((o.h || 24) + (o.gap || 4)) - 1, n = labels.length;
+    while (n > 0 && dry[n - 1].y >= lim) n--;
+    var list = labels.slice(0, n), cut = n < labels.length;
+    if (cut) { list = labels.slice(0, Math.max(0, n - 3)); }
+    var rects = list.length ? VZ.chips(ctx, list, x, y, Object.assign({}, o, { maxW: maxW })) : [];
+    if (cut) { var last = rects[rects.length - 1]; VZ.text(ctx, '+' + (labels.length - list.length) + ' more', last.x + last.w + 8, last.cy, { size: 12, color: C.dim }); }
+    if (!labels.length) VZ.text(ctx, '(no text)', x, y + 12, { size: 12, color: C.faint });
+    return rects;
+  }
+
+  /* ---------------------------------------------------------------- figure 1: three schemes */
+  (function () {
+    function words(t) { return t.match(/[\p{L}\p{M}']+|\p{N}+|[^\s\p{L}\p{M}\p{N}]/gu) || []; }
+    var charV = new Set(Array.from(STORY)), wordV = new Set(words(STORY));
+    var EX = { plain: 'the boats came back in the morning', name: 'Tomas repainted the lighthouse', num: 'the clock read 4517 at 9 pm' }, rows;
+    function compute(st) {
+      var c = Array.from(st.text), w = words(st.text), b = encode(st.text, MAXM);
+      rows = [
+        { t: 'Characters', v: charV.size, lab: c.map(function (x) { return charV.has(x) ? show(x) : '[UNK]'; }), color: C.blue },
+        { t: 'Words', v: wordV.size, lab: w.map(function (x) { return wordV.has(x) ? x : '[UNK]'; }), color: C.amber },
+        { t: 'Subwords (BPE on bytes)', v: vocab.length, lab: b.map(tokLabel), color: C.green }
+      ];
+    }
+    VZ.stage('#v-schemes', {
+      height: function (w) { return w < 620 ? 500 : 366; },
+      state: { ex: 'name', text: EX.name },
+      controls: [
+        { type: 'select', key: 'ex', label: 'Example', options: [['name', 'A new name'], ['plain', 'Words from the story'], ['num', 'With numbers']] },
+        { type: 'text', key: 'text', label: 'Your text', maxLength: 48 }
+      ],
+      init: function (st) { compute(st); },
+      onChange: function (k, v, st) { if (k === 'ex') st.text = EX[v]; compute(st); },
+      draw: function (ctx, s) {
+        var narrow = s.w < 620, y = 14, room = narrow ? [4, 2, 4] : [2, 2, 2], top = narrow ? 44 : 26;
+        rows.forEach(function (r, i) {
+          var unk = r.lab.filter(function (l) { return l === '[UNK]'; }).length;
+          var stat = r.lab.length + (r.lab.length === 1 ? ' token · ' : ' tokens · ') + 'vocabulary of ' + r.v + ' · ' + unk + ' unknown';
+          VZ.text(ctx, r.t, 14, y + 6, { size: 13.5, weight: 700, color: r.color });
+          VZ.text(ctx, stat, narrow ? 14 : s.w - 14, narrow ? y + 24 : y + 6, { size: 12, align: narrow ? 'left' : 'right', color: unk ? C.rose : C.dim });
+          chipRows(ctx, r.lab, 14, y + top, s.w - 28, room[i], { size: 12.5, h: 26, gap: 4, padX: 6, fill: function (j) { return r.lab[j] === '[UNK]' ? C.rose : VZ.mix(C.panel, r.color, 0.35); } });
+          y += top + room[i] * 30 + (narrow ? 14 : 34);
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: BPE training step by step */
+  (function () {
+    var START = [['rain', 4], ['train', 3], ['trained', 2], ['rained', 2], ['main', 1]], N = 5, frames = [], caps = [];
+    var ws = START.map(function (p) { return { s: p[0].split(''), n: p[1] }; }), voc = [];
+    ws.forEach(function (w) { w.s.forEach(function (c) { if (voc.indexOf(c) < 0) voc.push(c); }); });
+    var total = function () { return VZ.sum(ws.map(function (w) { return w.s.length * w.n; })); };
+    function count() {
+      var m = new Map(); ws.forEach(function (w) { for (var i = 0; i + 1 < w.s.length; i++) { var k = w.s[i] + ' ' + w.s[i + 1]; m.set(k, (m.get(k) || 0) + w.n); } });
+      return Array.from(m.entries()).sort(function (a, b) { return b[1] - a[1]; });      /* stable sort: ties keep first-seen order */
+    }
+    function snap(o) { frames.push(Object.assign({ ws: ws.map(function (w) { return { s: w.s.slice(), n: w.n }; }), voc: voc.slice(), total: total() }, o)); }
+    snap({ pairs: [], best: null });
+    caps.push('The corpus: five different words, twelve in all, each split into letters. The vocabulary starts with the ' + voc.length + ' letters that occur.');
+    for (var m = 0; m < N; m++) {
+      var pc = count(), best = pc[0][0], ab = best.split(' '), neu = ab.join(''), before = total();
+      snap({ pairs: pc, best: best });
+      caps.push('Count every neighboring pair, weighted by how often its word occurs. The winner is “' + best + '” with ' + pc[0][1] + (pc[1] && pc[1][1] === pc[0][1] ? ' (tied with “' + pc[1][0] + '”; the pair seen first wins).' : '.'));
+      ws.forEach(function (w) { var o = []; for (var i = 0; i < w.s.length; i++) { if (w.s[i] === ab[0] && w.s[i + 1] === ab[1]) { o.push(neu); i++; } else o.push(w.s[i]); } w.s = o; });
+      voc.push(neu); snap({ pairs: pc, best: best, neu: neu });
+      caps.push('Merge ' + (m + 1) + ': replace every “' + best + '” by the new symbol “' + neu + '”. The corpus shrinks from ' + before + ' symbols to ' + total() + '.');
+    }
+    VZ.stage('#v-train', {
+      height: function (w) { return w < 620 ? 550 : 340; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: caps }],
+      draw: function (ctx, s, st) {
+        var f = frames[st.step], narrow = s.w < 620, k = VZ.prog(s.stepT, 0.5, 0), ab = f.best ? f.best.split(' ') : [];
+        VZ.text(ctx, 'Corpus: ' + f.total + ' symbols', 14, 18, { size: 13, weight: 700 });
+        f.ws.forEach(function (w, i) {
+          var y = 36 + i * 38;
+          VZ.text(ctx, w.n + ' ×', 40, y + 15, { size: 13, color: C.dim, align: 'right', mono: true });
+          VZ.chips(ctx, w.s, 52, y, { size: 14, h: 30, gap: 4, padX: 8, fill: function (j) {
+            if (f.neu) return w.s[j] === f.neu ? VZ.mix(C.panel, C.green, 0.25 + 0.75 * k) : C.panel;
+            var hit = (w.s[j] === ab[0] && w.s[j + 1] === ab[1]) || (w.s[j] === ab[1] && w.s[j - 1] === ab[0]);
+            return hit ? VZ.mix(C.panel, C.amber, 0.7 * k) : C.panel;
+          } });
+        });
+        var bx = narrow ? 14 : Math.max(330, s.w * 0.46), by = narrow ? 262 : 18, bw = s.w - bx - 14;
+        VZ.text(ctx, f.pairs.length ? 'Pair counts' + (f.neu ? ' that led to this merge' : '') : 'Pair counts (press Next)', bx, by, { size: 13, weight: 700 });
+        var top = f.pairs.slice(0, 6);
+        if (top.length) VZ.bars(ctx, top.map(function (p) { return p[1]; }), { x: bx, y: by + 14, w: bw, h: top.length * (narrow ? 25 : 31) }, { labels: top.map(function (p) { return p[0]; }), labelW: 86, max: 12, color: function (i) { return i === 0 ? C.amber : C.blue; }, fmt: function (v) { return String(v); } });
+        var vy = narrow ? 452 : 268;
+        VZ.text(ctx, 'Vocabulary: ' + f.voc.length + ' symbols', 14, vy, { size: 13, weight: 700 });
+        VZ.chips(ctx, f.voc, 14, vy + 16, { size: 13, h: 26, gap: 4, padX: 7, maxW: s.w - 28, fill: function (i) { return f.voc[i] === f.neu ? VZ.mix(C.panel, C.green, k) : i >= 8 ? VZ.mix(C.panel, C.green, 0.35) : C.panel; } });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: live tokenizer */
+  (function () {
+    var EX = { en: 'The old man looked at the water', acc: 'café, naïve, São Paulo', hi: 'नाव और बारिश', num: 'pay 1234567 now', code: 'for x in range(10):' }, D, PAL = [C.blue, C.amber, C.green, C.violet, C.orange, C.teal];
+    function compute(st) {
+      var ids = encode(st.text, st.k), by = [], own = [];
+      ids.forEach(function (id, i) { vocab[id].forEach(function (b) { by.push(hex(b)); own.push(i); }); });
+      D = { ch: Array.from(st.text), by: by, own: own, ids: ids };
+    }
+    VZ.stage('#v-live', {
+      height: function (w) { return w < 620 ? 590 : 400; },
+      state: { ex: 'en', text: EX.en, k: 120 },
+      controls: [
+        { type: 'select', key: 'ex', label: 'Example', options: [['en', 'English'], ['acc', 'Accented letters'], ['hi', 'Another script'], ['num', 'A long number'], ['code', 'Program code']] },
+        { type: 'text', key: 'text', label: 'Your text', maxLength: 40 },
+        { type: 'slider', key: 'k', label: 'Merges used', min: 0, max: MAXM, step: 1, value: 120 }
+      ],
+      init: function (st) { compute(st); },
+      onChange: function (k, v, st) { if (k === 'ex') st.text = EX[v]; compute(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, rowsN = narrow ? [4, 5, 5] : [2, 3, 2], y = 16, col = function (i) { return VZ.mix(C.panel, PAL[i % PAL.length], 0.55); };
+        VZ.text(ctx, D.ch.length + ' characters', 14, y, { size: 13, weight: 700 });
+        chipRows(ctx, D.ch.map(show), 14, y + 14, s.w - 28, rowsN[0], { size: 13, h: 24, gap: 3, padX: 5, mono: true, fill: C.panel });
+        y += 14 + rowsN[0] * 27 + 22;
+        VZ.text(ctx, D.by.length + ' UTF-8 bytes', 14, y, { size: 13, weight: 700 });
+        chipRows(ctx, D.by, 14, y + 14, s.w - 28, rowsN[1], { size: 11.5, h: 22, gap: 3, padX: 4, fill: function (i) { return col(D.own[i]); } });
+        y += 14 + rowsN[1] * 25 + 22;
+        VZ.text(ctx, D.ids.length + ' tokens, using ' + st.k + ' merges', 14, y, { size: 13, weight: 700 });
+        chipRows(ctx, D.ids.map(function (id) { return tokLabel(id) + ' ' + id; }), 14, y + 14, s.w - 28, rowsN[2], { size: 12.5, h: 26, gap: 4, padX: 7, fill: col });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: tokens per character against vocabulary size */
+  (function () {
+    var S = [
+      { id: 'en', name: 'English, not from the story', t: 'In the evening the children walked to the wall and looked at the light on the water.', c: C.green },
+      { id: 'es', name: 'Spanish', t: 'El barco salió del puerto antes de la mañana, y nadie vio la luz.', c: C.amber },
+      { id: 'code', name: 'Python code', t: 'for i in range(10):\n    total = total + i * 2\nprint(total)', c: C.violet },
+      { id: 'hi', name: 'Hindi', t: 'नाव सुबह होने से पहले बंदरगाह से निकल गई।', c: C.rose }
+    ], ks = VZ.range(Math.floor(MAXM / 10) + 1).map(function (i) { return i * 10; });
+    S.forEach(function (x) { x.n = Array.from(x.t).length; x.ys = ks.map(function (k) { return encode(x.t, k).length / x.n; }); });
+    VZ.stage('#v-curve', {
+      height: function (w) { return w < 620 ? 610 : 440; },
+      state: { k: 100, s: 'en' },
+      controls: [
+        { type: 'slider', key: 'k', label: 'Vocabulary size', min: 0, max: ks[ks.length - 1], step: 10, value: 100, fmt: function (v) { return String(256 + v); } },
+        { type: 'seg', key: 's', label: 'Sample', options: [['en', 'English'], ['es', 'Spanish'], ['code', 'Code'], ['hi', 'Hindi']] }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, ki = Math.round(st.k / 10), cur = S.filter(function (x) { return x.id === st.s; })[0];
+        var box = narrow ? { x: 4, y: 100, w: s.w - 8, h: 270 } : { x: 4, y: 40, w: s.w - 8, h: 264 };
+        if (narrow) S.forEach(function (x, i) { VZ.legend(ctx, [{ label: x.name + ': ' + VZ.fmt(x.ys[ki], 2) + ' tokens per character', color: x.c }], 14, 16 + i * 21); });
+        else S.reduce(function (x0, x) { return x0 + VZ.legend(ctx, [{ label: x.name + ': ' + VZ.fmt(x.ys[ki], 2), color: x.c }], x0, 20); }, 56);
+        var P = VZ.plot(ctx, box, { xmin: 256, xmax: 256 + ks[ks.length - 1], ymin: 0, ymax: 3, xlabel: 'vocabulary size (256 bytes + merges)', ylabel: 'tokens per character' });
+        S.forEach(function (x) { VZ.curve(ctx, P, ks.map(function (k) { return 256 + k; }), x.ys, { color: x.c, width: x.id === st.s ? 3.5 : 1.8 }); });
+        var X = P.X(256 + st.k); VZ.line(ctx, X, P.y, X, P.y + P.h, { color: C.ink, dash: [4, 4], width: 1.2 });
+        S.forEach(function (x) { VZ.circle(ctx, X, P.Y(x.ys[ki]), 4.5, { fill: x.c }); });
+        var ids = encode(cur.t, st.k), y = box.y + box.h + 20;
+        var th = VZ.wrap(ctx, cur.name + ': ' + cur.n + ' characters, ' + ids.length + ' tokens', 14, y - 7, s.w - 28, { size: 13, weight: 700, color: cur.c });
+        chipRows(ctx, ids.map(tokLabel), 14, y - 3 + th, s.w - 28, narrow ? 6 : 3, { size: 12, h: 24, gap: 4, padX: 5, fill: VZ.mix(C.panel, cur.c, 0.35) });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A string has 10 characters: 8 plain English letters and 2 letters with accents such as é. How many UTF-8 bytes does it take?',
+      options: ['10', '12', '20', '40'],
+      answer: 1, why: 'Plain English letters take one byte each and é takes two, so 8 + 2 × 2 = 12. See the table in “Text is already numbers”.' },
+    { q: 'A corpus contains <em>top</em> 5 times, <em>stop</em> 3 times and <em>pot</em> 4 times, split into letters. Which pair does BPE merge first?',
+      options: ['s t, with count 3', 'p o, with count 4', 'It is a tie between all pairs', 't o, tied with o p: both have count 8'],
+      answer: 3, why: 'The pair t o occurs in top (5) and stop (3), which gives 8, and o p occurs in the same words, also 8. In pot the pairs are p o and o t, with 4 each. A fixed rule, such as first seen, settles the tie. See “Byte-pair encoding: learning the pieces”.' },
+    { q: 'With the merges a+i, ai+n, r+ain, t+rain, e+d (in that order), how is “brained” encoded, if b is a base symbol?',
+      options: ['b · rain · ed', 'b · r · ain · ed', 'brain · ed', '[UNK]'],
+      answer: 0, why: 'Replay the merges in order: a i becomes ai, then ain, then rain. The fourth needs a t, and there is none. The fifth makes ed. That leaves b, rain and ed. No merge joins b with anything. See “Encoding new text”.' },
+    { q: 'You train a byte-level BPE tokenizer on English only and then feed it Hindi text. What happens?',
+      options: ['It fails with an unknown-token error', 'It drops the characters it does not know', 'It works without loss, but uses many tokens per character', 'It translates each word to the nearest English token'],
+      answer: 2, why: 'All 256 bytes are in the vocabulary, so any text can be encoded and decoded exactly. But no useful merges were learned for those bytes, so each three-byte character costs about three tokens. See “A real byte-level tokenizer”.' },
+    { q: 'Why do language models often struggle to count the letters in a word?',
+      options: ['Their vocabulary has no single letters', 'The word reaches the model as one or a few token numbers, and the letters inside are not part of the input', 'UTF-8 hides letters inside bytes', 'The tokenizer removes repeated letters'],
+      answer: 1, why: 'The model receives integers. Which letters a token is made of is only known if training text reveals it. Single letters are in the vocabulary, but a common word is not encoded with them. See “Special tokens, and what goes wrong”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

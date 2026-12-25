@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 18 · Multi-head, masked and cross-attention · Token by Token</title>
+<meta name="description" content="Run several attention heads at once, hide the future with a causal mask, ignore padding, and let one sequence attend to another with cross-attention.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w18">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Multi-head, masked and cross-attention</h1>
+  <p class="lede">Last week you built one attention head. Real transformers run many of them side by side, hide the future from them during training, and sometimes point them at a second sequence. This week you add those three things and keep track of every shape on the way.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 17 you derived \(\operatorname{softmax}(QK^{\top}/\sqrt{d_k})\,V\): every token asks a question with its query, matches it against every key, and takes a weighted average of the values. That operation is correct as it stands, and it is not yet enough to build a language model. It gives each token one pattern of attention when several are needed. It lets a token look at words that have not been written yet. And it only works inside one sequence, while translation needs two.</p>
+  <p>Each of the three gaps has a short fix. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain what a second attention head can do that a single one struggles with.</li>
+    <li>Split a tensor of shape (batch, n, d_model) into heads and merge it back, naming the shape at every step.</li>
+    <li>Build a causal mask, apply it in the right place, and predict what happens if you leave it out.</li>
+    <li>Combine a padding mask with a causal mask for a batch of sentences of different lengths.</li>
+    <li>Write cross-attention and state the shape of its weights for two sequences of different lengths.</li>
+  </ul>
+</section>
+
+<section id="one-head">
+  <h2>One head, one average</h2>
+  <p>Read this sentence: “the dog slept because it was tired”. To make sense of “it”, you need at least two facts. Which noun does it stand for? “dog”. And what is being said about it? “tired”. These are two different questions, with two different answers, in two different places.</p>
+  <p>A single attention head gives “it” one row of weights, and that row sums to 1. If it puts everything on “dog”, it learns nothing about “tired”. If it splits half and half, it gets the average of the two value vectors, and averaging loses information. Say the value of “dog” is \([4, 0]\) and the value of “tired” is \([0, 2]\). Their average is \([2, 1]\). But \([0, 0]\) and \([4, 2]\) also average to \([2, 1]\). Looking only at the result, the next layer cannot tell which pair it came from.</p>
+  <p>The fix is to run the mechanism several times in parallel, each copy with its own \(W_Q\), \(W_K\) and \(W_V\). Each copy is called a <span class="term">head</span>, and the whole arrangement is <span class="term">multi-head attention</span>. Because every head has its own projections, every head can ask its own question. The outputs are then placed end to end, not averaged, so what one head found does not blur what another found.</p>
+
+  <figure class="viz" id="v-heads">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Four heads read one sentence.</strong> The table shows the attention pattern of the head you select; the panel beside it shows what each head found for the asking token and how the four outputs are joined. The first three heads use projection matrices set by hand so that their behavior is readable, and the fourth is random. In a trained model all of them are learned, and many are much harder to describe.</figcaption>
+  </figure>
+
+  <p>Keep “it” as the asking token and switch between heads. The noun head goes to “dog”, the description head goes mostly to “tired”, and the previous-word head goes to “because”. Three findings, three separate places in the output. Now choose “the” as the asking token with the noun head selected: its row is almost even. That head has no question to ask on behalf of “the”, so it returns a bland average. A head being uninteresting for most tokens is normal.</p>
+  <p>Is a second head strictly necessary? Not always. If the vectors are wide enough, one head can blend two findings in a way that a later layer can untangle. The practice notebook measures this: with very small vectors one head fails at a two-question task that two heads solve, with the same number of parameters, and with wide vectors one head catches up. Heads are the cheap and reliable way to keep findings apart.</p>
+</section>
+
+<section id="shapes">
+  <h2>Splitting and merging dimensions</h2>
+  <p>If each of 8 heads worked with full-size vectors, the layer would cost 8 times as much. So the size is shared out. Call the size of a token’s vector in the model \(d_{\text{model}}\) and the number of heads \(h\). Each head works with vectors of size</p>
+  <div class="math-block">\[ d_{\text{head}} = \frac{d_{\text{model}}}{h} \]</div>
+  <p>and this is the \(d_k\) that goes under the square root. The 2017 paper used \(d_{\text{model}} = 512\) and \(h = 8\), so each head worked with 64 numbers. After the heads have run, their \(h\) outputs of size \(d_{\text{head}}\) are <span class="term">concatenated</span>, that is, placed end to end, which gives back a vector of size \(d_{\text{model}}\). A last learned matrix, the <span class="term">output projection</span> \(W_O\), mixes the pieces so that later layers can use combinations of what the heads found:</p>
+  <div class="math-block">\[ \operatorname{MultiHead}(X) = \big[\, Z_1 \;\; Z_2 \;\cdots\; Z_h \,\big]\, W_O, \qquad Z_i = \operatorname{Attention}(XW_Q^{(i)},\, XW_K^{(i)},\, XW_V^{(i)}) \]</div>
+  <p>You could write this as a loop over heads, and the notebook does so first. Production code does something neater. Put the \(h\) small matrices \(W_Q^{(i)}\), each \(d_{\text{model}} \times d_{\text{head}}\), side by side and you have one matrix of size \(d_{\text{model}} \times d_{\text{model}}\). So project once, then cut the result into heads. Step through it and watch the shape line.</p>
+
+  <figure class="viz" id="v-shapes">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From one tensor to several heads and back.</strong> One sentence of 4 tokens with \(d_{\text{model}} = 8\) is followed through multi-head attention. Each color belongs to one head, brighter cells hold larger numbers, and the line at the bottom gives the code and the shape for a batch of 32 such sentences. Change the number of heads and step through again. All projections are random.</figcaption>
+  </figure>
+
+  <p>Two steps deserve a second look. The cut, <code>view(b, n, h, d_head)</code>, moves no numbers: it only says that the last axis is to be read as \(h\) groups. The <span class="term">transpose</span> then brings the head axis in front of the token axis. Why bother? Matrix multiplication in PyTorch acts on the last two axes and treats all earlier ones as a batch. We want one \(n \times n\) score table per head, so \(n\) and \(d_{\text{head}}\) must come last. After the transpose, a head is one more thing to do in parallel. (With 4 heads the shapes before and after the transpose read the same, because the sentence also has 4 tokens. Read the names beside the numbers: the axes have changed places.)</p>
+<pre><code class="language-python">def split(t, h):                        # (b, n, d_model) -> (b, h, n, d_head)
+    b, n, d = t.shape
+    return t.view(b, n, h, d // h).transpose(1, 2)
+
+q, k, v = split(W_q(x), h), split(W_k(x), h), split(W_v(x), h)
+scores  = q @ k.transpose(-2, -1) / math.sqrt(d_head)   # (b, h, n, n)
+weights = torch.softmax(scores, dim=-1)
+z       = weights @ v                                   # (b, h, n, d_head)
+z       = z.transpose(1, 2).reshape(b, n, d_model)      # (b, n, d_model)
+out     = W_o(z)                                        # (b, n, d_model)</code></pre>
+  <div class="callout warn">
+    <span class="callout-title">A bug that raises no error</span>
+    <p>Going straight from (b, n, d_model) to (b, h, n, d_head) with a single <code>view</code> gives a tensor of the right shape with the wrong contents: “head 0” receives both halves of the first few tokens and never sees the rest. Always cut first, then transpose. On the way back, transpose first, then join.</p>
+  </div>
+  <p>How many parameters does the layer have? Four matrices of size \(d_{\text{model}} \times d_{\text{model}}\), so \(4\,d_{\text{model}}^2\) without biases. The number of heads does not appear. Heads divide the vector, they do not add to it.</p>
+</section>
+
+<section id="causal">
+  <h2>The causal mask: no reading ahead</h2>
+  <p>Now train this as a language model. Since week 12 the task has been the same: given the tokens so far, predict the next one. Take the four-token sentence “the river bank flooded”. It contains several predictions at once:</p>
+  <table>
+    <thead><tr><th>Position</th><th>The model may read</th><th>It must predict</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>the</td><td>river</td></tr>
+      <tr><td>1</td><td>the river</td><td>bank</td></tr>
+      <tr><td>2</td><td>the river bank</td><td>flooded</td></tr>
+      <tr><td>3</td><td>the river bank flooded</td><td>whatever comes next</td></tr>
+    </tbody>
+  </table>
+  <p>It would be wasteful to run the model four times. We want to feed the sentence in once and get all four predictions from the four output rows. But self-attention, as built so far, lets position 0 look at position 1, and position 1 holds “river”, which is exactly what position 0 is asked to predict. The answer is lying on the desk.</p>
+  <p>So we forbid it. Token \(i\) may attend to tokens \(0, 1, \dots, i\) and to nothing after. The table of allowed pairs is a triangle, and it is called a <span class="term">causal mask</span>, because an output may depend only on what came before it, as an effect depends on its causes. To apply it, set the forbidden scores to minus infinity <em>before</em> the softmax:</p>
+  <div class="math-block">\[ s_{ij} \leftarrow -\infty \;\text{ for } j > i, \qquad\text{and since } e^{-\infty} = 0, \quad a_{ij} = 0 \]</div>
+  <p>The forbidden weights come out as exactly zero, and the remaining ones still sum to 1.</p>
+
+  <figure class="viz" id="v-mask">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Masking the future, step by step.</strong> These are the same scaled scores as in last week’s step-through. Step to the end to see the weights, then switch the mask off: the cells outlined in rose are attention paid to words the model is supposed to predict. The line under the board says how much leaks for the position you choose.</figcaption>
+  </figure>
+
+  <p>Look at position 0 with the mask on. It can only see itself, so its weight is 1.00: softmax over a single number. Then choose “river” and switch the mask off. Most of its attention goes to “flooded”, two words into the future. During training that would make its prediction easy. When the finished model writes a sentence, that word does not exist yet.</p>
+  <h3>Why minus infinity, and why before the softmax?</h3>
+  <p>A tempting shortcut is to run the softmax first and then multiply the forbidden weights by zero. Two things go wrong. The rows no longer sum to 1, so early tokens get outputs that are too small. And the forbidden scores have already taken part in the denominator of the softmax, so they still influence the allowed weights. Masking before the softmax removes them completely.</p>
+  <h3>What the mask buys</h3>
+  <p>With the mask in place, the output at position \(i\) is exactly what the model would have computed if the text had stopped there. Every position becomes an honest prediction problem with its own loss. A sequence of 1,000 tokens gives 1,000 training signals from one pass, which is a large part of why language models can be trained on so much text.</p>
+  <h3>What happens without it</h3>
+  <p>The lesson notebook trains the same tiny character model with and without the mask. Without it, the training loss falls to about 0.01, against about 0.25 with it. It looks like a triumph. Then we ask both models to continue the prompt “the fox ”. The masked model writes sentences. The unmasked one writes strings such as “rararararara”. It learned to copy the token on its right, and when generating there is nothing on the right. If you ever see a language model’s training loss fall close to zero on ordinary text, look for a leak before you celebrate.</p>
+</section>
+
+<section id="padding">
+  <h2>Padding masks</h2>
+  <p>Sentences come in different lengths, and a tensor is a rectangle. To put a 4-token and a 2-token sentence in the same batch, the short one is filled up with a special <span class="term">padding token</span>, often written <code>&lt;pad&gt;</code>. It means nothing, and no token should spend attention on it.</p>
+  <p>A <span class="term">padding mask</span> does this with the same trick: minus infinity wherever the <em>key</em> is padding. The difference from the causal mask is what it depends on. The causal mask depends only on the two positions and is the same for every sentence. The padding mask depends on the data and is different for every sentence. A pair is allowed only if both masks allow it:</p>
+<pre><code class="language-python">real   = torch.arange(n)[None, :] &lt; lengths[:, None]       # (b, n)   True for real tokens
+causal = torch.tril(torch.ones(n, n, dtype=torch.bool))    # (n, n)   True where j &lt;= i
+allowed = real[:, None, None, :] &amp; causal                  # (b, 1, n, n), shared by all heads
+scores = scores.masked_fill(~allowed, float("-inf"))</code></pre>
+  <p>The two <code>None</code> entries insert axes of size 1. PyTorch stretches such axes to fit, which is the broadcasting you met with NumPy in week 2, so one mask serves all heads and all queries.</p>
+  <p>Padding needs care in one more place. The loss at padded positions must be left out as well, or the model is rewarded for learning to predict <code>&lt;pad&gt;</code>.</p>
+</section>
+
+<section id="cross">
+  <h2>Cross-attention: asking another sequence</h2>
+  <p>In week 16 a translator used two networks: an encoder that read the source sentence and a decoder that wrote the translation, with attention as the bridge. The same bridge can be built from what you have now. Take the queries from the sequence being written and the keys and values from the sequence being read:</p>
+  <div class="math-block">\[ Q = X_{\text{target}} W_Q, \qquad K = X_{\text{source}} W_K, \qquad V = X_{\text{source}} W_V \]</div>
+  <p>This is <span class="term">cross-attention</span>. The formula after that point is unchanged. With \(m\) target tokens and \(n\) source tokens the scores form an \(m \times n\) rectangle: one row per token that asks, one column per token that can be looked at. The output has \(m\) rows, one per target token, whatever the length of the source.</p>
+
+  <figure class="viz" id="v-cross">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Cross-attention as a rectangle.</strong> Each row is a French word being produced, each column an English word being read, followed by two padding tokens. Word vectors are placed by hand on five meanings (article, cat, black, is, sleep) and the weights are computed from their dot products. Choose a word, change the sharpness, and switch the padding mask off to see attention wasted on padding.</figcaption>
+  </figure>
+
+  <p>Follow the rows for “chat” and “noir”. English puts the adjective first and French puts it second, so the bright cells cross over. That crossing is what a fixed word-by-word rule cannot do and what attention handles without effort. The word “dort” is a different case: English uses two words, “is sleeping”, and the row spreads over both.</p>
+  <p>Does cross-attention need a causal mask? No. The source sentence is given in full before the first translated word is written, so nothing in it is a secret. The self-attention over the <em>target</em> does need one. In week 20 you will see all three kinds in one model: unmasked self-attention in the encoder, causal self-attention in the decoder, and cross-attention between them. The same mechanism is used today to let text attend to images or audio, which returns in week 40.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“More heads means more parameters.”</strong> With \(d_{\text{model}}\) fixed, the head count changes nothing: it decides how the same vector is divided. More heads means more patterns, each computed with narrower vectors.</li>
+    <li><strong>“Each head is given a job, such as grammar.”</strong> Nobody assigns jobs. Heads start with different random numbers and drift toward whatever lowers the loss. Some end up with a clear role, many do not, and some can be removed with little effect.</li>
+    <li><strong>“Each head reads its own slice of the embedding.”</strong> The cut happens after the projection. Every column of \(XW_Q\) is computed from the whole embedding, so every head sees all of each token.</li>
+    <li><strong>“The causal mask is only needed for training.”</strong> When generating, the future does not exist, so nothing can leak to the last position. But the earlier positions must be computed as they were in training, so the mask stays on. It is also what makes the cache in week 22 possible.</li>
+    <li><strong>“The mask goes on after the softmax.”</strong> It goes on the scores, as minus infinity, before the softmax. Otherwise rows do not sum to 1 and the hidden scores still influence the result.</li>
+    <li><strong>“In cross-attention, the output is as long as the source.”</strong> The output has one row per query. Queries come from the target, so it is as long as the target.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Because head outputs are concatenated and then multiplied by \(W_O\), the output of the layer is a <em>sum</em> of one separate contribution per head. That lets you ask what one head adds, or remove it and see what breaks, which is called an ablation. Much of what is known about the insides of language models began with that experiment, and you will run it in research weeks 42 and 43.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Masks and reshapes are where quiet bugs live: the code runs, the loss goes down, and the model is subtly wrong. Teams that build models keep a small test that changes one future token and checks that no earlier output moves. You write that test in this week’s practice notebook. It takes ten lines and can save a training run.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>One head gives each token one weighted average; several heads ask several questions at once and keep their answers side by side.</li>
+    <li>Heads split \(d_{\text{model}}\) into \(h\) parts of size \(d_{\text{head}}\): cut then transpose on the way in, transpose then join on the way out, then mix with \(W_O\).</li>
+    <li>The causal mask sets future scores to minus infinity before the softmax, so every position is an honest next-token prediction.</li>
+    <li>A model trained without the mask reaches a near-zero training loss by copying the answer, and cannot write.</li>
+    <li>Padding masks hide filler tokens and depend on the data; causal masks hide the future and depend only on position.</li>
+    <li>Cross-attention takes queries from one sequence and keys and values from another, giving an \(m \times n\) table of weights.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Work each one out on paper before you choose. The explanations name the section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function randn(r, rows, cols, k) { return VZ.range(rows).map(function () { return VZ.range(cols).map(function () { return r.normal() * k; }); }); }
+  function softRows(S) { return S.map(function (row) { return VZ.softmax(row); }); }
+  function rotLabels(ctx, m, labels, hi) { labels.forEach(function (t, i) { ctx.save(); ctx.translate(m.x + (i + 0.5) * m.cw + 3, m.y - 6); ctx.rotate(-Math.PI / 4); VZ.text(ctx, t, 0, 0, { size: 11.5, mono: true, color: i === hi ? C.ink : C.dim }); ctx.restore(); }); }
+
+  /* ---------------------------------------------------------------- figure 1: four heads */
+  (function () {
+    var T = ['the', 'dog', 'slept', 'because', 'it', 'was', 'tired'], n = 7, dh = 3, r = VZ.rng(5), hc = [C.blue, C.amber, C.green, C.violet];
+    var NAMES = ['noun', 'description', 'previous word', 'random'];
+    /* columns of X: 0 noun, 1 verb, 2 pronoun, 3 adjective, 4 function word, 5-6 position on a half circle, 7-11 random identity */
+    var kind = { dog: 0, slept: 1, it: 2, tired: 3, the: 4, because: 4, was: 4 }, th = Math.PI / n;
+    var X = T.map(function (t, i) { var v = [0, 0, 0, 0, 0, Math.cos(th * i), Math.sin(th * i)]; v[kind[t]] = 1; for (var j = 0; j < 5; j++) v.push(r.normal() * 0.7); return v; });
+    var Z0 = function () { return VZ.zeros(12, dh); }, Q1 = Z0(), K1 = Z0(), Q2 = Z0(), K2 = Z0(), Q3 = Z0(), K3 = Z0(), c = 60;
+    Q1[2][0] = 7; Q1[3][0] = 7; Q1[1][0] = 5; K1[0][0] = 1;                                 /* pronoun, adjective and verb look for a noun */
+    Q2[2][0] = 6; Q2[0][0] = 5; K2[3][0] = 1.2; K2[1][0] = 0.7;                             /* pronoun and noun look for adjectives, then verbs */
+    Q3[5] = [c * Math.cos(th), -c * Math.sin(th), 0]; Q3[6] = [c * Math.sin(th), c * Math.cos(th), 0]; K3[5][0] = 1; K3[6][1] = 1;   /* query rotated back by one position */
+    var WQ = [Q1, Q2, Q3, randn(r, 12, dh, 0.8)], WK = [K1, K2, K3, randn(r, 12, dh, 0.8)], A = [], Zs = [];
+    for (var h = 0; h < 4; h++) {
+      var S = VZ.matmul(VZ.matmul(X, WQ[h]), VZ.transpose(VZ.matmul(X, WK[h]))).map(function (row) { return VZ.scale(row, 1 / Math.sqrt(dh)); });
+      A.push(softRows(S)); Zs.push(VZ.matmul(A[h], VZ.matmul(X, randn(r, 12, dh, 0.8))));
+    }
+    var WO = randn(r, 12, 12, 0.3), cat = T.map(function (_, i) { return [].concat(Zs[0][i], Zs[1][i], Zs[2][i], Zs[3][i]); }), out = VZ.matmul(cat, WO);
+    VZ.stage('#v-heads', {
+      height: function (w) { return w < 700 ? 690 : 430; },
+      state: { head: 0, q: 4 },
+      controls: [
+        { type: 'seg', key: 'head', label: 'Head', options: [[0, 'Noun'], [1, 'Description'], [2, 'Previous word'], [3, 'Random']] },
+        { type: 'select', key: 'q', label: 'Asking token', options: T.map(function (t, i) { return [i, t]; }) }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 700, hw = nar ? s.w - 26 : Math.min(420, s.w * 0.48);
+        VZ.text(ctx, 'Head ' + st.head + ' (' + NAMES[st.head] + '): attention weights', 14, 20, { size: 13, weight: 600, color: hc[st.head] });
+        var box = { x: 10, y: 88, w: hw, h: nar ? 290 : 326 };
+        var m = VZ.heatmap(ctx, A[st.head], box, { scale: 'seq', color: hc[st.head], min: 0, max: 1, rowLabels: T, labelW: 66, hiRow: st.q });
+        rotLabels(ctx, m, T);
+        var X0 = nar ? 14 : hw + 46, Y0 = nar ? 402 : 20, W = nar ? s.w - 28 : s.w - X0 - 16, cell = Math.min(26, (W - 22) / 12 - 2);
+        VZ.text(ctx, 'What each head hands to “' + T[st.q] + '”', X0, Y0, { size: 13, weight: 600 });
+        var rowH = nar ? 32 : 42, y = Y0 + 18, lab = nar ? 92 : 104;
+        for (var h = 0; h < 4; h++) {
+          var row = A[h][st.q], b = VZ.argmax(row), flat = row[b] < 0.3, yy = y + h * rowH;
+          if (h === st.head) VZ.rrect(ctx, X0 - 6, yy, W + 8, rowH - 4, 7, { fill: C.panel });
+          VZ.text(ctx, NAMES[h], X0, yy + rowH / 2 - 2, { size: 12, color: hc[h], weight: 600 });
+          VZ.vec(ctx, Zs[h][st.q], X0 + lab, yy + (rowH - 4 - 22) / 2, { cell: 22, scale: 2 });
+          VZ.text(ctx, flat ? 'spread out' : Math.round(row[b] * 100) + '% on “' + T[b] + '”', X0 + lab + 82, yy + rowH / 2 - 2, { size: 12, color: C.dim });
+        }
+        var cy = y + 4 * rowH + 34;
+        function strip(v, y2, title, colored) {
+          VZ.text(ctx, title, X0, y2 - 14, { size: 12, color: C.dim });
+          for (var g = 0; g < 4; g++) {
+            var gx = X0 + g * (3 * (cell + 2) + (colored ? 6 : 0));
+            VZ.vec(ctx, v.slice(g * 3, g * 3 + 3), gx, y2, { cell: cell, scale: 2 });
+            if (colored) VZ.rrect(ctx, gx, y2 + cell + 4, 3 * (cell + 2) - 2, 4, 2, { fill: hc[g] });
+          }
+        }
+        strip(cat[st.q], cy, 'Joined end to end: 4 heads × 3 = 12 numbers', true);
+        strip(out[st.q], cy + cell + (nar ? 42 : 52), 'After the output projection W_O: mixed', false);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: shapes */
+  (function () {
+    var n = 4, d = 8, r = VZ.rng(21), hc = [C.blue, C.amber, C.green, C.violet], TK = ['the', 'river', 'bank', 'flooded'];
+    var X = randn(r, n, d, 1), Q = VZ.matmul(X, randn(r, d, d, 0.4)), K = VZ.matmul(X, randn(r, d, d, 0.4)), V = VZ.matmul(X, randn(r, d, d, 0.4)), WO = randn(r, d, d, 0.4), D = {};
+    [2, 4].forEach(function (h) {
+      var dh = d / h, W = [], Z = VZ.zeros(n, d);
+      function cut(M, j) { return M.map(function (row) { return row.slice(j * dh, (j + 1) * dh); }); }
+      for (var j = 0; j < h; j++) {
+        var a = softRows(VZ.matmul(cut(Q, j), VZ.transpose(cut(K, j))).map(function (row) { return VZ.scale(row, 1 / Math.sqrt(dh)); })), z = VZ.matmul(a, cut(V, j));
+        W.push(a); z.forEach(function (row, i) { row.forEach(function (v, k) { Z[i][j * dh + k] = v; }); });
+      }
+      D[h] = { W: W, Z: Z, O: VZ.matmul(Z, WO) };
+    });
+    var CODE = ['x', 'q = W_q(x)', 'q.view(b, n, h, d_head)', '.transpose(1, 2)', 'softmax(q @ k.transpose(-2, -1) / √d_head)', 'z = weights @ v', 'z.transpose(1, 2).reshape(b, n, d)', 'W_o(z)'];
+    function shape(i, h) { var e = d / h; return ['(32, 4, 8)', '(32, 4, 8)', '(32, 4, ' + h + ', ' + e + ')', '(32, ' + h + ', 4, ' + e + ')', '(32, ' + h + ', 4, 4)', '(32, ' + h + ', 4, ' + e + ')', '(32, 4, 8)', '(32, 4, 8)'][i]; }
+    var MEAN = ['batch, tokens, d_model', 'batch, tokens, d_model', 'batch, tokens, heads, d_head', 'batch, heads, tokens, d_head', 'batch, heads, tokens, tokens', 'batch, heads, tokens, d_head', 'batch, tokens, d_model', 'batch, tokens, d_model'];
+    VZ.stage('#v-shapes', {
+      height: function (w) { return w < 620 ? 500 : 400; },
+      state: { step: 0, h: 2 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Start: one row per token, 8 numbers in each row. This is x for one sentence of the batch.',
+          'Project with one 8 × 8 matrix. The colors show which columns will belong to which head. Every column was computed from the whole of x.',
+          'Cut: read the last axis as groups. Nothing moves in memory; we only agree that the columns come in groups, one per head.',
+          'Transpose: the head axis moves in front of the token axis. Each head now has its own small matrix with one row per token.',
+          'Attention, once per head, in one batched multiplication (keys get the same treatment as queries). Each head has its own 4 × 4 table of weights.',
+          'Each head averages its own values. The result is one small matrix per head again.',
+          'Undo the split: transpose back, then join the groups. Every token has one row of 8 numbers again.',
+          'Mix the groups with the output projection W_O. The output has the shape of the input, so layers can be stacked.'] },
+        { type: 'seg', key: 'h', label: 'Heads', options: [[2, '2 heads'], [4, '4 heads']] }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, h = st.h, dh = d / h, foot = 74, top = 34, H = s.h - foot - top - 8, lab = 62, k = VZ.prog(s.stepT, 0.8, 0.05);
+        var cw = Math.min(46, (s.w - lab - 30) / d), ch = Math.min(46, (H - 30) / 5);
+        /* where head j's block sits at a given step: joined, cut (small gaps) or separated */
+        function pos(step, j) {
+          var mode = (step === 2) ? 1 : (step >= 3 && step <= 5) ? 2 : 0, gap = mode === 1 ? (nar ? 6 : 22) : 0, w = d * cw + gap * (h - 1), x0 = (s.w - w - lab) / 2 + lab;
+          if (mode < 2) return { x: x0 + j * (dh * cw + gap), y: top + (H - ch * n) / 2, w: dh * cw, h: ch * n };
+          var cols = nar ? 2 : h, rows = Math.ceil(h / cols), sw = s.w / cols, sh = H / rows, bh = Math.min(ch * n, sh - 34);
+          return { x: sw * (j % cols) + (sw - dh * cw) / 2, y: top + sh * Math.floor(j / cols) + 24 + (sh - 24 - bh) / 2, w: dh * cw, h: bh };
+        }
+        function paintBlock(M, j, b, col, neutral) {
+          var mx = VZ.max([].concat.apply([], M).map(Math.abs)), w = b.w / dh, hh = b.h / n;
+          for (var i = 0; i < n; i++) for (var c2 = 0; c2 < dh; c2++) {
+            var v = M[i][j * dh + c2], f = neutral ? VZ.div(v / mx) : VZ.mix(C.panel, col, 0.16 + 0.84 * Math.abs(v) / mx);
+            VZ.rrect(ctx, b.x + c2 * w + 1, b.y + i * hh + 1, w - 2, hh - 2, 4, { fill: f });
+            if (w >= 38 && hh >= 18) VZ.text(ctx, VZ.fmt(v, 1), b.x + (c2 + 0.5) * w, b.y + (i + 0.5) * hh, { size: 11.5, mono: true, align: 'center', color: VZ.on(f) });
+          }
+        }
+        var sep = st.step >= 3 && st.step <= 5, title = ['Input x', 'Queries for all heads, joined', 'Queries, cut into heads', 'Queries, one matrix per head', 'Weights, one table per head', 'Outputs, one matrix per head', 'Outputs, joined', 'Output of the layer'][st.step];
+        VZ.text(ctx, title, s.w / 2, 18, { size: 13, weight: 600, align: 'center' });
+        if (st.step === 4) {
+          var cols = nar ? 2 : h, rows = Math.ceil(h / cols), sw = s.w / cols, sh = H / rows, sz = Math.min(sw - 26, sh - 40, 190);
+          D[h].W.forEach(function (a, j) {
+            var x = sw * (j % cols) + (sw - sz) / 2, y = top + sh * Math.floor(j / cols) + 24 + (sh - 24 - sz) / 2;
+            VZ.text(ctx, 'head ' + j, x + sz / 2, y - 12, { size: 12, color: hc[j], align: 'center', weight: 600, alpha: k });
+            ctx.save(); ctx.globalAlpha = k; VZ.heatmap(ctx, a, { x: x, y: y, w: sz, h: sz }, { scale: 'seq', color: hc[j], min: 0, max: 1, fmt: function (v) { return VZ.fmt(v, 1); } }); ctx.restore();
+          });
+        } else {
+          var M = st.step === 0 ? X : st.step <= 3 ? Q : st.step <= 6 ? D[h].Z : D[h].O, from = st.step;
+          if (Math.abs(s.prevStep - st.step) === 1 && s.prevStep !== 4) from = s.prevStep;
+          for (var j = 0; j < h; j++) {
+            var a = pos(from, j), b = pos(st.step, j), e = { x: VZ.lerp(a.x, b.x, k), y: VZ.lerp(a.y, b.y, k), w: VZ.lerp(a.w, b.w, k), h: VZ.lerp(a.h, b.h, k) };
+            paintBlock(M, j, e, hc[j], st.step === 0 || st.step === 7);
+            if (st.step > 0 && st.step < 7) VZ.text(ctx, (dh * cw < 60 && !sep) ? 'h' + j : 'head ' + j, e.x + e.w / 2, e.y - 12, { size: 12, color: hc[j], align: 'center', weight: 600 });
+          }
+          if (!sep) { var p0 = pos(st.step, 0); TK.forEach(function (t, i) { VZ.text(ctx, t, p0.x - 8, p0.y + (i + 0.5) * p0.h / n, { size: 12, mono: true, color: C.dim, align: 'right', alpha: k }); }); }
+        }
+        VZ.rrect(ctx, 10, s.h - foot, s.w - 20, foot - 10, 8, { fill: C.panel });
+        VZ.text(ctx, CODE[st.step], 22, s.h - foot + 18, { size: nar ? 11 : 13, mono: true, color: C.ink });
+        VZ.text(ctx, shape(st.step, h), 22, s.h - foot + 44, { size: 14, mono: true, color: C.amber, weight: 600 });
+        VZ.text(ctx, MEAN[st.step], nar ? 150 : 180, s.h - foot + 44, { size: nar ? 11 : 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: causal mask (same scores as week 17) */
+  (function () {
+    var T = ['the', 'river', 'bank', 'flooded'], r = VZ.rng(11), dk = 3, n = 4;
+    function rand(rows, cols, k) { return VZ.range(rows).map(function () { return VZ.range(cols).map(function () { return Math.round(r.normal() * k * 10) / 10; }); }); }
+    var X = rand(4, 4, 0.9), WQ = rand(4, dk, 0.8), WK = rand(4, dk, 0.8);
+    var S = VZ.matmul(VZ.matmul(X, WQ), VZ.transpose(VZ.matmul(X, WK))).map(function (row) { return VZ.scale(row, 1 / Math.sqrt(dk)); });
+    var mx = VZ.max([].concat.apply([], S).map(Math.abs)), full = softRows(S);
+    var hid = S.map(function (row, i) { return VZ.softmax(row.slice(0, i + 1)).concat(VZ.range(n - 1 - i).map(function () { return 0; })); });
+    VZ.stage('#v-mask', {
+      height: function (w) { return w < 640 ? 600 : 390; },
+      state: { step: 0, on: true, q: 1 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The scaled scores. Every token has a score for every other token, including those that come later in the sentence.',
+          'The mask: token i may look at tokens 0 to i. Everything to the right of the diagonal lies in the future.',
+          'Overwrite every forbidden score with minus infinity.',
+          'Apply softmax to each row. Minus infinity becomes a weight of exactly zero, and the allowed weights share the full 1.'] },
+        { type: 'toggle', key: 'on', label: 'Causal mask', value: true },
+        { type: 'seg', key: 'q', label: 'Position', options: T.map(function (t, i) { return [i, t]; }) }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 640, foot = 58, A = st.on ? hid : full, k = VZ.prog(s.stepT, 0.5, 0.05);
+        var panels = [['scores'], ['scores', 'mask'], ['mask', 'masked'], ['masked', 'weights']][st.step], N = panels.length;
+        panels.forEach(function (name, i) {
+          var box, lab = nar || i === 0;
+          if (nar) { var ph = (s.h - foot) / 2; box = { x: 10, y: 30 + i * ph, w: s.w - 20, h: ph - 40 }; }
+          else { var cw = Math.min(78, (s.w - 66 - 50 - 20) / 8), tot = 66 + cw * 4 * N + 44 * (N - 1), x0 = (s.w - tot) / 2; box = { x: i ? x0 + 66 + cw * 4 + 44 : x0, y: 42, w: cw * 4 + (i ? 0 : 66), h: 270 }; }
+          var fresh = i === N - 1; ctx.save(); if (fresh) ctx.globalAlpha = k;
+          var M = name === 'scores' || name === 'masked' ? S : name === 'weights' ? A : S.map(function (row, a) { return row.map(function (_, b) { return b <= a || !st.on ? 1 : 0; }); });
+          var title = { scores: 'Scaled scores', mask: st.on ? 'Allowed to look?' : 'Allowed to look? (mask off)', masked: st.on ? 'Scores after masking' : 'Scores (mask off)', weights: 'Weights after softmax' }[name];
+          VZ.text(ctx, title, box.x + (lab ? 66 : 0), box.y - 14, { size: 13, weight: 600 });
+          var o = { rowLabels: lab ? T : null, labelW: 66, colLabels: T.map(function (t) { return nar ? t.slice(0, 7) : t; }), hiRow: st.q };
+          if (name === 'weights') { o.scale = 'seq'; o.color = C.amber; o.min = 0; o.max = 1; } else if (name === 'mask') { o.scale = 'seq'; o.color = C.green; o.min = 0; o.max = 2.2; o.fmt = function (v) { return v ? 'yes' : 'no'; }; }
+          else { o.scale = 'div'; o.min = -mx; o.max = mx; o.fmt = function (v) { return VZ.fmt(v, 1); }; }
+          var m = VZ.heatmap(ctx, M, box, o);
+          for (var a = 0; a < n; a++) for (var b = a + 1; b < n; b++) {
+            var c = m.rect(a, b);
+            if (name === 'masked' && st.on) { VZ.rrect(ctx, c.x + 1, c.y + 1, c.w - 2, c.h - 2, 5, { fill: '#0A0E18', stroke: C.grid }); VZ.text(ctx, '−∞', c.cx, c.cy, { size: 13, mono: true, color: C.dim, align: 'center' }); }
+            if (!st.on && (name === 'masked' || name === 'weights')) VZ.rrect(ctx, c.x + 3, c.y + 3, c.w - 6, c.h - 6, 5, { stroke: C.rose, width: 2 });
+          }
+          ctx.restore();
+        });
+        var leak = VZ.sum(A[st.q].slice(st.q + 1)), nxt = st.q < 3 ? '“' + T[st.q + 1] + '”' : 'the word after the sentence', msg = 'Position ' + st.q + ' has read “' + T.slice(0, st.q + 1).join(' ') + '” and must predict ' + nxt + '.', col = C.dim;
+        if (st.step === 3) { if (st.on) { msg += ' Weight on later words: 0%.'; col = C.green; } else { msg += ' Weight leaking from later words: ' + Math.round(leak * 100) + '%.'; col = leak > 0.005 ? C.rose : C.dim; } }
+        VZ.wrap(ctx, msg, 14, s.h - foot + 12, s.w - 28, { size: 12.5, color: col });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: cross-attention */
+  (function () {
+    var EN = ['the', 'black', 'cat', 'is', 'sleeping', '<pad>', '<pad>'], FR = ['le', 'chat', 'noir', 'dort'];
+    /* meanings: article, cat, black, is, sleep */
+    var KEY = [[2, 0, 0, 0, 0], [0, 0.3, 2, 0, 0], [0, 2, 0.2, 0, 0], [0.2, 0, 0, 1.6, 0.6], [0, 0.2, 0, 0.6, 2], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+    var QRY = [[2, 0.2, 0, 0, 0], [0.2, 2, 0.4, 0, 0], [0, 0.4, 2, 0, 0], [0, 0.2, 0, 1.2, 1.8]];
+    var S = VZ.matmul(QRY, VZ.transpose(KEY));
+    VZ.stage('#v-cross', {
+      height: function (w) { return w < 620 ? 520 : 400; },
+      state: { q: 1, sharp: 1, pad: true },
+      controls: [
+        { type: 'seg', key: 'q', label: 'Word being written', options: FR.map(function (t, i) { return [i, t]; }) },
+        { type: 'slider', key: 'sharp', label: 'Sharpness', min: 0, max: 2, step: 0.05, value: 1, fmt: function (v) { return '×' + v.toFixed(2); } },
+        { type: 'toggle', key: 'pad', label: 'Padding mask', value: true }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620;
+        var A = S.map(function (row) { return VZ.softmax(row.map(function (v, j) { return st.pad && j > 4 ? -1e9 : v * st.sharp; })); });
+        VZ.text(ctx, 'Attention weights: ' + FR.length + ' queries × ' + EN.length + ' keys', 14, 20, { size: 13, weight: 600 });
+        var hw = nar ? s.w - 20 : Math.min(560, s.w * 0.62), m = VZ.heatmap(ctx, A, { x: 10, y: 88, w: hw, h: nar ? 176 : 240 }, { scale: 'seq', color: C.amber, min: 0, max: 1, rowLabels: FR, labelW: 50, hiRow: st.q });
+        rotLabels(ctx, m, EN);
+        if (st.pad) { var p = m.rect(0, 5); VZ.rrect(ctx, p.x + 1, p.y, p.w * 2 - 2, m.h, 6, { stroke: C.faint, dash: [4, 4], width: 1.5 }); VZ.text(ctx, 'hidden', p.x + p.w, m.y + m.h + 13, { size: 11.5, color: C.dim, align: 'center' }); }
+        VZ.text(ctx, 'rows: French (queries)   columns: English (keys)', 14, m.y + m.h + (nar ? 34 : 32), { size: 11.5, color: C.dim });
+        var R = nar ? { x: 14, y: 346, w: s.w - 28, h: s.h - 354 } : { x: hw + 40, y: 88, w: s.w - hw - 56, h: 240 };
+        VZ.text(ctx, '“' + FR[st.q] + '” reads', R.x, R.y - 18, { size: 13, weight: 600 });
+        VZ.bars(ctx, A[st.q], R, { labels: EN, labelW: 76, max: 1, color: function (j) { return j > 4 ? C.rose : C.amber; } });
+        var waste = A[st.q][5] + A[st.q][6];
+        if (!nar) VZ.text(ctx, st.pad ? 'on padding: 0%' : 'on padding: ' + Math.round(waste * 100) + '%', R.x, R.y + R.h + 22, { size: 12.5, color: waste > 0.005 ? C.rose : C.green, weight: 600 });
+        else VZ.label(ctx, st.pad ? 'on padding: 0%' : 'on padding: ' + Math.round(waste * 100) + '%', s.w - 14, R.y - 18, { size: 12, color: waste > 0.005 ? C.rose : C.green, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A layer has \\(d_{\\text{model}} = 768\\) and 12 heads. The input has shape (16, 100, 768). What is the shape of the attention weights?',
+      options: ['(16, 100, 100)', '(16, 12, 100, 64)', '(16, 12, 100, 100)', '(16, 100, 12, 12)'],
+      answer: 2, why: 'Each head has its own table with one row and one column per token, so the shape is (batch, heads, n, n). The \\(d_{\\text{head}} = 64\\) appears in the queries, keys and values, and it is summed away in the dot product. See “Splitting and merging dimensions”.' },
+    { q: 'You change that layer from 12 heads to 6 and keep \\(d_{\\text{model}} = 768\\). What happens to its number of parameters?',
+      options: ['It stays the same', 'It halves', 'It doubles', 'It drops to a quarter'],
+      answer: 0, why: 'The layer has four matrices of size 768 × 768 whatever the head count. Fewer heads means wider heads: \\(d_{\\text{head}}\\) goes from 64 to 128. See the end of “Splitting and merging dimensions”.' },
+    { q: 'The masked scores for position 1 of a 4-token sentence are \\([0.7,\\ 0.7,\\ -\\infty,\\ -\\infty]\\). What are its attention weights?',
+      options: ['[0.25, 0.25, 0.25, 0.25]', '[0.5, 0.5, 0, 0]', '[0.7, 0.7, 0, 0]', '[1, 0, 0, 0]'],
+      answer: 1, why: 'Minus infinity becomes zero after exponentiation, so only the two equal scores share the weight. Rows still sum to 1 because the mask was applied before the softmax. See “The causal mask”.' },
+    { q: 'A character model trained on novels reaches a training loss of 0.01, but from a short prompt it writes repeated nonsense. What is the most likely cause?',
+      options: ['The learning rate was too low', 'It has too few heads', 'The generation code picks characters at random', 'Positions could attend to the tokens they were asked to predict'],
+      answer: 3, why: 'Ordinary text is not predictable enough for a loss of 0.01. The model was copying the next token from its input, which is impossible at generation time. See “What happens without it”.' },
+    { q: 'A decoder has written 5 tokens and attends to a source sentence of 9 tokens with cross-attention. What is the shape of one head’s weights, and is a causal mask needed there?',
+      options: ['9 × 5, with a causal mask', '5 × 9, with no causal mask', '5 × 5, with a causal mask', '14 × 14, with no causal mask'],
+      answer: 1, why: 'There is one row per query, and queries come from the 5 target tokens; the 9 columns are source tokens. The source is known in full, so there is no future to hide. See “Cross-attention”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

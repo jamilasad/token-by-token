@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 26 · Model families and the modern architecture · Token by Token</title>
+<meta name="description" content="Encoder-only, encoder-decoder and decoder-only models, what each is trained to do, and what changed inside the transformer block since 2017: RMSNorm, SwiGLU, rotary positions, grouped-query attention and mixture-of-experts.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w26">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Model families and the modern architecture</h1>
+  <p class="lede">One idea from 2017 grew into three families of models, and the block at the center of all of them has been rebuilt part by part. This week you learn to tell the families apart by what they are allowed to see, and to read the settings file of a current model and know what every line means.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 20 you assembled the original transformer, with an encoder and a decoder. In weeks 21 and 24 you built only the decoder half, because that is what GPT models are. This week you see what became of the other half, and what has changed inside the block since then. You need three things from earlier weeks: masks (week 18), rotary positions (week 19) and the KV cache (week 22).</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Tell encoder-only, encoder-decoder and decoder-only models apart by their attention masks and training objectives.</li>
+    <li>Choose a family for a task and give the reason.</li>
+    <li>Implement RMSNorm, SwiGLU and grouped-query attention, and say what problem each one solves.</li>
+    <li>Calculate the memory of a KV cache from a model configuration.</li>
+    <li>Explain how a mixture-of-experts layer routes tokens and why the load must be balanced.</li>
+  </ul>
+</section>
+
+<section id="families">
+  <h2>Three families, three masks</h2>
+  <p>All three families stack the same kind of block. They differ in which tokens may look at which.</p>
+  <ul>
+    <li><strong>Encoder-only.</strong> Every token attends to every other, on both sides. This is <span class="term">bidirectional</span> attention. The model reads a finished text.</li>
+    <li><strong>Decoder-only.</strong> Every token attends to itself and to what came before: the causal mask from week 18. The model can write, because it never relies on words that do not exist yet.</li>
+    <li><strong>Encoder-decoder.</strong> An encoder reads the input in both directions. A decoder writes the output causally, and through cross-attention every output token can look at the whole input.</li>
+  </ul>
+
+  <figure class="viz" id="v-masks">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Who may look at whom.</strong> Rows are the tokens that ask, columns the tokens they may attend to, and a filled cell means allowed. Choose a family and a row, or point at a row. The arcs above the grid show the same permission for the selected token. For the encoder-decoder, the input is an English sentence and the output a French one, so the grid has separate blocks for the encoder, the decoder and the cross-attention between them.</figcaption>
+  </figure>
+
+  <p>Select “bank” in the encoder-only family. It can use “was flooded” to its right, which settles that this is a river bank. Switch to decoder-only and that help is gone. A causal model has to keep both meanings open at that point. That is not a defect. It is the price of being able to generate.</p>
+</section>
+
+<section id="mlm">
+  <h2>Encoder-only models and masked language modeling</h2>
+  <p>A bidirectional model cannot be trained to predict the next token, since it can see it. In 2018 Devlin and colleagues at Google trained BERT with a different task: hide some of the tokens and predict them from the rest. This is <span class="term">masked language modeling</span>, and it works like the gap exercises of a language course. About 15% of the tokens are chosen. Most are replaced by a special <code>[MASK]</code> token, a few by a random token and a few are left as they are, and the loss counts only the chosen positions.</p>
+
+  <figure class="viz" id="v-mlm">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Masking sandbox.</strong> Choose which tokens to hide and which objective to use. The board shows what the model receives, what it must predict, and what context it may use for the selected token. The bars are guesses from counting in a small corpus of 24 sentences written for this figure: once using only the word to the left, and once using the words on both sides.</figcaption>
+  </figure>
+
+  <p>Select “river” and compare the two sets of bars. From the left word “the”, many nouns are possible. With “bank” on the right only three remain, and “river” leads. Now hide two tokens next to each other. Each has lost its most informative neighbor, and the guess gets worse. That is one reason for hiding only a small share.</p>
+  <p>What is such a model good for? Its output is one contextual vector for each token, built from the entire text. Put a small classifier on top and you can label documents or find names in them. Average the vectors and you have an embedding for search (week 37). Encoder-only models are small and fast at these tasks. They are awkward at writing, because nothing in their training resembles producing text from left to right.</p>
+</section>
+
+<section id="t5">
+  <h2>Encoder-decoder models and text-to-text</h2>
+  <p>Translation has a finished input and an output to be written, so both halves have a job. Encoder-decoder models such as T5, published by Raffel and colleagues at Google in 2019, took this further with a simple idea: treat <em>every</em> task as text in, text out. The input says what to do, as in “translate English to German: …” or “summarize: …”. A classifier becomes a model that writes the word “positive”. One architecture, one loss and one training loop then cover all tasks. This <span class="term">text-to-text</span> view is how you talk to assistants today.</p>
+  <p>Its pretraining objective is <span class="term">span corruption</span>. Short runs of tokens are cut out of the input and each is replaced by a numbered marker. The decoder writes out the missing runs, each after its marker. You can see it in the figure above by choosing “Span corruption”.</p>
+</section>
+
+<section id="gpt">
+  <h2>The decoder-only line</h2>
+  <p>The GPT models kept one architecture and one objective, predicting the next token, and changed the scale. What the models could be used for changed with it.</p>
+  <table>
+    <thead><tr><th>Model</th><th>Year</th><th>Largest size</th><th>How it was used</th></tr></thead>
+    <tbody>
+      <tr><td>GPT</td><td>2018</td><td>about 117 million parameters</td><td>Pretrain on books, then fine-tune on each task with labels</td></tr>
+      <tr><td>GPT-2</td><td>2019</td><td>about 1.5 billion</td><td>Some tasks worked with no fine-tuning, by writing a suitable beginning and letting the model continue</td></tr>
+      <tr><td>GPT-3</td><td>2020</td><td>175 billion</td><td>Put a few solved examples in the prompt and the model often continues the pattern</td></tr>
+    </tbody>
+  </table>
+  <p>The last row is called <span class="term">in-context learning</span>, or few-shot prompting: the weights do not change, and the examples act only through attention. The results were uneven. Some tasks worked well and others stayed poor. These models continue text. They do not try to be helpful, and turning a text continuer into an assistant takes further training, which is Phase 6.</p>
+  <p>Why did the decoder-only family become the default for general models? It needs one stack and one objective, every token of the training text provides a prediction to learn from, and a task can be posed as a text to continue. It is not better at everything. For labeling or search at large volume, a small encoder is often the more economical tool.</p>
+</section>
+
+<section id="block">
+  <h2>What changed inside the block</h2>
+  <p>Open the code of a current open-weight model and you will recognize the skeleton from week 20: attention, feed-forward, residual connections. Nearly every part has been replaced, though. The LLaMA models of 2023 made one particular set of choices popular, and many later models follow it. Step through them.</p>
+
+  <figure class="viz" id="v-block">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From the 2017 block to a current one.</strong> Information flows from bottom to top, and the line on the left of each block is the residual connection. Each step makes one replacement, marked in amber. The parameter counts are computed for width 4,096 with 32 heads, and with 8 key-value groups after the attention step. The two blocks take in and give out the same shapes.</figcaption>
+  </figure>
+
+  <h3>Pre-norm and RMSNorm</h3>
+  <p>You know pre-norm from week 20: normalize the input of each sub-layer and leave the residual stream itself untouched, which keeps a clean path for gradients. <span class="term">RMSNorm</span> makes the normalization cheaper. Layer norm subtracts the mean and divides by the standard deviation. RMSNorm skips the mean and divides by the root mean square, the square root of the average squared entry:</p>
+  <div class="math-block">\[ \operatorname{RMSNorm}(x) = g \odot \frac{x}{\sqrt{\frac{1}{d}\sum_{i=1}^{d} x_i^2}}, \]</div>
+  <p>where \(g\) is a learned gain and \(\odot\) multiplies entry by entry. For \(x = (1, 2, 3, 6)\) the mean square is \(50/4 = 12.5\), its root is 3.54, and the output is \((0.28, 0.57, 0.85, 1.70)\).</p>
+
+  <figure class="viz" id="v-norm">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Two ways to normalize.</strong> The same four numbers go through layer norm and through RMSNorm. Change the scale and both outputs stay put. Add an offset and only layer norm removes it.</figcaption>
+  </figure>
+
+  <p>Both keep the size of the activations under control, and in practice controlling the size turns out to matter more than centering.</p>
+
+  <h3>SwiGLU</h3>
+  <p>The old feed-forward layer widens, applies ReLU and narrows again. A <span class="term">gated linear unit</span> makes two projections and multiplies them entry by entry, so that one decides how much of the other gets through. In <span class="term">SwiGLU</span> the gate uses the smooth function \(\operatorname{silu}(z) = z\,\sigma(z)\), where \(\sigma\) is the sigmoid of week 7:</p>
+  <div class="math-block">\[ \operatorname{SwiGLU}(x) = W_3\big(\operatorname{silu}(W_1 x) \odot W_2 x\big). \]</div>
+  <p>Three matrices would cost more than two, so the hidden width shrinks from \(4d\) to about \(\tfrac{8}{3}d\). Then \(3 \times d \times \tfrac{8}{3}d = 8d^2\), as before. The reported gain in quality at equal size is modest but consistent, and the reasons are not well understood.</p>
+
+  <h3>Rotary positions and fewer biases</h3>
+  <p>Learned position vectors stop at the last position seen in training. Rotary embeddings (week 19) turn queries and keys by an angle that depends on the position, so attention scores depend on the <em>distance</em> between tokens. And most current models drop the bias terms in the linear layers. They add little, and leaving them out makes the model a bit simpler.</p>
+<pre><code class="language-python">class Block(nn.Module):
+    def __init__(self, d, heads, groups):
+        super().__init__()
+        self.n1, self.attn = RMSNorm(d), GroupedQueryAttention(d, heads, groups)
+        self.n2, self.ffn  = RMSNorm(d), SwiGLU(d)
+
+    def forward(self, x):
+        x = x + self.attn(self.n1(x))      # rotary positions are applied inside
+        return x + self.ffn(self.n2(x))</code></pre>
+</section>
+
+<section id="gqa">
+  <h2>Grouped-query attention</h2>
+  <p>This change is about serving, not about learning. While generating, the model keeps the keys and values of all earlier tokens in the KV cache. Its size is</p>
+  <div class="math-block">\[ 2 \times \text{layers} \times \text{key-value heads} \times d_{\text{head}} \times \text{tokens} \times \text{bytes per number}. \]</div>
+  <p>The 2 stands for keys and values. For 32 layers, 32 heads of size 128 and 16-bit numbers, that is 0.52 MB for every token of every conversation. At 32,768 tokens it is 17 GB, more than the weights of a 7-billion model.</p>
+  <p>The cure is to let several query heads share one key head and one value head. This is <span class="term">grouped-query attention</span>. With as many groups as heads it is ordinary multi-head attention. With a single group it is called multi-query attention. In between, 4 query heads per group is a common choice. Each query head still asks its own question, but the heads of a group search the same keys.</p>
+
+  <figure class="viz" id="v-gqa">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Query heads sharing key-value groups.</strong> The top row shows 32 query heads, the bottom row the key-value groups they use, with matching colors. The example has 32 layers, width 4,096 and 16-bit numbers. Change the number of groups and the length of the conversation and watch the cache.</figcaption>
+  </figure>
+
+  <p>Go from 32 groups to 8. The cache shrinks to a quarter, so the same GPU can hold four times as many conversations. Quality drops slightly, and it drops more with a single group, which is why models usually stop in between.</p>
+</section>
+
+<section id="moe">
+  <h2>Mixture-of-experts</h2>
+  <p>Every token passes through every weight of a normal feed-forward layer, whether it is a comma or a line of Python. A <span class="term">mixture-of-experts</span> layer (MoE) holds several feed-forward networks, the <span class="term">experts</span>, and uses only a few of them for each token. A small linear layer, the <span class="term">router</span>, does the choosing:</p>
+  <ol>
+    <li>Score each expert for this token: one dot product per expert.</li>
+    <li>Turn the scores into probabilities with softmax and keep the \(k\) largest.</li>
+    <li>Rescale those \(k\) to sum to 1, run the \(k\) experts, and add up their outputs with these weights.</li>
+  </ol>
+  <p>With 8 experts and \(k = 2\) the layer <em>holds</em> 8 networks’ worth of parameters and <em>computes</em> 2. So such models are described by two numbers, total and active parameters. The total decides the memory, because any token may need any expert. The active number decides the arithmetic.</p>
+
+  <figure class="viz" id="v-moe">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A router at work.</strong> Each token is sent to its k highest-scoring experts, and a thicker line means a larger weight. The scores are dot products of small random token vectors with random expert vectors, so the choices carry no meaning. One expert was given an advantage on purpose. “Balance the load” adjusts one offset per expert, step by step, until the counts even out.</figcaption>
+  </figure>
+
+  <p>Look at the load bars with balancing off. One expert gets most of the traffic. During training this feeds on itself: the busy expert learns more, scores higher and gets busier, while others are never trained. It also hurts speed, because experts live on different GPUs and everyone waits for the busiest one. So real models add some form of <span class="term">load balancing</span>, such as a penalty for uneven use, a limit on tokens per expert, or offsets like those in the figure. In the notebook you watch a router collapse onto one expert, and repair it with a penalty.</p>
+  <p>Despite the name, experts are rarely specialists in topics that a person would recognize. The router splits the work in whatever way lowers the loss.</p>
+</section>
+
+<section id="config">
+  <h2>How to read a model configuration</h2>
+  <p>Published models come with a small settings file. Here is an invented one in the usual style.</p>
+<pre><code class="language-python">config = {
+    "vocab_size": 32000,
+    "hidden_size": 4096,              # d, the width
+    "num_hidden_layers": 32,          # L, the number of blocks
+    "num_attention_heads": 32,        # query heads, so each has size 4096 / 32 = 128
+    "num_key_value_heads": 8,         # key-value groups: 4 query heads share one
+    "intermediate_size": 11008,       # hidden width of SwiGLU, 8/3 d rounded up
+    "max_position_embeddings": 32768, # the longest context it was prepared for
+    "rope_theta": 10000.0,            # base of the rotary angles
+    "tie_word_embeddings": False,     # separate output matrix
+}</code></pre>
+  <p>From this you can compute everything about size. Attention: \(d^2\) for queries, \(d^2/4\) each for keys and values, \(d^2\) for the output, about 42 million in all. Feed-forward: \(3 \times 4096 \times 11008\), about 135 million. Times 32 blocks, plus two vocabulary matrices of 131 million: 5.9 billion parameters, or 12 GB in 16-bit. A full context of 32,768 tokens adds 4.3 GB of cache for each conversation.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“BERT is an old GPT.”</strong> It belongs to a different family with a different mask and objective. It produces vectors for a text it has read. It was never meant to write.</li>
+    <li><strong>“Decoder-only models contain cross-attention, as in the 2017 decoder.”</strong> They do not. There is no encoder to attend to, so that sub-layer is gone. What remains is masked self-attention and the feed-forward network.</li>
+    <li><strong>“Grouped-query attention reduces the number of heads.”</strong> The number of query heads stays the same, and so does the shape of the output. Only the key and value heads are shared.</li>
+    <li><strong>“A mixture-of-experts model is several models voting.”</strong> It is one model. The choice of experts happens separately in every such layer and for every token.</li>
+    <li><strong>“An MoE model with 2 of 8 experts active needs a quarter of the memory.”</strong> All experts must be loaded. What falls is the computation.</li>
+    <li><strong>“The modern parts make the old block wrong.”</strong> The old block still learns well. Each change brings a small gain in quality, speed or memory, and at large scale small gains are worth having.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Most changes in the modern block were adopted because they won controlled comparisons, not because theory demanded them. When you read such a comparison, check that parameters and compute were equal (this is why SwiGLU uses \(\tfrac{8}{3}d\)), that the learning rate was tuned for both sides, and that several sizes were tested. A useful exercise is to take a tiny model and undo one change at a time. You will learn which of them matter at your scale, and that the answer can depend on scale.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Two lines of the configuration predict your serving bill better than the parameter count: the number of key-value heads and the context length you allow. Before you choose a model, compute the weights plus the cache for your expected number of simultaneous users. Then ask whether you need a generator at all. For sorting, tagging and search over millions of short texts, a small encoder on ordinary hardware is often the cheaper and faster choice.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>The three families differ in their masks: bidirectional for reading, causal for writing, and an encoder plus a causal decoder with cross-attention for turning one text into another.</li>
+    <li>Masked language modeling trains a model to fill gaps from both sides, which gives strong representations and no natural way to write.</li>
+    <li>The current block uses pre-norm with RMSNorm, SwiGLU at equal parameter count, rotary positions and few biases.</li>
+    <li>Grouped-query attention shares keys and values between query heads and shrinks the KV cache in proportion.</li>
+    <li>A mixture-of-experts layer runs the top \(k\) experts per token, so it computes little and stores a lot, and its router must be kept balanced.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: masks */
+  (function () {
+    var S = ['the', 'river', 'bank', 'was', 'flooded'], SRC = ['the', 'sea', 'is', 'calm'], TGT = ['la', 'mer', 'est', 'calme'];
+    var map = null;
+    function data(f) {
+      var ed = f === 'ed', t = ed ? SRC.concat(TGT) : S, ok = t.map(function (_, r) { return t.map(function (_, c) { if (f === 'enc') return 1; if (f === 'dec') return c <= r ? 1 : 0; if (r < 4) return c < 4 ? 1 : 0; return c < 4 ? 2 : c <= r ? 3 : 0; }); });
+      return { t: t, ok: ok };
+    }
+    VZ.stage('#v-masks', {
+      height: function (w) { return w < 620 ? 500 : 470; },
+      controls: [
+        { type: 'seg', key: 'f', label: 'Family', options: [['enc', 'Encoder-only'], ['dec', 'Decoder-only'], ['ed', 'Encoder-decoder']] },
+        { type: 'slider', key: 'row', label: 'Token that asks', min: 1, max: 8, step: 1, value: 3 }],
+      onPointer: function (type, p, s, st) { if (type === 'leave' || !map) return; var c = map.cellAt(p); if (c) st.row = c.r + 1; },
+      draw: function (ctx, s, st) {
+        var d = data(st.f), n = d.t.length, r = Math.min(st.row, n) - 1, nar = s.w < 620, ed = st.f === 'ed';
+        var col = function (v) { return v === 1 ? (st.f === 'dec' ? C.green : C.blue) : v === 2 ? C.amber : C.green; };
+        var cw = (s.w - 16) / n, y0 = 112, fs = nar && ed ? 11 : 13, pos = d.t.map(function (_, i) { return 8 + (i + 0.5) * cw; });
+        d.t.forEach(function (t, i) { var on = d.ok[r][i]; if (on && i !== r) VZ.arc(ctx, pos[r], y0 - 6, pos[i], y0 - 6, { bend: (i > r ? 1 : -1) * 0.42 * Math.min(1, 210 / Math.abs(pos[i] - pos[r])), color: col(on), width: 2, head: 7 }); });
+        d.t.forEach(function (t, i) { var on = d.ok[r][i]; VZ.rrect(ctx, 8 + i * cw + 2, y0, cw - 4, 28, 6, { fill: on ? VZ.alpha(col(on), 0.35) : C.panel, stroke: i === r ? C.white : null, width: 2 }); VZ.text(ctx, t, pos[i], y0 + 14.5, { size: fs, mono: true, weight: 600, align: 'center', color: on ? C.ink : C.faint }); });
+        var lab = nar ? 66 : 90, side = Math.min(s.w - 28 - lab, s.h - y0 - 98), cell = side / n, gx = (s.w - side - lab) / 2 + lab, gy = y0 + 66;
+        d.t.forEach(function (t, i) { VZ.text(ctx, t, gx - 8, gy + (i + 0.5) * cell, { size: 12, mono: true, align: 'right', color: i === r ? C.ink : C.dim, weight: i === r ? 700 : 500 }); VZ.text(ctx, ed ? (i < 4 ? 'in' + (i + 1) : 'out' + (i - 3)) : String(i + 1), gx + (i + 0.5) * cell, gy - 10, { size: 11, mono: true, align: 'center', color: C.dim }); for (var c = 0; c < n; c++) { var v = d.ok[i][c]; VZ.rrect(ctx, gx + c * cell + 1.5, gy + i * cell + 1.5, cell - 3, cell - 3, 4, { fill: v ? VZ.alpha(col(v), i === r ? 0.95 : 0.45) : C.panel }); } });
+        VZ.rrect(ctx, gx, gy + r * cell, side, cell, 6, { stroke: C.white, width: 2 });
+        map = { cellAt: function (p) { var rr = Math.floor((p.y - gy) / cell), cc = Math.floor((p.x - gx) / cell); return rr >= 0 && rr < n && cc >= 0 && cc < n ? { r: rr, c: cc } : null; } };
+        VZ.legend(ctx, ed ? [{ label: 'encoder', color: C.blue }, { label: nar ? 'cross' : 'cross-attention', color: C.amber }, { label: nar ? 'causal' : 'causal decoder', color: C.green }] : st.f === 'enc' ? [{ label: 'both directions', color: C.blue }] : [{ label: 'self and earlier tokens only', color: C.green }], 14, 16);
+        var cnt = d.ok[r].filter(Boolean).length; VZ.text(ctx, '“' + d.t[r] + '” may use ' + cnt + ' of ' + n + ' tokens', s.w / 2, s.h - 14, { size: 13, weight: 600, color: C.amber, align: 'center' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: masked LM */
+  (function () {
+    var T = 'the river bank was flooded after the long storm'.split(' ');
+    var CORPUS = ['the river bank was flooded', 'the river bank was steep', 'the city bank was closed', 'the river bank was green', 'the old bank was closed', 'the river was cold', 'the river was high after the long storm', 'the boat was old', 'the storm was long', 'the field was flooded after the storm', 'the road was flooded after the long rain', 'the house was flooded after the big storm', 'after the long winter the river was high', 'after the long storm the road was closed', 'after the rain the field was green', 'the city was dark after the big storm', 'the old house was dark', 'the cellar was flooded after the rain', 'the long road was closed after the storm', 'the river bank was closed after the long storm', 'they slept after the long walk', 'she read after the long day', 'the shop was closed after the long night', 'the road was dry before the long summer'].map(function (x) { return ['^'].concat(x.split(' '), ['$']); });
+    var rects = null, hid = null;
+    function guess(i, both) {
+      var L = i ? T[i - 1] : '^', R = i < T.length - 1 ? T[i + 1] : '$', lh = hid[i - 1], rh = hid[i + 1], c = {}, n = 0;
+      CORPUS.forEach(function (w) { for (var k = 1; k < w.length - 1; k++) if ((lh || w[k - 1] === L) && (!both || rh || w[k + 1] === R)) { c[w[k]] = (c[w[k]] || 0) + 1; n++; } });
+      return { n: n, list: Object.keys(c).map(function (k) { return [k, c[k] / n]; }).sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); }) };
+    }
+    function reset() { hid = T.map(function (_, i) { return i === 1; }); }
+    reset();
+    VZ.stage('#v-mlm', {
+      height: function (w) { return w < 620 ? 590 : 370; },
+      state: { seed: 1 },
+      controls: [
+        { type: 'seg', key: 'obj', label: 'Objective', options: [['mlm', 'Masked'], ['causal', 'Causal'], ['span', 'Span corruption']] },
+        { type: 'slider', key: 'sel', label: 'Token', min: 1, max: 9, step: 1, value: 2 },
+        { type: 'button', label: 'Hide or show it', onClick: function (st) { hid[st.sel - 1] = !hid[st.sel - 1]; } },
+        { type: 'button', label: 'Hide 15% at random', onClick: function (st) { var r = VZ.rng(++st.seed * 77); hid = T.map(function () { return r() < 0.15; }); if (!hid.some(Boolean)) hid[r.int(T.length)] = true; st.sel = hid.indexOf(true) + 1; } }],
+      onPointer: function (type, p, s, st) { if (type !== 'down' || !rects) return; var k = rects.at(p); if (k >= 0) { st.sel = k + 1; hid[k] = !hid[k]; } },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, i = st.sel - 1, cau = st.obj === 'causal', W = s.w - 28;
+        VZ.text(ctx, 'Tap a token to hide it', 14, 16, { size: 12, color: C.dim });
+        rects = VZ.chips(ctx, T, 14, 32, { size: nar ? 12.5 : 14, maxW: W, fill: function (k) { return !cau && hid[k] ? VZ.alpha(C.rose, 0.5) : C.panel; }, color: function () { return C.ink; }, stroke: function (k) { return k === i ? C.white : null; } });
+        var y = 32 + rects.height + 14, inp = [], tgt = [], m = 0, k;
+        if (cau) { inp = T; tgt = T.slice(1).concat(['<end>']); }
+        else if (st.obj === 'mlm') T.forEach(function (t, q) { inp.push(hid[q] ? '[MASK]' : t); tgt.push(hid[q] ? t : '·'); });
+        else { for (k = 0; k < T.length; k++) { if (hid[k]) { if (!hid[k - 1]) { inp.push('<' + m + '>'); tgt.push('<' + m + '>'); m++; } tgt.push(T[k]); } else inp.push(T[k]); } tgt.push('<' + m + '>'); }
+        VZ.text(ctx, st.obj === 'span' ? 'encoder receives' : 'model receives', 14, y + 6, { size: 12, color: C.blue, weight: 600 }); y += 18 + VZ.wrap(ctx, inp.join('  '), 14, y + 18, W, { size: 13, mono: true });
+        VZ.text(ctx, st.obj === 'span' ? 'decoder must write' : cau ? 'must predict (at each position, the next token)' : 'must predict (dots are ignored by the loss)', 14, y + 12, { size: 12, color: C.green, weight: 600 }); y += 24 + VZ.wrap(ctx, tgt.join('  '), 14, y + 24, W, { size: 13, mono: true });
+        var need = cau || hid[i], a = guess(i, false), b = guess(i, true), top = y + 48;
+        if (!need) { VZ.wrap(ctx, '“' + T[i] + '” is visible, so there is nothing to predict here. Hide it to see the guesses.', 14, y + 22, W, { size: 13, color: C.amber }); return; }
+        VZ.text(ctx, 'Guessing “' + T[i] + '” by counting in the small corpus', 14, y + 20, { size: 13, weight: 600, color: C.amber });
+        [[a, 'from the left word only'], [b, cau ? 'both sides: not allowed here' : 'from both neighbors']].forEach(function (g, q) {
+          var bx = nar ? 14 : 14 + q * W / 2, by = nar ? top + q * 134 : top, bw = nar ? W : W / 2 - 16, L = g[0].list.slice(0, 4), al = cau && q === 1 ? 0.3 : 1;
+          ctx.save(); ctx.globalAlpha = al; VZ.text(ctx, g[1], bx, by, { size: 12.5, color: C.dim });
+          if (!L.length) VZ.text(ctx, 'this pair never occurs in the corpus', bx, by + 26, { size: 12.5, color: C.rose });
+          else VZ.bars(ctx, L.map(function (e) { return e[1]; }), { x: bx, y: by + 10, w: bw, h: 26 * L.length }, { labels: L.map(function (e) { return e[0]; }), max: 1, color: function (z) { return L[z][0] === T[i] ? C.green : C.blue; } });
+          ctx.restore();
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: the block */
+  (function () {
+    var d = 4096, H = 32, G = 8, hid = 11008;
+    function n(v) { return (v / 1e6).toFixed(1) + 'M'; }
+    /* which replacements are in force at a step */
+    function spec(k) {
+      var pre = k >= 1, rms = k >= 2, glu = k >= 3, rope = k >= 4, gqa = k >= 5, bias = k < 3 ? 1 : 0;
+      return { pre: pre, norm: rms ? 'RMSNorm' : 'LayerNorm', ffn: glu ? 'SwiGLU' : 'ReLU feed-forward', attn: gqa ? 'Grouped-query attention' : 'Multi-head attention', pos: rope ? 'rotary positions, in attention' : 'position vectors, added at the input',
+        nAttn: gqa ? 2 * d * d + 2 * d * d * G / H : 4 * d * d + (bias ? 4 * d : 0), nFfn: glu ? 3 * d * hid : 8 * d * d + 5 * d, nNorm: rms ? 2 * d : 4 * d };
+    }
+    function drawBlock(ctx, x, w, y, h, q, hi, title, k) {
+      VZ.text(ctx, title, x + w / 2, y, { size: 13, weight: 700, align: 'center' });
+      var items = q.pre ? [['norm', q.norm], ['attn', q.attn], ['add', '+'], ['norm', q.norm], ['ffn', q.ffn], ['add', '+']] : [['attn', q.attn], ['add', '+'], ['norm', q.norm], ['ffn', q.ffn], ['add', '+'], ['norm', q.norm]];
+      var hs = { norm: 28, attn: 40, ffn: 40, add: 22 }, tot = 2 * (28 + 22) + 80, gap = (h - 46 - tot) / 7, yy = y + h - 20, cx = x + w / 2 + 10, prev = yy, bw = Math.min(w - 40, 230), start = yy - gap / 2, posHi = hi === 'pos';
+      VZ.text(ctx, q.pos, x + w / 2, yy + 12, { size: 11.5, color: posHi ? C.amber : C.dim, align: 'center', weight: posHi ? 700 : 500 });
+      var branch = yy;
+      items.forEach(function (it) {
+        var hh = hs[it[0]], top = yy - gap - hh, on = hi === it[0] || (hi === 'pre' && it[0] === 'norm');
+        VZ.line(ctx, cx, yy, cx, top + hh, { color: C.axis, width: 2 });
+        if (it[0] === 'add') { VZ.circle(ctx, cx, top + hh / 2, 10, { fill: C.panel, stroke: C.green, width: 2 }); VZ.text(ctx, '+', cx, top + hh / 2, { size: 15, weight: 700, align: 'center', color: C.green }); var rx = cx - bw / 2 - 12; VZ.line(ctx, cx, branch - 3, rx, branch - 3, { color: C.green }); VZ.line(ctx, rx, branch - 3, rx, top + hh / 2, { color: C.green }); VZ.arrow(ctx, rx, top + hh / 2, cx - 11, top + hh / 2, { color: C.green, head: 7 }); branch = top; }
+        else { VZ.rrect(ctx, cx - bw / 2, top, bw, hh, 7, { fill: it[0] === 'norm' ? VZ.mix(C.panel, C.violet, 0.3) : it[0] === 'attn' ? VZ.mix(C.panel, C.blue, 0.3) : VZ.mix(C.panel, C.teal, 0.3), stroke: on ? C.amber : null, width: 2.5, alpha: 1 }); VZ.text(ctx, it[1], cx, top + hh / 2, { size: bw < 160 ? 11 : 13, weight: 600, align: 'center' }); if (!q.pre && it[0] === 'norm') branch = top; }
+        yy = top;
+      });
+      VZ.arrow(ctx, cx, yy, cx, yy - gap - 2, { color: C.axis, width: 2, head: 7 });
+    }
+    VZ.stage('#v-block', {
+      height: function (w) { return w < 620 ? 560 : 520; },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'The 2017 block: attention, add, normalize; feed-forward, add, normalize. Positions are added once, at the input of the model.',
+        'Pre-norm: move each normalization to the input of its sub-layer. The residual line on the left now runs through without interruption.',
+        'RMSNorm for LayerNorm: no mean, no bias. Half the (few) normalization parameters.',
+        'SwiGLU for ReLU: three matrices with a narrower hidden layer, at about the same parameter count. The biases go too.',
+        'Rotary positions: queries and keys are turned inside attention, in every layer. Nothing is added at the input any more.',
+        'Grouped-query attention: 32 query heads share 8 key-value groups. Fewer parameters, and a KV cache a quarter of the size.'] }],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, q0 = spec(0), q = spec(st.step), hi = [null, 'pre', 'norm', 'ffn', 'pos', 'attn'][st.step], bh = s.h - 104, w = s.w / 2 - 10;
+        if (nar) drawBlock(ctx, 8, s.w - 16, 16, bh - 6, q, hi, st.step === 0 ? '2017' : st.step === 5 ? 'Current' : 'After ' + st.step + ' of 5 changes');
+        else { drawBlock(ctx, 6, w, 16, bh - 6, q0, null, '2017'); drawBlock(ctx, s.w / 2 + 4, w, 16, bh - 6, q, hi, st.step === 0 ? 'Start: identical' : st.step === 5 ? 'Current' : 'After ' + st.step + ' of 5 changes'); }
+        var y = s.h - 70, cols = [['', 14], ['attention', 0], ['feed-fwd', 0], ['norms', 0], ['block', 0]], cw = (s.w - 14 - (nar ? 50 : 90)) / 4, x1 = nar ? 60 : 100;
+        cols.slice(1).forEach(function (c, i) { VZ.text(ctx, c[0], x1 + (i + 0.5) * cw, y, { size: 11.5, color: C.dim, align: 'center' }); });
+        [['2017', q0], ['now', q]].forEach(function (r, k) { var z = r[1], v = [z.nAttn, z.nFfn, z.nNorm, z.nAttn + z.nFfn + z.nNorm]; VZ.text(ctx, r[0], 14, y + 22 + k * 22, { size: 12.5, weight: 600, color: k ? C.amber : C.dim }); v.forEach(function (a, i) { VZ.text(ctx, i === 2 ? (a / 1e3).toFixed(1) + 'k' : n(a), x1 + (i + 0.5) * cw, y + 22 + k * 22, { size: 12, mono: true, align: 'center', color: k ? C.ink : C.dim }); }); });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: norms */
+  (function () {
+    var X = [1, 2, 3, 6];
+    VZ.stage('#v-norm', {
+      height: function (w) { return w < 620 ? 430 : 260; },
+      controls: [
+        { type: 'slider', key: 'k', label: 'Multiply by', min: 0.5, max: 2, step: 0.5, value: 1, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'b', label: 'Add', min: -8, max: 8, step: 1, value: 0 }],
+      draw: function (ctx, s, st) {
+        var x = X.map(function (v) { return v * st.k + st.b; }), m = VZ.mean(x), sd = Math.sqrt(VZ.mean(x.map(function (v) { return (v - m) * (v - m); }))), rms = Math.sqrt(VZ.mean(x.map(function (v) { return v * v; }))), nar = s.w < 620;
+        var P = [['input', x, C.blue, 20, 'mean ' + VZ.fmt(m, 1) + ', root mean square ' + VZ.fmt(rms, 1)], ['layer norm', x.map(function (v) { return (v - m) / sd; }), C.amber, 2.4, 'subtract the mean, divide by ' + VZ.fmt(sd, 2)], ['RMSNorm', x.map(function (v) { return v / (rms || 1); }), C.green, 2.4, 'divide by ' + VZ.fmt(rms, 2)]];
+        P.forEach(function (p, q) {
+          var w = nar ? s.w - 28 : (s.w - 28) / 3 - 14, x0 = nar ? 14 : 14 + q * (s.w - 28) / 3 + 7, h = nar ? 138 : s.h, y0 = nar ? q * 142 : 0, mid = y0 + (nar ? 82 : 142), half = nar ? 34 : 74, bw = w / 4;
+          VZ.text(ctx, p[0], x0, y0 + 16, { size: 13, weight: 700, color: p[2] }); VZ.text(ctx, p[4], nar ? x0 + 82 : x0, y0 + (nar ? 16 : 34), { size: 11.5, color: C.dim });
+          VZ.line(ctx, x0, mid, x0 + w, mid, { color: C.axis });
+          p[1].forEach(function (v, i) { var hh = VZ.clamp(v / p[3], -1, 1) * half, bx = x0 + i * bw + bw * 0.2; VZ.rrect(ctx, bx, Math.min(mid, mid - hh), bw * 0.6, Math.max(1.5, Math.abs(hh)), 3, { fill: p[2] }); VZ.text(ctx, VZ.fmt(v, q ? 2 : 1), x0 + (i + 0.5) * bw, v >= 0 ? mid - hh - 9 : mid - hh + 10, { size: 12, mono: true, align: 'center' }); });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: grouped-query attention */
+  (function () {
+    var H = 32, L = 32, DH = 128, cur = null;
+    VZ.stage('#v-gqa', {
+      height: function (w) { return w < 620 ? 440 : 390; },
+      controls: [
+        { type: 'seg', key: 'g', label: 'Key-value groups', value: 8, options: [[32, '32'], [16, '16'], [8, '8'], [4, '4'], [1, '1']] },
+        { type: 'slider', key: 't', label: 'Tokens in the conversation', min: 10, max: 17, step: 1, value: 15, fmt: function (v) { return String(Math.pow(2, v)); } }],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, G = st.g, T = Math.pow(2, st.t), cw = (s.w - 28) / H, y1 = 34, y2 = 122, gb = function (g) { return 2 * L * g * DH * T * 2 / 1e9; }, c = gb(G); cur = VZ.follow(cur, c, s);
+        VZ.text(ctx, H + ' query heads', 14, 18, { size: 12.5, weight: 600, color: C.dim });
+        var gw = (s.w - 28) / G;
+        for (var h = 0; h < H; h++) { var g = Math.floor(h * G / H), col = VZ.series[g % 7], x = 14 + (h + 0.5) * cw, gx = 14 + (g + 0.5) * gw; VZ.line(ctx, x, y1 + 20, gx, y2, { color: col, width: 1.3, alpha: 0.7 }); VZ.rrect(ctx, 14 + h * cw + 1, y1, cw - 2, 20, 3, { fill: col }); }
+        for (g = 0; g < G; g++) { var w = Math.min(gw - 3, nar ? 34 : 54); VZ.rrect(ctx, 14 + (g + 0.5) * gw - w / 2, y2, w, 24, 4, { fill: VZ.series[g % 7] }); if (w >= 26) VZ.text(ctx, 'K V', 14 + (g + 0.5) * gw, y2 + 12.5, { size: 11.5, weight: 700, align: 'center', color: '#0E1320' }); }
+        VZ.text(ctx, G + (G > 1 ? ' key-value groups, ' : ' key-value group, ') + H / G + (H / G > 1 ? ' query heads each' : ' query head each') + (G === 32 ? ' (multi-head)' : G === 1 ? ' (multi-query)' : ''), 14, y2 + 42, { size: s.w < 380 ? 11.5 : 12.5, weight: 600, color: C.dim });
+        var y = y2 + 72; [['queries', '(' + H + ', ' + T + ', ' + DH + ')', C.blue], ['keys, values', '(' + G + ', ' + T + ', ' + DH + ') each', C.amber], ['output', '(' + T + ', 4096)', C.green]].forEach(function (r, i) { var xx = nar ? 14 : 14 + i * (s.w - 28) / 3, yy = nar ? y + i * 22 : y; VZ.text(ctx, r[0], xx, yy, { size: 12.5, color: r[2], weight: 600 }); VZ.text(ctx, r[1], nar ? xx + 92 : xx, nar ? yy : yy + 20, { size: 12.5, mono: true }); });
+        y += nar ? 78 : 58; VZ.text(ctx, 'KV cache per conversation: ' + (c < 1 ? (c * 1000).toFixed(0) + ' MB' : c.toFixed(1) + ' GB'), 14, y, { size: nar ? 14 : 16, weight: 700, color: C.amber });
+        var full = gb(32); VZ.rrect(ctx, 14, y + 16, s.w - 28, 20, 5, { fill: C.panel }); VZ.rrect(ctx, 14, y + 16, Math.max(2, (s.w - 28) * Math.min(1, cur / full)), 20, 5, { fill: C.amber });
+        VZ.wrap(ctx, 'The full bar is 32 groups: ' + (full < 1 ? (full * 1000).toFixed(0) + ' MB' : full.toFixed(1) + ' GB') + '. For comparison, 7 billion weights in 16-bit take 14 GB.', 14, y + 46, s.w - 28, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 6: mixture of experts */
+  (function () {
+    var TOK = 'if x is None : return the old value and stop here'.split(' '), E = 6, D = 8, r = VZ.rng(14), v = TOK.map(function () { return VZ.range(D).map(function () { return r.normal(); }); }), mean = VZ.range(D).map(function (j) { return VZ.mean(v.map(function (q) { return q[j]; })); });
+    var X = VZ.range(E).map(function () { return VZ.range(D).map(function () { return r.normal() * 0.45; }); }), S = v.map(function (t) { return X.map(function (e, i) { return VZ.dot(t, e) + (i === 2 ? 1.6 : 0); }); }), off = VZ.range(E).map(function () { return 0; }), R = null, iters = 0;
+    function run(st) {
+      var W = S.map(function (row) { var p = VZ.softmax(row.map(function (a, e) { return a + off[e]; })), idx = VZ.range(E).sort(function (a, b) { return p[b] - p[a]; }).slice(0, st.k), tot = VZ.sum(idx.map(function (i) { return p[i]; })); return VZ.range(E).map(function (i) { return idx.indexOf(i) >= 0 ? p[i] / tot : 0; }); });
+      R = { W: W, load: VZ.range(E).map(function (e) { return W.filter(function (w) { return w[e] > 0; }).length; }) };
+    }
+    VZ.stage('#v-moe', {
+      height: function (w) { return w < 620 ? 520 : 440; },
+      controls: [
+        { type: 'slider', key: 'k', label: 'Experts per token, k', min: 1, max: 6, step: 1, value: 2 },
+        { type: 'slider', key: 'sel', label: 'Token', min: 0, max: TOK.length, step: 1, value: 0, fmt: function (q) { return q ? TOK[q - 1] : 'all'; } },
+        { type: 'button', label: 'Balance the load', onClick: function (st) { for (var q = 0; q < 40; q++) { run(st); var m = TOK.length * st.k / E; if (VZ.max(R.load) - VZ.min(R.load) <= 1) break; off = off.map(function (o, e) { return o - 0.06 * (R.load[e] - m) / Math.max(1, m); }); iters++; } run(st); } },
+        { type: 'button', label: 'Reset offsets', onClick: function (st) { off = off.map(function () { return 0; }); iters = 0; run(st); } }],
+      init: run, onChange: function (k, q, st) { run(st); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, n = TOK.length, y0 = 14, rh = (s.h - 60) / n, tw = nar ? 62 : 90, ex = nar ? s.w * 0.52 : s.w * 0.5, ew = nar ? 34 : 60, eh = (s.h - 60) / E, mx = Math.max(VZ.max(R.load), 1), bx = ex + ew + 12, bw = s.w - bx - (nar ? 30 : 44);
+        R.W.forEach(function (w, t) { var on = !st.sel || st.sel - 1 === t; w.forEach(function (p, e) { if (p > 0) VZ.line(ctx, 12 + tw, y0 + (t + 0.5) * rh, ex, y0 + (e + 0.5) * eh, { color: VZ.series[e], width: 0.8 + 4 * p, alpha: on ? 0.85 : 0.08 }); }); });
+        TOK.forEach(function (t, i) { var on = !st.sel || st.sel - 1 === i; VZ.rrect(ctx, 12, y0 + i * rh + 3, tw, rh - 6, 6, { fill: C.panel, stroke: st.sel - 1 === i ? C.white : null }); VZ.text(ctx, t, 12 + tw / 2, y0 + (i + 0.5) * rh, { size: 12.5, mono: true, align: 'center', color: on ? C.ink : C.faint }); });
+        var even = n * st.k / E;
+        R.load.forEach(function (l, e) { var y = y0 + (e + 0.5) * eh; VZ.rrect(ctx, ex, y - 17, ew, 34, 7, { fill: VZ.alpha(VZ.series[e], 0.35), stroke: VZ.series[e], width: 1.5 }); VZ.text(ctx, nar ? 'E' + (e + 1) : 'Expert ' + (e + 1), ex + ew / 2, y, { size: nar ? 12 : 12.5, weight: 600, align: 'center' });
+          VZ.rrect(ctx, bx, y - 9, bw, 18, 4, { fill: C.panel }); VZ.rrect(ctx, bx, y - 9, Math.max(1.5, bw * l / n), 18, 4, { fill: VZ.series[e] }); VZ.text(ctx, String(l), bx + bw + 8, y, { size: 12.5, mono: true }); VZ.line(ctx, bx + bw * even / n, y - 13, bx + bw * even / n, y + 13, { color: C.white, dash: [3, 3], width: 1.5 });
+          if (st.sel && R.W[st.sel - 1][e] > 0) VZ.text(ctx, 'weight ' + VZ.fmt(R.W[st.sel - 1][e]), bx, y + 21, { size: 11.5, color: C.dim }); });
+        VZ.wrap(ctx, 'Busiest expert: ' + mx + ' tokens, an even share is ' + VZ.fmt(even, 1) + ' (dashed).  ' + st.k + ' of ' + E + ' experts active' + (iters ? ' (adjusted).' : '.'), 14, s.h - 40, s.w - 28, { size: 12.5, weight: 600, color: mx > 1.6 * even ? C.rose : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'Why can an encoder-only model not be trained with next-token prediction?',
+      options: ['It has no feed-forward layers', 'Its attention is bidirectional, so it could see the token it is asked to predict', 'Its vocabulary is too small', 'It has no positional information'],
+      answer: 1, why: 'With a bidirectional mask the next token is part of the input, so the task would be copying. Hiding tokens and predicting them restores a real task. See “Encoder-only models and masked language modeling”.' },
+    { q: 'A model has 40 layers, 48 query heads of size 128 and 12 key-value groups. By what factor is its KV cache smaller than with standard multi-head attention?',
+      options: ['4', '12', '40', '48'],
+      answer: 0, why: 'The cache is proportional to the number of key-value heads: \\(48 / 12 = 4\\). Layers, head size and tokens are the same on both sides. See “Grouped-query attention”.' },
+    { q: 'Why does SwiGLU use a hidden width of about \\(\\tfrac{8}{3}d\\) and not \\(4d\\)?',
+      options: ['Because silu is slower than ReLU', 'Because the gate halves the output', 'Because the width must be divisible by 3', 'Because it has three matrices, and this keeps the parameter count at \\(8d^2\\)'],
+      answer: 3, why: 'Two matrices of \\(d \\times 4d\\) hold \\(8d^2\\) weights, and three of \\(d \\times \\tfrac{8}{3}d\\) hold the same number. Equal size makes the comparison fair.' },
+    { q: 'You add 100 to every entry of a vector and pass it through layer norm and through RMSNorm. What happens compared with before?',
+      options: ['Both outputs are unchanged', 'Only the RMSNorm output is unchanged', 'Only the layer norm output is unchanged', 'Both outputs change'],
+      answer: 2, why: 'Layer norm subtracts the mean, so an offset disappears. RMSNorm divides by the size only, and a large offset dominates that size. Both ignore a change of scale. The figure “Two ways to normalize” shows it.' },
+    { q: 'A mixture-of-experts model has 60 billion parameters, of which 15 billion are active per token. Which statement is right?',
+      options: ['It needs memory for 15 billion parameters', 'It needs memory for 60 billion, and arithmetic per token like a 15-billion model', 'It needs arithmetic like a 60-billion model', 'A quarter of the experts can be deleted'],
+      answer: 1, why: 'Any token may be routed to any expert, so all must be loaded, and only the chosen ones are computed. See “Mixture-of-experts”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

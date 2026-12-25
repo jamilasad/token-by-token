@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 5 · Probability and information · Token by Token</title>
+<meta name="description" content="Distributions, sampling, conditional probability, softmax, entropy, cross-entropy and KL divergence: the language in which a language model speaks and is trained.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w05">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Probability and information</h1>
+  <p class="lede">A language model never says “the next word is mat”. It says how likely every possible next word is, and it learns by being told how surprised it should have been. This week you learn to read those numbers, to produce them, and to measure surprise.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You can handle arrays (week 2), take dot products and multiply matrices (week 3), and find how a small nudge to one number changes another (week 4). What is missing is a way to talk about <em>uncertainty</em>. Given “the cat sat on the”, there is no single correct next word, only words that are more or less likely. Everything a language model outputs, and the score it is trained to improve, is written in the language of probability.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Describe an uncertain outcome with a distribution, sample from it, and compute an expectation by hand.</li>
+    <li>Update a probability when new evidence arrives, using Bayes’ rule, and say why the base rate matters.</li>
+    <li>Turn any list of numbers into probabilities with softmax, and predict what a shift or a temperature does to the result.</li>
+    <li>Compute entropy, cross-entropy and KL divergence for a small example, and say what each one measures.</li>
+    <li>Explain why “make the data as likely as possible” and “minimize cross-entropy” are the same instruction.</li>
+  </ul>
+</section>
+
+<section id="distributions">
+  <h2>Distributions and sampling</h2>
+  <p>Take our running example, “the cat sat on the …”, and suppose only four words can come next. We give each a number that says how likely it is:</p>
+  <table>
+    <thead><tr><th>Next word</th><th>mat</th><th>sofa</th><th>floor</th><th>roof</th></tr></thead>
+    <tbody><tr><td>Probability</td><td>0.50</td><td>0.25</td><td>0.15</td><td>0.10</td></tr></tbody>
+  </table>
+  <p>A <span class="term">probability</span> is a number from 0 (never happens) to 1 (always happens). The thing whose value is uncertain, here the next word, is called a <span class="term">random variable</span>. The full list of possible values with their probabilities is its <span class="term">distribution</span>. When the values are separate items from a list, like words, it is a <span class="term">categorical distribution</span>. Two rules make a list of numbers a valid distribution: no entry is negative, and the entries add up to 1. Something has to come next.</p>
+  <p>To <span class="term">sample</span> from a distribution is to pick one outcome at random so that, over many picks, each outcome turns up in proportion to its probability. A computer does it with one random number \(u\) between 0 and 1. Lay the probabilities end to end on a ruler of length 1: mat covers 0 to 0.50, sofa 0.50 to 0.75, floor 0.75 to 0.90, roof 0.90 to 1. Whichever stretch \(u\) lands in is the sample. If \(u = 0.62\), the next word is “sofa”. Wider stretches get hit more often, and that is all there is to it. When a chatbot writes, this happens once for every token.</p>
+
+  <h3>Expectation: the long-run average</h3>
+  <p>Attach a number to each outcome, for example the number of letters in the word: mat 3, sofa 4, floor 5, roof 4. The average number you would get over very many samples is the <span class="term">expectation</span>, written \(\mathbb{E}\). You do not have to sample to find it. Weight each number by its probability and add:</p>
+  <div class="math-block">\[ \mathbb{E}[\text{letters}] = 0.50 \cdot 3 + 0.25 \cdot 4 + 0.15 \cdot 5 + 0.10 \cdot 4 = 1.50 + 1.00 + 0.75 + 0.40 = 3.65 \]</div>
+  <p>No word has 3.65 letters. An expectation is a property of the whole distribution and need not be a value you can ever draw.</p>
+
+  <figure class="viz" id="v-sample">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Drawing words one at a time.</strong> Bars show the share of draws that gave each word so far; the amber marks are the true probabilities. The lower (or right-hand) plot follows the average word length of the draws, with the expectation as a dashed line. Press Reset and draw a few words by hand, then press Play and raise the speed.</figcaption>
+  </figure>
+
+  <p>Reset, then press “Draw one word” five times. The bars are far from the amber marks, and that is normal: five draws say very little. Now let it run to several thousand. Both the bars and the running average settle. This is the <span class="term">law of large numbers</span>: averages over many independent samples approach the expectation. Notice too that the approach is slow. The typical error shrinks like \(1/\sqrt{n}\), so ten times less error costs a hundred times more draws. You will meet that trade again next week, when we estimate gradients from small batches of data.</p>
+</section>
+
+<section id="conditional">
+  <h2>Conditional probability and Bayes’ rule</h2>
+  <p>Probabilities change when you learn something. The <span class="term">conditional probability</span> \(P(A \mid B)\), read “the probability of A given B”, is the probability of A once you know that B is true. A worked example, with invented counts for 100 days:</p>
+  <table>
+    <thead><tr><th></th><th>Cloudy morning</th><th>Clear morning</th><th>Total</th></tr></thead>
+    <tbody>
+      <tr><td>Rain later</td><td>24</td><td>6</td><td>30</td></tr>
+      <tr><td>Dry</td><td>14</td><td>56</td><td>70</td></tr>
+      <tr><td>Total</td><td>38</td><td>62</td><td>100</td></tr>
+    </tbody>
+  </table>
+  <p>Before looking outside, \(P(\text{rain}) = 30/100 = 0.30\). If the morning is cloudy, throw away every clear day and count within the 38 that remain: \(P(\text{rain} \mid \text{cloudy}) = 24/38 \approx 0.63\). Conditioning means <em>keep only the cases that match what you know, then renormalize</em>. In symbols:</p>
+  <div class="math-block">\[ P(A \mid B) = \frac{P(A \text{ and } B)}{P(B)} \]</div>
+  <p>The order matters. \(P(\text{cloudy} \mid \text{rain}) = 24/30 = 0.80\), a different number, because we divided by a different total. A language model is one enormous conditional distribution: \(P(\text{next token} \mid \text{all the tokens so far})\). And the probability of a whole text is a product of such terms, one per token: the first token, times the second given the first, times the third given the first two, and so on.</p>
+
+  <h3>Turning a conditional around</h3>
+  <p>Rearranging the definition gives \(P(A \text{ and } B) = P(A \mid B)\,P(B)\), and swapping the names gives \(P(A \text{ and } B) = P(B \mid A)\,P(A)\). Both describe the same event, so they are equal. Divide by \(P(B)\) and you have <span class="term">Bayes’ rule</span>:</p>
+  <div class="math-block">\[ P(A \mid B) = \frac{P(B \mid A)\,P(A)}{P(B)} \]</div>
+  <p>It answers the question “I saw the evidence B; how likely is the cause A?” Say a condition affects 1% of people. A test is positive for 90% of those who have it, and also, wrongly, for 9% of those who do not. Your test is positive. How worried should you be? Imagine 1,000 people. Ten have the condition, and 9 of them test positive. The other 990 do not, and about 89 of them test positive too. So of roughly 98 positive tests, 9 are real: about 9%. The starting probability \(P(A)\), called the <span class="term">prior</span> or base rate, is what people forget. The updated probability is called the <span class="term">posterior</span>.</p>
+
+  <figure class="viz" id="v-bayes">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Bayes’ rule as areas.</strong> The square is everyone. The strip on the left has the condition, and the rest does not. Colored parts tested positive: green correctly, rose by mistake. The bar underneath keeps only the positive tests, and the green share of it is the posterior. Change the base rate first, then the two error rates of the test.</figcaption>
+  </figure>
+
+  <p>Raise the base rate from 1% to 20% without touching the test, and watch the same positive result go from weak evidence to strong. Then put the base rate back and lower the false-positive rate. When a condition is rare, the false alarms from the large healthy group matter more than how well the test catches real cases.</p>
+</section>
+
+<section id="softmax">
+  <h2>Logits and softmax</h2>
+  <p>Where do a model’s probabilities come from? The last step of a neural network is a matrix multiplication, and that produces arbitrary numbers: negative, large, not summing to anything in particular. These raw scores are called <span class="term">logits</span>. We need a function that turns logits into a distribution, keeps their order, and has a usable derivative everywhere. The standard answer is <span class="term">softmax</span>:</p>
+  <div class="math-block">\[ p_i = \frac{e^{z_i}}{\sum_j e^{z_j}} \]</div>
+  <p>Two steps. Exponentiate every logit, which makes it positive. Then divide by the total, which makes the results sum to 1. With logits \([2, 1, 0]\), the exponentials are \(7.39\), \(2.72\) and \(1\), their total is \(11.11\), and the probabilities are \(0.67\), \(0.24\) and \(0.09\).</p>
+  <p>Softmax cares about <em>differences</em> between logits, not their level. Divide one probability by another and the total cancels: \(p_i/p_j = e^{z_i - z_j}\). Being ahead by 1 always means being \(e \approx 2.72\) times as likely. So if you add the same constant \(c\) to every logit, nothing changes, because a factor \(e^{c}\) appears on the top and in every term on the bottom:</p>
+  <div class="math-block">\[ \frac{e^{z_i + c}}{\sum_j e^{z_j + c}} = \frac{e^{c}\,e^{z_i}}{e^{c}\sum_j e^{z_j}} = \frac{e^{z_i}}{\sum_j e^{z_j}} \]</div>
+  <p>This is called shift invariance, and it is useful in code. \(e^{1000}\) is too big for a computer to store, so softmax written directly from the formula fails on large logits. Subtract the largest logit from all of them first: the answer is the same, and the largest exponential is now \(e^0 = 1\).</p>
+<pre><code class="language-python">import numpy as np
+
+def softmax(z):
+    z = z - z.max()        # safe: a shift never changes the result
+    e = np.exp(z)          # every entry is now between 0 and 1
+    return e / e.sum()</code></pre>
+  <p>Dividing all logits by a number does change the result, because it changes the differences. That number is called the <span class="term">temperature</span> \(T\): \(p_i \propto e^{z_i / T}\), where \(\propto\) means “proportional to”. A temperature below 1 stretches the gaps and makes the favorite more dominant. Above 1 it shrinks them and evens things out.</p>
+
+  <figure class="viz" id="v-softmax">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A softmax sandbox.</strong> Each row takes one word from its logit, through the exponential, to a probability. Move a logit and see that every probability responds, because they share one total. Press “Add 5 to every logit”: the middle column explodes and the probabilities do not move. Then change the temperature.</figcaption>
+  </figure>
+
+  <p>Set the temperature to its minimum: nearly all the probability goes to the largest logit, however small its lead. Set it to the maximum and the bars almost level out. The order never changes. Now press the shift button several times and read the middle column, which is why real code subtracts the maximum first.</p>
+</section>
+
+<section id="entropy">
+  <h2>Surprise and entropy</h2>
+  <p>You hear that the next word was “mat”, which you had given probability 0.5. Mildly interesting. If it was a word you had given probability 0.001, you would be startled. We want a number for that feeling, with three properties. A certain event carries no surprise. Rarer events carry more. And for two independent events, where probabilities multiply, the surprises should add. The logarithm is the function that turns multiplication into addition, so we define <span class="term">surprise</span> as</p>
+  <div class="math-block">\[ \text{surprise}(x) = -\log p(x) = \log \frac{1}{p(x)} \]</div>
+  <p>A reminder on logarithms: \(\log_2 8 = 3\) because \(2^3 = 8\). With base 2, surprise is measured in <span class="term">bits</span>, and one bit is the surprise of a fair coin flip. An outcome with probability \(1/2\) has surprise 1 bit, \(1/4\) has 2 bits, \(1/8\) has 3. Deep learning code uses the natural logarithm, whose unit is the <span class="term">nat</span>. They differ by a constant factor: 1 bit is about 0.693 nats. We use bits for arithmetic by hand and nats in code.</p>
+  <p><span class="term">Entropy</span> is the expected surprise of a distribution when you know its true probabilities:</p>
+  <div class="math-block">\[ H(p) = -\sum_x p(x) \log p(x) \]</div>
+  <p>For the rest of this lesson take a smaller world with three words: mat 0.5, sofa 0.25, floor 0.25. The surprises are 1, 2 and 2 bits, so</p>
+  <div class="math-block">\[ H(p) = 0.5 \cdot 1 + 0.25 \cdot 2 + 0.25 \cdot 2 = 1.5 \text{ bits} \]</div>
+  <p>Entropy measures how unpredictable the source is. If one word has probability 1, entropy is 0. For a fixed number of outcomes it is largest when all are equally likely: with 4 equal options it is 2 bits, the number of yes-or-no questions you need to pin one down. Language has entropy above zero. Even a perfect model cannot know which word a person will choose, so it will always be surprised by some amount.</p>
+</section>
+
+<section id="cross-entropy">
+  <h2>Cross-entropy and KL divergence</h2>
+  <p>Now separate two distributions. The words really come from \(p\). Your model believes \(q\). The world picks words according to \(p\), but your surprise is computed with your own beliefs, so your average surprise is the <span class="term">cross-entropy</span>:</p>
+  <div class="math-block">\[ H(p, q) = -\sum_x p(x) \log q(x) \]</div>
+  <p>Say your model believes mat 0.25, sofa 0.25, floor 0.5. Its surprises are 2, 2 and 1 bits, and the average, weighted by how often each word really happens, is \(0.5 \cdot 2 + 0.25 \cdot 2 + 0.25 \cdot 1 = 1.75\) bits. The best achievable was 1.5. The extra 0.25 bits is the price of believing the wrong thing. That gap is called the <span class="term">KL divergence</span> (after Kullback and Leibler):</p>
+  <div class="math-block">\[ \mathrm{KL}(p \,\|\, q) = H(p,q) - H(p) = \sum_x p(x) \log \frac{p(x)}{q(x)} \]</div>
+  <p>It is never negative, and here is why. For any positive number \(r\), the curve \(\ln r\) lies on or below the straight line \(r - 1\), touching it only at \(r = 1\). Put \(r = q(x)/p(x)\) for each word that can happen, and take the average with weights \(p(x)\):</p>
+  <div class="math-block">\[ -\mathrm{KL}(p\,\|\,q) = \sum_x p(x) \ln \frac{q(x)}{p(x)} \;\le\; \sum_x p(x)\left(\frac{q(x)}{p(x)} - 1\right) = \sum_x q(x) - \sum_x p(x) \;\le\; 1 - 1 = 0 \]</div>
+  <p>So \(\mathrm{KL} \ge 0\), with equality only when \(q = p\) everywhere. You cannot beat the truth by believing something else.</p>
+
+  <figure class="viz" id="v-kl">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The price of a wrong model.</strong> Blue bars are the true probabilities p, and amber bars are the model’s q, set with the three weight sliders (they are normalized to sum to 1). The table gives the model’s surprise at each word and how much that word adds to the average. The bottom bar is the total, cross-entropy, split into the entropy you cannot avoid and the KL you can.</figcaption>
+  </figure>
+
+  <p>Try to make the rose part of the bottom bar vanish using the sliders alone, then check yourself with “Set q equal to p”. Next push the weight of “mat” down to its minimum. The surprise at “mat” grows without limit as its probability approaches 0, and since “mat” is common, the total shoots up. Cross-entropy punishes confident mistakes hard, and that is why trained models avoid assigning zero to anything.</p>
+  <p>In training, \(H(p)\) belongs to the data and the model cannot change it. So lowering cross-entropy and lowering KL are the same thing, and cross-entropy is the one we can compute without knowing \(p\), as the next section shows.</p>
+</section>
+
+<section id="mle">
+  <h2>Maximum likelihood: learning as fitting probabilities</h2>
+  <p>We never see the true \(p\). We see data. Suppose you flip a bent coin 10 times and get 7 heads. Your model has one adjustable number, a <span class="term">parameter</span> \(\theta\) (theta), the probability of heads. How should you set it? A natural principle: choose the value under which the data you saw would have been most probable. That is <span class="term">maximum likelihood</span>. For one particular sequence with 7 heads and 3 tails, the independent flips multiply:</p>
+  <div class="math-block">\[ L(\theta) = \theta^7 (1-\theta)^3 \]</div>
+  <p>Products of many probabilities shrink towards 0 until the computer rounds them to exactly 0. So take the logarithm, which turns the product into a sum and keeps the best \(\theta\) in the same place, because log always increases. Then flip the sign so that smaller is better, and divide by the number of flips. The result is the average <span class="term">negative log-likelihood</span> (NLL):</p>
+  <div class="math-block">\[ \mathrm{NLL}(\theta) = -\tfrac{1}{10}\left( 7 \ln \theta + 3 \ln (1-\theta) \right) \]</div>
+  <p>To find the bottom, set the derivative to zero (week 4). The derivative of \(\ln\theta\) is \(1/\theta\), and by the chain rule the derivative of \(\ln(1-\theta)\) is \(-1/(1-\theta)\):</p>
+  <div class="math-block">\[ -\frac{1}{10}\left(\frac{7}{\theta} - \frac{3}{1-\theta}\right) = 0 \;\Rightarrow\; 7(1-\theta) = 3\theta \;\Rightarrow\; \theta = \frac{7}{10} \]</div>
+  <p>The best estimate is the fraction of heads. The same holds for words: the maximum-likelihood categorical distribution is the counts divided by their total.</p>
+
+  <figure class="viz" id="v-mle">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Fitting a bent coin.</strong> The strip shows the ten flips. The curve is the average negative log-likelihood of those flips, in nats, for every possible θ, and the dot is your guess. Slide θ to the lowest point, then change the number of heads and see where the lowest point moves.</figcaption>
+  </figure>
+
+  <p>Look at the NLL formula again. \(7/10\) and \(3/10\) are the <em>observed</em> frequencies, and they multiply the negative logs of the <em>model’s</em> probabilities. That is a cross-entropy, between the data and the model. <strong>Minimizing cross-entropy and maximizing likelihood are the same instruction.</strong> It works for a language model in the same way: for each position in the text, look up the probability the model gave to the token that really came next, take \(-\ln\), and average.</p>
+<pre><code class="language-python">probs_given_to_the_real_next_token = np.array([0.50, 0.10, 0.80])
+loss = -np.log(probs_given_to_the_real_next_token).mean()
+print(round(loss, 3))      # 1.073 nats per token</code></pre>
+  <p>That number is the training loss of every language model in this course. Next week you learn how to push it downhill.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“\(P(A \mid B)\) and \(P(B \mid A)\) are about the same.”</strong> They divide by different totals. In the test example one is 90% and the other about 9%.</li>
+    <li><strong>“Logits are probabilities that have not been cleaned up.”</strong> A logit can be any real number and has no meaning alone. Only differences between the logits of the same softmax mean anything.</li>
+    <li><strong>“A good language model reaches a loss of zero.”</strong> On fresh text the loss cannot go below the entropy of the text itself. A loss near zero usually means the model has memorized the data it is being scored on.</li>
+    <li><strong>“KL divergence is a distance.”</strong> It is not symmetric: \(\mathrm{KL}(p\,\|\,q)\) and \(\mathrm{KL}(q\,\|\,p)\) are usually different. The first distribution decides which outcomes count.</li>
+    <li><strong>“The most likely word is what the model says.”</strong> The model outputs a whole distribution. Picking the top word is one way to use it, sampling is another, and week 22 covers the choices.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Loss in nats per token has a floor set by the entropy of the source, and nobody knows that floor exactly for human language. When you read that a model’s loss fell by some amount, ask how much of the remaining loss is reducible KL and how much is entropy. Scaling laws (week 25) often include a constant term for the part that no model can remove.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Bayes’ rule decides whether a classifier is worth shipping. A filter that catches 95% of abusive messages with 2% false alarms sounds good, but if one message in a thousand is abusive, nearly all the messages it flags are innocent. Ask for the base rate before you quote an accuracy, and tune the threshold on traffic with the real mix.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A distribution gives every outcome a probability, and the probabilities are non-negative and sum to 1; averages over many samples approach the expectation.</li>
+    <li>Conditioning keeps only the cases that match what you know, and Bayes’ rule turns \(P(B \mid A)\) into \(P(A \mid B)\) by way of the base rate.</li>
+    <li>Softmax turns logits into probabilities; shifting all logits changes nothing, and dividing them by a temperature sharpens or flattens the result.</li>
+    <li>Surprise is \(-\log p\), and entropy is the average surprise when your beliefs are correct.</li>
+    <li>Cross-entropy is the average surprise when they may be wrong, and it equals entropy plus the KL divergence, which is never negative.</li>
+    <li>Maximizing the likelihood of data and minimizing cross-entropy against it are the same thing, and for simple models the solution is counting.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Work these out before you look at the options. Two of them need a small calculation on paper.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: sampling */
+  (function () {
+    var WORDS = ['mat', 'sofa', 'floor', 'roof'], LET = [3, 4, 5, 4];
+    var DIST = { cat: [0.5, 0.25, 0.15, 0.1], even: [0.25, 0.25, 0.25, 0.25], sure: [0.94, 0.02, 0.02, 0.02] }, LIMIT = 10000;
+    var r = VZ.rng(5);
+    function reset(st) { st.counts = [0, 0, 0, 0]; st.n = 0; st.letters = 0; st.hist = []; st.last = null; st.debt = 0; }
+    function drawOne(st) {
+      if (st.n >= LIMIT) return;
+      var u = r(), i = VZ.sample(DIST[st.dist], u); st.counts[i]++; st.n++; st.letters += LET[i]; st.last = { i: i, u: u };
+      if (st.n < 30 || st.n % Math.ceil(st.n / 30) === 0 || st.n === LIMIT) st.hist.push([Math.log10(st.n), st.letters / st.n]);
+    }
+    VZ.stage('#v-sample', {
+      height: function (w) { return w < 620 ? 590 : 400; },
+      animate: true,
+      state: { dist: 'cat' },
+      controls: [
+        { type: 'button', label: 'Draw one word', onClick: function (st, stage) { stage.pause(); drawOne(st); } },
+        { type: 'button', label: 'Reset', onClick: function (st, stage) { stage.pause(); reset(st); } },
+        { type: 'slider', key: 'speed', label: 'Speed', min: 0, max: 3, step: 0.1, value: 0.8, fmt: function (v) { return Math.round(Math.pow(10, v)) + ' per second'; } },
+        { type: 'select', key: 'dist', label: 'True distribution', options: [['cat', '0.50, 0.25, 0.15, 0.10'], ['even', 'all equal'], ['sure', 'nearly certain']] }
+      ],
+      init: function (st) { reset(st); },
+      onChange: function (key, v, st) { if (key === 'dist') reset(st); },
+      tick: function (s, st, stage) {
+        st.debt += s.dt * Math.pow(10, st.speed);
+        while (st.debt >= 1) { st.debt -= 1; drawOne(st); }
+        if (st.n >= LIMIT) stage.pause();
+      },
+      draw: function (ctx, s, st) {
+        var p = DIST[st.dist], narrow = s.w < 620, half = narrow ? s.w : s.w * 0.5;
+        VZ.text(ctx, 'Draws: ' + st.n.toLocaleString('en-US'), 14, 20, { size: 14, weight: 700 });
+        VZ.text(ctx, st.last ? 'last: u = ' + VZ.fmt(st.last.u, 2) + ' → ' + WORDS[st.last.i] : 'nothing drawn yet', half - 14, 20, { size: 12.5, color: C.dim, align: 'right' });
+        /* the ruler of length 1 */
+        var rx = 14, rw = half - 28, x = rx;
+        p.forEach(function (v, i) {
+          var w = v * rw, on = st.last && st.last.i === i;
+          VZ.rrect(ctx, x + 1, 38, Math.max(1, w - 2), 24, 4, { fill: on ? C.amber : C.panel });
+          if (w > 44) VZ.text(ctx, WORDS[i], x + w / 2, 50.5, { size: 12, align: 'center', color: on ? C.bg : C.ink });
+          x += w;
+        });
+        if (st.last) VZ.line(ctx, rx + st.last.u * rw, 34, rx + st.last.u * rw, 68, { color: C.white, width: 2 });
+        VZ.text(ctx, '0', rx, 74, { size: 11, color: C.dim }); VZ.text(ctx, '1', rx + rw, 74, { size: 11, color: C.dim, align: 'right' });
+        /* bars */
+        var B = { x: 6, y: 84, w: half - 14, h: (narrow ? 330 : s.h) - 90 };
+        var P = VZ.plot(ctx, B, { xmin: 0, xmax: 4, ymin: 0, ymax: 1, xticks: [], ylabel: 'share of draws', yticks: [0, 0.25, 0.5, 0.75, 1] });
+        WORDS.forEach(function (w, i) {
+          var f = st.n ? st.counts[i] / st.n : 0, x0 = P.X(i + 0.16), x1 = P.X(i + 0.84);
+          VZ.rrect(ctx, x0, P.Y(f), x1 - x0, P.Y(0) - P.Y(f), 3, { fill: C.blue });
+          VZ.line(ctx, x0 - 5, P.Y(p[i]), x1 + 5, P.Y(p[i]), { color: C.amber, width: 2.5 });
+          VZ.text(ctx, w, (x0 + x1) / 2, P.Y(0) + 12, { size: 12, align: 'center' });
+          VZ.text(ctx, st.n ? VZ.fmt(f, 2) : '', (x0 + x1) / 2, Math.min(P.Y(f), P.Y(p[i])) - 11, { size: 11.5, align: 'center', color: C.blue, mono: true });
+        });
+        /* running average */
+        var e = VZ.dot(p, LET), D = narrow ? { x: 6, y: 370, w: s.w - 12, h: 214 } : { x: half + 4, y: 84, w: s.w - half - 12, h: s.h - 90 };
+        VZ.text(ctx, 'Average letters per word', D.x + 52, D.y - 12, { size: 12.5, weight: 600 });
+        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: 4, ymin: 2.8, ymax: 5.2, xticks: [0, 1, 2, 3, 4], yticks: [3, 3.5, 4, 4.5, 5], xfmt: function (v) { return Math.pow(10, v).toLocaleString('en-US'); }, xlabel: 'number of draws (each mark is 10 times more)', ylabel: 'average so far' });
+        VZ.line(ctx, Q.x, Q.Y(e), Q.x + Q.w, Q.Y(e), { color: C.amber, width: 2, dash: [6, 5] });
+        VZ.curve(ctx, Q, st.hist.map(function (h) { return h[0]; }), st.hist.map(function (h) { return h[1]; }), { color: C.green, width: 2.25 });
+        if (st.n) VZ.circle(ctx, Q.X(Math.log10(st.n)), Q.Y(st.letters / st.n), 4.5, { fill: C.green });
+        VZ.label(ctx, 'expectation ' + VZ.fmt(e, 2) + (st.n ? ',  so far ' + VZ.fmt(st.letters / st.n, 2) : ''), Q.x + Q.w - 6, Q.y + 16, { align: 'right', color: C.amber, size: 12 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: Bayes as areas */
+  (function () {
+    VZ.stage('#v-bayes', {
+      height: function (w) { return w < 620 ? 540 : 410; },
+      controls: [
+        { type: 'slider', key: 'base', label: 'Base rate', min: 0.5, max: 50, step: 0.5, value: 1, fmt: function (v) { return v.toFixed(1) + '%'; } },
+        { type: 'slider', key: 'sens', label: 'Positive if ill', min: 50, max: 100, step: 1, value: 90, fmt: function (v) { return v + '%'; } },
+        { type: 'slider', key: 'fpr', label: 'Positive if healthy', min: 0, max: 30, step: 1, value: 9, fmt: function (v) { return v + '%'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var b = st.base / 100, a = st.sens / 100, f = st.fpr / 100, tp = b * a, fp = (1 - b) * f, post = tp / (tp + fp);
+        var narrow = s.w < 620, side = narrow ? Math.min(s.w - 28, 250) : 250, x = narrow ? (s.w - side) / 2 : 14, y = 34;
+        VZ.text(ctx, 'Everyone', x, 18, { size: 13, weight: 600 });
+        VZ.rrect(ctx, x, y, side, side, 0, { fill: C.panel });
+        var w = side * b;
+        ctx.fillStyle = VZ.mix(C.panel, C.green, 0.3); ctx.fillRect(x, y, w, side);
+        ctx.fillStyle = C.green; ctx.fillRect(x, y + side * (1 - a), w, side * a);
+        ctx.fillStyle = C.rose; ctx.fillRect(x + w, y + side * (1 - f), side - w, side * f);
+        VZ.line(ctx, x + w, y, x + w, y + side, { color: C.ink, width: 1 });
+        VZ.text(ctx, 'healthy, test negative', x + w + (side - w) / 2, y + side * 0.35, { size: 12, color: C.dim, align: 'center' });
+        /* the numbers for 1,000 people */
+        var n = function (v) { var k = v * 1000; return k >= 10 || k === 0 ? String(Math.round(k)) : VZ.fmt(k, 1); };
+        var tx = narrow ? 14 : x + side + 34, ty = narrow ? y + side + 26 : 34, colR = s.w - 16;
+        VZ.text(ctx, 'Out of 1,000 people', tx, ty, { size: 13, weight: 600 });
+        [['ill', n(b), C.ink], ['ill and positive', n(tp), C.green], ['healthy', n(1 - b), C.ink], ['healthy but positive', n(fp), C.rose], ['positive in total', n(tp + fp), C.amber]].forEach(function (row, i) {
+          var yy = ty + 26 + i * 22; VZ.text(ctx, row[0], tx, yy, { size: 13, color: C.dim }); VZ.text(ctx, row[1], narrow ? colR : Math.min(colR, tx + 240), yy, { size: 13, color: row[2], align: 'right', mono: true, weight: 600 });
+        });
+        /* keep only the positives */
+        var by = narrow ? ty + 168 : y + side + 52, bw = s.w - 28;
+        VZ.text(ctx, 'Keep only the positive tests', 14, by - 14, { size: 13, weight: 600 });
+        ctx.fillStyle = C.rose; ctx.fillRect(14, by, bw, 30); ctx.fillStyle = C.green; ctx.fillRect(14, by, bw * post, 30);
+        VZ.text(ctx, 'P(ill | positive) = ' + n(tp) + ' / ' + n(tp + fp) + ' = ' + (post * 100).toFixed(1) + '%', 14, by + 48, { size: 14, weight: 700, color: C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: softmax sandbox */
+  (function () {
+    var WORDS = ['mat', 'sofa', 'floor', 'roof'], show = null;
+    function big(v) { return v >= 1e6 ? v.toExponential(1).replace('e+', 'e') : v >= 100 ? Math.round(v).toLocaleString('en-US') : v >= 0.01 ? VZ.fmt(v, 2) : v.toExponential(0); }
+    function sl(i, v) { return { type: 'slider', key: 'z' + i, label: 'Logit: ' + WORDS[i], min: -4, max: 4, step: 0.1, value: v, fmt: function (q) { return q.toFixed(1); } }; }
+    VZ.stage('#v-softmax', {
+      height: 330,
+      state: { shift: 0 },
+      controls: [sl(0, 2), sl(1, 1), sl(2, 0), sl(3, -1),
+        { type: 'slider', key: 'T', label: 'Temperature', min: 0.2, max: 5, step: 0.1, value: 1, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'button', label: 'Add 5 to every logit', onClick: function (st) { st.shift += 5; } },
+        { type: 'button', label: 'Remove the shift', onClick: function (st) { st.shift = 0; } }],
+      draw: function (ctx, s, st) {
+        var z = [st.z0, st.z1, st.z2, st.z3].map(function (v) { return v + st.shift; });
+        var p = VZ.softmax(z, st.T), e = z.map(function (v) { return Math.exp(v / st.T); }), narrow = s.w < 620;
+        if (!show) show = p.slice(); show = show.map(function (v, i) { return VZ.follow(v, p[i], s, 12); });
+        var cx = narrow ? [12, 104, 186] : [20, 190, 340], bx = narrow ? 200 : 390, bw = s.w - bx - 52;
+        VZ.text(ctx, 'word', cx[0], 24, { size: 12, color: C.dim }); VZ.text(ctx, 'logit z', cx[1], 24, { size: 12, color: C.dim, align: 'right' });
+        VZ.text(ctx, narrow ? 'e^(z/T)' : 'exponential e^(z/T)', cx[2], 24, { size: 12, color: C.dim, align: 'right' });
+        VZ.text(ctx, narrow ? 'probability' : 'probability = exponential ÷ total', bx, 24, { size: 12, color: C.dim });
+        WORDS.forEach(function (w, i) {
+          var y = 60 + i * 50;
+          VZ.text(ctx, w, cx[0], y, { size: 15, weight: 600, mono: true });
+          VZ.text(ctx, VZ.fmt(z[i], 1), cx[1], y, { size: 14, color: C.blue, align: 'right', mono: true });
+          VZ.text(ctx, big(e[i]), cx[2], y, { size: narrow ? 12 : 14, color: C.amber, align: 'right', mono: true });
+          VZ.rrect(ctx, bx, y - 13, bw, 26, 5, { fill: C.panel }); VZ.rrect(ctx, bx, y - 13, Math.max(2, bw * show[i]), 26, 5, { fill: C.green });
+          VZ.text(ctx, VZ.fmt(p[i], 3), s.w - 8, y, { size: 12, align: 'right', mono: true });
+        });
+        VZ.line(ctx, 12, 242, s.w - 12, 242, { color: C.axis, width: 1 });
+        VZ.text(ctx, 'total', cx[0], 262, { size: 13, color: C.dim }); VZ.text(ctx, big(VZ.sum(e)), cx[2], 262, { size: narrow ? 12 : 14, color: C.amber, align: 'right', mono: true });
+        VZ.text(ctx, VZ.fmt(VZ.sum(p), 3), s.w - 8, 262, { size: 12, align: 'right', mono: true });
+        VZ.text(ctx, st.shift ? 'Shift: +' + st.shift + ' on every logit. Probabilities unchanged.' : 'No shift. T = ' + VZ.fmt(st.T, 1) + (st.T < 1 ? ' sharpens the gaps.' : st.T > 1 ? ' flattens the gaps.' : ' leaves the logits as they are.'), 12, 302, { size: narrow ? 12 : 13.5, color: C.ink, weight: 600 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: entropy, cross-entropy, KL */
+  (function () {
+    var WORDS = ['mat', 'sofa', 'floor'], PS = { base: [50, 25, 25], peak: [80, 10, 10], flat: [34, 33, 33] };
+    function lg(v) { return Math.log(v) / Math.LN2; }
+    function sl(i, v) { return { type: 'slider', key: 'w' + i, label: 'Model weight: ' + WORDS[i], min: 1, max: 100, step: 1, value: v }; }
+    VZ.stage('#v-kl', {
+      height: function (w) { return w < 620 ? 470 : 430; },
+      controls: [
+        { type: 'select', key: 'truth', label: 'True distribution p', options: [['base', '0.50, 0.25, 0.25'], ['peak', '0.80, 0.10, 0.10'], ['flat', '0.34, 0.33, 0.33']] },
+        sl(0, 25), sl(1, 25), sl(2, 50),
+        { type: 'button', label: 'Set q equal to p', onClick: function (st) { var p = PS[st.truth]; st.w0 = p[0]; st.w1 = p[1]; st.w2 = p[2]; } }],
+      draw: function (ctx, s, st) {
+        var p = PS[st.truth].map(function (v) { return v / 100; }), W = [st.w0, st.w1, st.w2], tot = VZ.sum(W), q = W.map(function (v) { return v / tot; });
+        var sur = q.map(function (v) { return -lg(v); }), con = sur.map(function (v, i) { return v * p[i]; });
+        var H = -VZ.sum(p.map(function (v) { return v * lg(v); })), CE = VZ.sum(con), KL = Math.max(0, CE - H), narrow = s.w < 620;
+        var x0 = narrow ? 54 : 74, colS = narrow ? s.w - 74 : s.w - 170, colC = s.w - 14, bw = colS - x0 - (narrow ? 92 : 150);
+        VZ.legend(ctx, [{ label: 'truth p', color: C.blue }, { label: 'model q', color: C.amber }], x0, 20);
+        VZ.text(ctx, narrow ? 'surprise' : 'surprise −log₂ q', colS, 44, { size: 12, color: C.dim, align: 'right' }); VZ.text(ctx, narrow ? 'p × it' : 'p × surprise', colC, 44, { size: 12, color: C.dim, align: 'right' });
+        WORDS.forEach(function (w, i) {
+          var y = 62 + i * 64;
+          VZ.text(ctx, w, x0 - 10, y + 20, { size: 13.5, mono: true, align: 'right', weight: 600 });
+          VZ.rrect(ctx, x0, y, Math.max(2, bw * p[i]), 18, 4, { fill: C.blue }); VZ.text(ctx, VZ.fmt(p[i], 2), x0 + bw * p[i] + 6, y + 9, { size: 11.5, color: C.blue, mono: true });
+          VZ.rrect(ctx, x0, y + 22, Math.max(2, bw * q[i]), 18, 4, { fill: C.amber }); VZ.text(ctx, VZ.fmt(q[i], 2), x0 + Math.max(2, bw * q[i]) + 6, y + 31, { size: 11.5, color: C.amber, mono: true });
+          VZ.text(ctx, VZ.fmt(sur[i], 2), colS, y + 20, { size: 14, mono: true, align: 'right' }); VZ.text(ctx, VZ.fmt(con[i], 2), colC, y + 20, { size: 14, mono: true, align: 'right', color: C.rose });
+        });
+        var y = 262; VZ.line(ctx, 14, y - 8, s.w - 14, y - 8, { color: C.axis, width: 1 });
+        VZ.text(ctx, narrow ? 'Average surprise H(p, q)' : 'Average surprise of the model: cross-entropy H(p, q)', 14, y + 14, { size: 13, weight: 600 }); VZ.text(ctx, VZ.fmt(CE, 2) + ' bits', colC, y + 14, { size: 14, mono: true, align: 'right', weight: 700 });
+        var full = s.w - 28, mx = Math.max(3, Math.ceil(CE)), hx = H / mx * full, kx = KL / mx * full;
+        VZ.rrect(ctx, 14, y + 34, full, 34, 5, { fill: C.panel }); ctx.fillStyle = C.green; ctx.fillRect(14, y + 34, hx, 34); ctx.fillStyle = C.rose; ctx.fillRect(14 + hx, y + 34, kx, 34);
+        VZ.range(mx + 1).forEach(function (v) { VZ.text(ctx, String(v), VZ.clamp(14 + v / mx * full, 18, s.w - 18), y + 80, { size: 11, color: C.dim, align: 'center' }); });
+        VZ.text(ctx, 'entropy H(p) = ' + VZ.fmt(H, 2) + ' bits, set by the data', 14, y + 104, { size: 13, color: C.green, weight: 600 });
+        VZ.text(ctx, 'KL(p ‖ q) = ' + VZ.fmt(KL, 2) + ' bits, set by the model', 14, y + 126, { size: 13, color: C.rose, weight: 600 });
+        if (KL < 0.0005) VZ.text(ctx, 'q = p: this is as low as it goes.', 14, y + 148, { size: 13, color: C.ink });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: maximum likelihood */
+  (function () {
+    function nll(k, t) { return -((k ? k * Math.log(t) : 0) + (10 - k ? (10 - k) * Math.log(1 - t) : 0)) / 10; }
+    var ORDER = [0, 3, 7, 1, 9, 5, 2, 8, 4, 6];   /* the order in which positions turn into heads */
+    VZ.stage('#v-mle', {
+      height: function (w) { return w < 620 ? 400 : 390; },
+      controls: [
+        { type: 'slider', key: 'theta', label: 'Your θ', min: 0.01, max: 0.99, step: 0.01, value: 0.35, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'k', label: 'Heads in 10 flips', min: 0, max: 10, step: 1, value: 7 }
+      ],
+      draw: function (ctx, s, st) {
+        var k = st.k, cell = Math.min(30, (s.w - 40) / 10 - 4), x0 = (s.w - 10 * (cell + 4)) / 2;
+        VZ.range(10).forEach(function (i) { var h = ORDER.indexOf(i) < k, cx = x0 + i * (cell + 4) + cell / 2; VZ.circle(ctx, cx, 28, cell / 2, { fill: h ? C.blue : C.panel, stroke: C.axis }); VZ.text(ctx, h ? 'H' : 'T', cx, 28.5, { size: 12, align: 'center', weight: 700, color: h ? C.bg : C.dim }); });
+        var P = VZ.plot(ctx, { x: 6, y: 84, w: s.w - 12, h: s.h - 90 }, { xmin: 0, xmax: 1, ymin: 0, ymax: 3, xlabel: 'θ, the model’s probability of heads', ylabel: 'average NLL (nats)' });
+        var xs = VZ.linspace(0.001, 0.999, 400); VZ.curve(ctx, P, xs, xs.map(function (t) { return nll(k, t); }), { color: C.rose, width: 2.5 });
+        var best = k / 10; VZ.line(ctx, P.X(best), P.y, P.X(best), P.y + P.h, { color: C.green, width: 1.5, dash: [5, 5] });
+        var v = nll(k, st.theta); VZ.circle(ctx, P.X(st.theta), P.Y(Math.min(3, v)), 7, { fill: C.amber, stroke: C.bg, width: 2 });
+        VZ.text(ctx, 'your NLL ' + VZ.fmt(v, 3), 14, 66, { size: 13, color: C.amber, weight: 700 });
+        VZ.text(ctx, 'lowest at θ = ' + VZ.fmt(best, 1), s.w - 14, 66, { size: 13, color: C.green, weight: 700, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A softmax receives the logits [3, 3, 1] and returns some probabilities. What does it return for [103, 103, 101]?',
+      options: ['Probabilities much closer to 1 for the first two', 'An error, because the logits are too large for softmax to be defined', 'Exactly the same probabilities', 'The same order, but flatter'],
+      answer: 2, why: 'Adding 100 to every logit multiplies the top and the bottom of the fraction by the same factor. Only differences between logits matter. (Naive code may overflow, which is why we subtract the maximum first.) See “Logits and softmax”.' },
+    { q: 'A true distribution is [0.5, 0.5]. A model predicts [0.25, 0.75]. Using base-2 logs, with \\(-\\log_2 0.25 = 2\\) and \\(-\\log_2 0.75 \\approx 0.415\\), what are the cross-entropy and the KL divergence?',
+      options: ['About 1.21 bits and 0.21 bits', 'About 0.81 bits and 0.81 bits', 'About 2.42 bits and 1.42 bits', 'About 1.21 bits and 1.21 bits'],
+      answer: 0, why: 'Cross-entropy weights the model’s surprises by the true probabilities: \\(0.5 \\cdot 2 + 0.5 \\cdot 0.415 \\approx 1.21\\). The entropy of a fair coin is 1 bit, so KL is about 0.21. The value 0.81 comes from weighting by the model’s own probabilities. See “Cross-entropy and KL divergence”.' },
+    { q: 'One message in 1,000 is spam. A filter flags 99% of spam and 1% of normal messages. Of the messages it flags, roughly what share is spam?',
+      options: ['99%', 'About 50%', '1%', 'About 9%'],
+      answer: 3, why: 'Out of 100,000 messages, 100 are spam and 99 of them get flagged. Of the 99,900 normal ones, 999 get flagged. So 99 out of 1,098 flagged messages are spam, about 9%. See “Conditional probability and Bayes’ rule”.' },
+    { q: 'During training a model gives the correct next token a probability of 0.01 at one position and 0.5 at another. Which statement about their contributions to the loss is right?',
+      options: ['The first contributes 50 times as much', 'The first contributes about 6.6 times as much, because the loss is the negative log of the probability', 'They contribute equally, because both tokens were correct', 'The second contributes more, because its probability is higher'],
+      answer: 1, why: '\\(-\\ln 0.01 \\approx 4.61\\) and \\(-\\ln 0.5 \\approx 0.69\\), a ratio of about 6.6. See “Maximum likelihood”.' },
+    { q: 'You train a model on text and its cross-entropy on fresh text stops at some value above zero, however large you make it. What is a reason that has nothing to do with a fault in the model?',
+      options: ['Softmax cannot output probabilities that sum to 1', 'KL divergence can be negative and pulls the loss up', 'The text itself is unpredictable: its entropy is a floor that no model can go below', 'Cross-entropy is measured in nats and must be converted'],
+      answer: 2, why: 'Cross-entropy is entropy plus KL. A better model removes KL, but the entropy belongs to the data. See “Surprise and entropy” and “Cross-entropy and KL divergence”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

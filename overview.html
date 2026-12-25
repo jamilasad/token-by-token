@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The big picture · Token by Token</title>
+<meta name="description" content="What happens inside a large language model, end to end, in ten minutes, and where each part is taught in the course.">
+<link rel="stylesheet" href="assets/css/site.css">
+<script src="assets/js/boot.js"></script>
+</head>
+<body data-page="doc" data-base="">
+<main id="main">
+<div class="doc">
+  <h1>The big picture</h1>
+  <p class="lede">Before week 1, here is the whole machine in ten minutes. You are not expected to understand the details yet. The point is to see where the year is going, so that every week has a place to land.</p>
+
+  <h2 id="one-sentence">A language model does one thing</h2>
+  <p>A large language model takes some text and produces a list of chances for what comes next. That is all. To write a paragraph it picks one next piece, adds it to the text, and asks again, thousands of times. Answers, essays, translations and computer programs all come out of that single loop.</p>
+  <p>Step through the loop below. It follows one short piece of text through the six stages that every model has.</p>
+
+  <figure class="viz" id="v-machine" style="max-width: none">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One trip through a language model.</strong> Press Next to follow the text “the model predicts the” through tokens, vectors, attention, layers and chances, until one more token is added. The tokens and the final chances are real: they come from the small word-counting model on the home page. The vectors, attention weights and layer updates are made-up numbers that show the shape of the computation. In a real model those numbers are learned, and learning them is what training means.</figcaption>
+  </figure>
+
+  <h2 id="training">Where the numbers come from</h2>
+  <p>A model starts with every number set at random, so its first guesses are noise. Training shows it real text with the next word hidden, lets it guess, measures how wrong the guess was, and nudges every number a tiny amount in the direction that would have made the guess less wrong. Do that billions of times on a large part of the written internet and the numbers settle into something that predicts text very well. To predict text that well, the model has to pick up grammar, facts, styles and a good deal of reasoning along the way.</p>
+  <p>Nobody writes rules into the model. The only things people design are the shape of the machine (the stages in the figure), the text it learns from, and the measure of being wrong.</p>
+
+  <h2 id="map">The year, placed on the machine</h2>
+  <div class="table-scroll"><table>
+    <thead><tr><th>Part of the machine</th><th>What you will learn to do</th><th>Weeks</th></tr></thead>
+    <tbody>
+      <tr><td>The tools underneath</td><td>Write Python, think in arrays, and use the four pieces of math the machine is made of</td><td>1 to 6</td></tr>
+      <tr><td>Learning from mistakes</td><td>Build a network and the algorithm that nudges its numbers, by hand, then with PyTorch</td><td>7 to 11</td></tr>
+      <tr><td>Text to tokens to vectors</td><td>Write a tokenizer, train word vectors, build your first models that predict the next token</td><td>12 to 16</td></tr>
+      <tr><td>Attention and layers</td><td>Derive attention, assemble the transformer, and train a small GPT of your own</td><td>17 to 22</td></tr>
+      <tr><td>Training at real scale</td><td>Prepare data, run a faithful GPT-2 recipe, reason about compute, evaluate honestly</td><td>23 to 27</td></tr>
+      <tr><td>From text predictor to assistant</td><td>Fine-tune, teach a model to follow instructions, shape its behavior with preferences</td><td>28 to 32</td></tr>
+      <tr><td>Making it fast and small</td><td>Quantize, cache and batch, and understand the cost of long text</td><td>33 to 35</td></tr>
+      <tr><td>Building things with it</td><td>Prompt, search, retrieve, call tools, run agents, and work with images and audio</td><td>36 to 40</td></tr>
+      <tr><td>Your path</td><td>Research: experiments, interpretability, reasoning, safety. Industry: design, serving, evaluation, security.</td><td>41 to 48</td></tr>
+      <tr><td>Your project</td><td>Plan, build, evaluate and present one piece of work that is yours</td><td>49 to 52</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="start">What you need to start</h2>
+  <p>Curiosity, a computer and about nine hours a week. You do not need to know how to program, and you do not need more math than school arithmetic: the course teaches both, beginning in week 1, at the speed of someone meeting them for the first time.</p>
+  <p><a class="btn primary" href="lessons/w01-python.html">Start week 1</a> &nbsp; <a class="btn" href="setup.html">Set up your computer</a> &nbsp; <a class="btn" href="index.html#roadmap">See all 52 weeks</a></p>
+</div>
+</main>
+<script src="assets/js/curriculum.js"></script>
+<script src="assets/js/viz.js"></script>
+<script src="assets/js/site.js"></script>
+<script src="assets/js/tinylm.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors, LM = window.TinyLM, toks = ['the', 'model', 'predicts', 'the'], D = 6, L = 4;
+  /* made-up vectors: one fixed random vector per vocabulary entry, so the two "the" tokens match */
+  function emb(word) { var r = VZ.rng(101 + LM.id(word) * 17), v = []; for (var i = 0; i < D; i++) v.push(r.normal()); return v; }
+  var X = toks.map(emb), last = toks.length - 1;
+  var att = VZ.softmax(X.map(function (x) { return VZ.dot(x, X[last]) / Math.sqrt(D); }));
+  var mixed = VZ.range(D).map(function (d) { return VZ.sum(X.map(function (x, j) { return att[j] * x[d]; })); });
+  var layers = [X[last], mixed], rr = VZ.rng(7);
+  for (var l = 1; l < L; l++) {
+    var M = VZ.range(D).map(function () { return VZ.range(D).map(function () { return rr.normal() * 0.6; }); }), prev = layers[layers.length - 1];
+    layers.push(prev.map(function (v, i) { return v + 0.6 * Math.tanh(VZ.dot(M[i], prev)); }));
+  }
+  var dist = LM.nextDist(toks, 1), nShow = Math.min(6, dist.words.length);
+  VZ.stage('#v-machine', {
+    height: function (w) { return w < 620 ? 540 : 440; },
+    controls: [{ type: 'steps', key: 'step', captions: [
+      'It starts as text: a string of characters. A model cannot do arithmetic on letters, so the first job is to turn text into numbers.',
+      'Tokens. The text is cut into pieces from a fixed vocabulary, and each piece is replaced by its number in that vocabulary. Real models use pieces of words; this one uses whole words. (Week 13)',
+      'Vectors. Each token number looks up a list of numbers, its embedding. Tokens with related meanings get similar lists. The two copies of “the” get the same one. (Week 14)',
+      'Attention. Each token looks at the others and takes in a weighted mix of them, so its vector now depends on the sentence it is in. Here the last token gathers from the tokens before it. (Weeks 17 to 19)',
+      'Layers. That mix-then-process step is repeated many times, in blocks stacked on top of each other. Each block refines the vectors a little more. (Weeks 20 and 21)',
+      'Chances. The final vector of the last token is turned into a score for every word in the vocabulary, and the scores into chances that sum to 100%. (Weeks 5 and 22)',
+      'Pick one. A token is chosen according to those chances and added to the text. Then everything runs again on the longer text. That loop is the whole of generation.'] }],
+    draw: function (ctx, s, st) {
+      var step = st.step, k = VZ.prog(s.stepT, 0.5, 0.05), pad = 18, narrow = s.w < 620, top = 62;
+      var seq = step === 6 ? toks.concat([dist.words[0]]) : toks;
+      if (step === 0) {
+        VZ.text(ctx, 'the model predicts the', s.w / 2, top + 16, { size: narrow ? 20 : 26, mono: true, align: 'center', weight: 600 });
+        VZ.text(ctx, '22 characters', s.w / 2, top + 50, { size: 12.5, color: C.dim, align: 'center' });
+        return;
+      }
+      var chips = VZ.chips(ctx, seq, pad, top, { maxW: s.w - pad * 2, align: 'center', size: narrow ? 14 : 16, gap: narrow ? 8 : 18,
+        fill: function (i) { return i === 4 ? C.green : (step >= 3 && i === last ? C.amber : C.panel); }, alpha: function (i) { return i === 4 ? k : 1; } });
+      seq.forEach(function (w, i) {
+        var c = chips[i], a = (step === 1 ? k : 1) * (i === 4 ? k : 1);
+        VZ.text(ctx, 'id ' + LM.id(w), c.cx, c.y + c.h + 12, { size: 11.5, color: C.dim, align: 'center', mono: true, alpha: a });
+      });
+      var cell = narrow ? 11 : 13, vy = top + chips[0].h + 28;
+      if (step >= 2) toks.forEach(function (w, i) {
+        var c = chips[i], a = (step === 2 ? k : 1) * (step >= 4 && i !== last ? 0.3 : 1);
+        VZ.vec(ctx, X[i], c.cx - cell / 2, vy, { vertical: true, cell: cell, gap: 2, scale: 2, alpha: a });
+      });
+      var low = vy + D * (cell + 2) + 26;
+      if (step === 2) VZ.wrap(ctx, 'Each column is one token’s vector: blue cells are positive, rose cells negative.', s.w / 2, low - 8, s.w - 40, { size: 12.5, color: C.dim, align: 'center', alpha: k });
+      if (step === 3) {
+        toks.forEach(function (w, i) {
+          var c = chips[i], cl = chips[last];
+          if (i !== last) VZ.arc(ctx, c.cx, c.y - 3, cl.cx - 6, cl.y - 3, { bend: 0.28, color: C.amber, width: 1 + att[i] * 9 * k, alpha: 0.35 + att[i] * 0.65, head: 8 });
+          VZ.label(ctx, Math.round(att[i] * 100) + '%', c.cx, low + 2, { align: 'center', color: C.amber, size: 12.5, alpha: k });
+        });
+        VZ.wrap(ctx, 'How much the last token takes from each token (itself included)', s.w / 2, low + 24, s.w - 40, { size: 12.5, color: C.dim, align: 'center', alpha: k });
+      }
+      if (step === 4) {
+        var bw = Math.min(150, (s.w - pad * 2 - (L - 1) * 14) / L), gx = (s.w - (bw * L + 14 * (L - 1))) / 2, by = low + 6, c2 = Math.min(16, (bw - 16) / D - 2);
+        for (var i = 0; i < L; i++) {
+          var a = VZ.prog(s.stepT, 0.4, 0.15 * i), x = gx + i * (bw + 14);
+          VZ.rrect(ctx, x, by, bw, 92, 10, { fill: C.panel, stroke: C.axis, alpha: a });
+          VZ.text(ctx, 'Block ' + (i + 1), x + bw / 2, by + 18, { size: 12.5, align: 'center', weight: 600, alpha: a });
+          VZ.text(ctx, narrow ? 'attend, process' : 'attention, then process', x + bw / 2, by + 36, { size: 11, align: 'center', color: C.dim, alpha: a });
+          VZ.vec(ctx, layers[i + 1], x + (bw - D * (c2 + 2) + 2) / 2, by + 56, { cell: c2, gap: 2, scale: 2.5, alpha: a });
+          if (i < L - 1) VZ.arrow(ctx, x + bw + 2, by + 46, x + bw + 12, by + 46, { color: C.dim, head: 6, alpha: a });
+        }
+        VZ.text(ctx, 'The last token’s vector after each block', s.w / 2, by + 112, { size: 12.5, color: C.dim, align: 'center', alpha: k });
+      }
+      if (step >= 5) {
+        VZ.text(ctx, 'Chances for the next token', pad, low - 4, { size: 12.5, color: C.dim, weight: 600 });
+        var box = { x: pad, y: low + 8, w: Math.min(s.w - pad * 2, 560), h: Math.min(s.h - low - 20, nShow * 34) };
+        VZ.bars(ctx, dist.probs.slice(0, nShow).map(function (p) { return p * (step === 5 ? k : 1); }), box, { labels: dist.words.slice(0, nShow), max: Math.max(0.5, dist.probs[0]), labelW: narrow ? 86 : 104,
+          color: function (i) { return step === 6 && i === 0 ? C.green : C.blue; }, hi: step === 6 ? 0 : -1, fmt: function (v) { return Math.round(v * 100) + '%'; } });
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 34 · Fast inference · Token by Token</title>
+<meta name="description" content="Where the time goes when a language model answers, and how to get it back: prefill and decode, the KV cache and its memory, continuous batching, speculative decoding, FlashAttention and paged cache memory.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w34">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Fast inference</h1>
+  <p class="lede">A model that answers slowly, or one user at a time, is of little use. This week you follow a single request through a server, find out what it waits for at each moment, and learn the five techniques that every serious inference engine uses.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 22 you generated text one token at a time and met the key-value cache as a way to avoid repeated work. In week 33 you made the weights smaller. Now we look at the whole job of running a trained model to answer requests, which is called <span class="term">inference</span>. Training happens once. Inference happens every time anybody presses Enter, so over the life of a product it can easily become the larger cost.</p>
+  <p>None of this week’s ideas makes the model smarter. With one exception that we will prove harmless, none of them changes what the model computes either. They change the order of the work, what is remembered, and who shares a pass.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Split a request into its two phases and predict its time to first token and its tokens per second.</li>
+    <li>Compute the memory a KV cache needs for a given model, context length and number of users.</li>
+    <li>Explain why static batching wastes work and how continuous batching avoids it.</li>
+    <li>Carry out one round of speculative decoding by hand, and show why the output distribution is unchanged.</li>
+    <li>Say what FlashAttention and paged attention each save, and what they leave the same.</li>
+  </ul>
+</section>
+
+<section id="phases">
+  <h2>The two phases of a request</h2>
+  <p>Suppose a prompt of 1,000 tokens arrives and the answer will be 200 tokens long. The server does two quite different things.</p>
+  <p>First it reads the prompt. All 1,000 tokens are known, so they go through the model together, in one parallel pass. This phase is called <span class="term">prefill</span>. It ends with a probability distribution for the first new token. Then comes <span class="term">decoding</span>: choose a token, feed it back, get the next distribution, and so on. The second new token depends on the first, so these passes cannot be merged. An answer of 200 tokens takes one prefill pass and 199 decoding passes.</p>
+  <p>The two phases are limited by different things. Prefill performs many multiplications per weight, because each weight is used for 1,000 tokens at once, so the speed of the arithmetic units sets the pace. A decoding pass uses each weight for a single token. The processor finishes the arithmetic almost at once and then waits for the next weights to arrive from memory. Decoding one request at a time is limited by how fast memory can be read, its <span class="term">memory bandwidth</span>, and most of the arithmetic units sit idle. Hold on to that idle capacity. Two of this week’s techniques live off it.</p>
+  <p>That gives two numbers to watch, because a user feels them separately:</p>
+  <ul>
+    <li><span class="term">Time to first token</span> (TTFT): how long until something appears. It consists of waiting in a queue plus prefill, so it grows with the prompt.</li>
+    <li><span class="term">Tokens per second</span> during decoding: how fast the text then flows.</li>
+  </ul>
+
+  <figure class="viz" id="v-phases">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One request on a timeline.</strong> The amber bar is prefill, each green tick is one new token. The machine is an example: any pass takes at least 20 milliseconds (reading all the weights), and processing takes 0.1 milliseconds per token in the pass. Everything on the board follows from those two numbers. Lengthen the prompt, then the answer, and see which readout moves. Then switch the cache off.</figcaption>
+  </figure>
+
+  <p>Try a prompt of 8,000 tokens with a short answer: nearly all the time is prefill. Then try a short prompt with a long answer: now prefill is invisible. So “make it faster” is not yet a clear request. Ask first which of the two the user is waiting for.</p>
+  <p>A server has a third number, <span class="term">throughput</span>: the tokens per second it produces for all users together. Latency, the time one user waits, and throughput pull against each other, as you will see. And since requests differ, latency should be reported as <span class="term">percentiles</span>: a p50 of 2 seconds means half the requests took at most 2 seconds, and a p95 of 9 seconds means one request in twenty took longer than 9. An average hides that unlucky twentieth.</p>
+</section>
+
+<section id="kvcache">
+  <h2>The KV cache in depth</h2>
+  <p>Turn the cache off in the figure and decoding slows down more with every token. Without a cache, producing token 1,200 means running all 1,199 earlier tokens through the model again. Almost all of that is repetition. Here is why it can be avoided.</p>
+  <p>Because of the causal mask (week 18), a token attends only to itself and to what came before it. Adding a new token at the end therefore changes <em>nothing</em> in the computation of earlier tokens: their keys and values come out exactly as before. So keep them. For the new token compute one query, one key and one value, append the key and value to the stored ones, and let the query attend to the whole list. That store is the <span class="term">KV cache</span>. Queries are not stored, because a query is used only once, in the pass of its own token.</p>
+<pre><code class="language-python">def step(x_new, cache):                       # x_new: (1, d), the one new token
+    q, k, v = W_q(x_new), W_k(x_new), W_v(x_new)
+    K = torch.cat([cache.K, k])               # (t, d_k): all keys so far
+    V = torch.cat([cache.V, v])
+    weights = torch.softmax(q @ K.T / math.sqrt(d_k), -1)   # (1, t)
+    return weights @ V, Cache(K, V)           # no mask needed: the future is not in the cache</code></pre>
+  <p>The lesson notebook checks that cached and uncached logits agree to within floating point noise. The cache is a pure trade of memory for time. How much memory? Every layer stores one key and one value for each head and each token:</p>
+  <div class="math-block">\[ \text{bytes} \;=\; 2 \times L \times h_{kv} \times d_{\text{head}} \times T \times B \times b \]</div>
+  <p>Here \(L\) is the number of layers, \(h_{kv}\) the number of key/value heads, \(d_{\text{head}}\) the size of each, \(T\) the tokens per request, \(B\) the number of requests held at once and \(b\) the bytes per number. The leading 2 stands for “keys and values”. Take 32 layers, 32 heads of size 128, and 16-bit numbers. One token costs \(2 \times 32 \times 32 \times 128 \times 2 = 524{,}288\) bytes, half a megabyte. A 4,096-token conversation costs 2.1 gigabytes, for <em>one</em> user.</p>
+
+  <figure class="viz" id="v-kv">
+    <div class="viz-stage"></div>
+    <figcaption><strong>KV cache calculator.</strong> The bar shows the cache next to the memory of an example device with 80 gigabytes, on which 14 gigabytes are taken by the weights (7 billion parameters at 16 bits). Change the model shape, the context length, the number of users and the precision. The line of arithmetic is the formula above with your numbers in it.</figcaption>
+  </figure>
+
+  <p>Start at the defaults and raise the number of users until the bar turns rose. Now you know what limits a server: often not arithmetic but room for caches. Then reduce the key/value heads from 32 to 8. That is grouped-query attention from week 26, and here you see what it was invented for: it cuts the cache to a quarter. Storing the cache in 8 bits halves it again, using the ideas of week 33.</p>
+</section>
+
+<section id="batching">
+  <h2>Batching: sharing a pass</h2>
+  <p>A decoding pass spends most of its time fetching weights. Once a weight has been fetched, using it for eight requests costs hardly more than using it for one. So servers run several requests together in a <span class="term">batch</span>, and throughput grows almost in proportion, until arithmetic or memory runs out.</p>
+  <h3>Static batching and its waste</h3>
+  <p>The first idea is <span class="term">static batching</span>: collect some requests, run them together, return them, take the next group. The requests form a rectangle of tokens, one row each, and there are two sorts of waste. Prompts differ in length, so short ones are filled up with <span class="term">padding</span>, dummy tokens that must be masked out. And answers differ in length, so a request that finishes after 5 tokens leaves its row empty until the longest one, perhaps 200 tokens later, is done. Meanwhile new requests wait outside.</p>
+  <h3>Continuous batching</h3>
+  <p>The remedy is to stop treating a batch as a unit. Decoding goes one token at a time anyway, so the group can be reconsidered after <em>every</em> step. With <span class="term">continuous batching</span>, a finished request leaves at once and a waiting one takes its place in the next step. No request needs to wait for a stranger to finish.</p>
+
+  <figure class="viz" id="v-batch">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Two servers, the same requests.</strong> Each row is one of four slots, and time runs to the right, one column per decoding step. A colored run is one request producing tokens, and dark gaps are idle slots. Both servers receive identical arrivals and answer lengths, drawn at random. Squares on the left count waiting requests. The simulation simplifies: prefill is taken to fit in the step in which a request joins.</figcaption>
+  </figure>
+
+  <p>Let it run at the default rate for a while. In the upper panel the gaps grow whenever one long answer keeps three finished rows waiting. Now raise the arrival rate slowly. Static batching falls behind first: its queue grows without end, and so does its latency, while the continuous server at the same rate still has slots free. In the notebook’s larger simulation, with 8 slots, one request arriving every ten steps and 40 tokens per answer on average, half of the requests took 1,057 steps or more under static batching. Under continuous batching the figure was 26.</p>
+  <p>Large batches still have a price. A prefill that joins the batch delays the next token for everyone already in it, and a fuller batch makes each step a little slower. Real schedulers tune this, for example by cutting long prompts into chunks that are processed between decoding steps.</p>
+</section>
+
+<section id="speculative">
+  <h2>Speculative decoding</h2>
+  <p>Batching fills idle arithmetic with other people’s requests. What can one request do on its own? Its passes cannot be merged because each token depends on the one before. Unless we guess.</p>
+  <p>Much of any text is easy to predict. After “the United States of” even a tiny model knows what follows. <span class="term">Speculative decoding</span> uses two models: the large <span class="term">target model</span> whose output you want, and a small, fast <span class="term">draft model</span>. The draft proposes, say, 3 tokens. The target then reads all of them in <em>one</em> pass. Just as in training, one pass gives its predictions at every position, so it can judge all three proposals at once. Accepted proposals are kept. At the first rejection the rest is thrown away.</p>
+  <p>What does “judge” mean? We do not want to accept only the target’s favorite token, since that would change the distribution we sample from. Let \(q(x)\) be the draft’s probability for the proposed token and \(p(x)\) the target’s. The rule is:</p>
+  <ol>
+    <li>Accept \(x\) with probability \(\min\!\big(1,\; p(x)/q(x)\big)\).</li>
+    <li>If it is rejected, draw a replacement from the leftover \(\max(0,\, p - q)\), rescaled to sum to 1, and end the round.</li>
+    <li>If every proposal is accepted, draw one extra token from the target’s next distribution, which the same pass has already computed.</li>
+  </ol>
+
+  <figure class="viz" id="v-spec">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One round of speculative decoding.</strong> For each position the violet bars are the draft’s probabilities \(q\), the green bars the target’s \(p\). The probabilities are made up for illustration; the draws, the acceptance test and the leftover distribution are really computed. Step through one round, then press the button for new random numbers and step through again: sometimes everything is accepted, sometimes the first token already fails.</figcaption>
+  </figure>
+
+  <h3>Why the result is exact</h3>
+  <p>How likely is the round to emit a given token \(x\) at a position? There are two ways it can happen.</p>
+  <ul>
+    <li><strong>Proposed and accepted.</strong> Probability \(q(x)\cdot\min(1, p(x)/q(x)) = \min(q(x), p(x))\).</li>
+    <li><strong>Drawn as the replacement.</strong> The probability of a rejection is what is missing: \(R = 1 - \sum_y \min(p(y), q(y))\). The leftover \(\max(0, p - q)\) also sums to exactly \(R\), because \(p(y) = \min(p(y),q(y)) + \max(0, p(y)-q(y))\) and \(p\) sums to 1. So the replacement is \(x\) with probability \(R \cdot \max(0, p(x)-q(x))/R = \max(0, p(x)-q(x))\).</li>
+  </ul>
+  <p>Add the two:</p>
+  <div class="math-block">\[ \min\big(p(x), q(x)\big) + \max\big(0,\, p(x) - q(x)\big) = p(x). \]</div>
+  <p>The draft has disappeared from the answer. Try it with numbers: \(p = 0.5\) and \(q = 0.3\) give \(0.3 + 0.2 = 0.5\). With \(p = 0.05\) and \(q = 0.4\) you get \(0.05 + 0 = 0.05\). A bad draft model makes the process slow and never wrong. The notebook confirms it with two trained models by comparing 12,000 samples from each method.</p>
+  <h3>How much it saves</h3>
+  <p>If each proposal is accepted with probability \(a\), independently, a round with \(k\) proposals yields \(1 + a + a^2 + \dots + a^k\) tokens on average, for one pass of the target. The first 1 is there because even a rejection produces a token.</p>
+
+  <figure class="viz" id="v-gain">
+    <div class="viz-stage"></div>
+    <figcaption><strong>When does guessing pay?</strong> The blue curve counts tokens per pass of the large model. The green curve is the true speedup, since it also charges for the draft: one draft token costs the stated fraction of a target pass. The marker sits at the chosen draft length. The formula assumes that acceptances are independent, which real text only roughly obeys.</figcaption>
+  </figure>
+
+  <p>Look for the peak of the green curve. With an acceptance rate of 0.9 and a cheap draft, long drafts pay. At 0.5, three or four tokens are enough, and more would only be thrown away. If the draft is poor and expensive the curve starts below 1, and you are better off without it. One more warning: the gain comes from idle arithmetic. On a server whose batches are already full, there may be nothing left to use.</p>
+</section>
+
+<section id="memory">
+  <h2>FlashAttention and paged attention</h2>
+  <p>The last two techniques are about memory traffic. Their names sound alike, and they solve different problems.</p>
+  <h3>FlashAttention: never write the big matrix down</h3>
+  <p>For \(T\) tokens, attention computes a \(T \times T\) table of scores. With 8,192 tokens that is 67 million numbers per head. The direct implementation writes the table to the GPU’s large but slower main memory, reads it back for the softmax, writes it again, and reads it once more to average the values. <span class="term">FlashAttention</span> notices that nobody needs the table. It cuts the computation into <span class="term">tiles</span>, small blocks of queries against small blocks of keys, each small enough for the fast memory next to the processor. For each query it keeps only two running quantities: the sum of the exponentials so far, and the weighted sum of values so far. When all tiles are done, dividing the second by the first gives the output.</p>
+  <p>The result is the same as before, apart from floating point rounding. It is not an approximation. The number of multiplications is still quadratic, but the extra memory is not, and far less time is lost on traffic. Any modern library gives you this when you call its built-in attention function, as you did in week 17.</p>
+  <h3>Paged attention: cache memory in small blocks</h3>
+  <p>When a request starts, nobody knows how long its answer will be. A simple server reserves one unbroken stretch of cache memory for the longest answer allowed. If the limit is 2,048 tokens and the answer takes 150, over 90 percent of the reservation was never used, and nobody else could have it. <span class="term">Paged attention</span> borrows a trick from operating systems. Memory is divided into small <span class="term">pages</span> of a fixed number of tokens. A request gets a new page when it fills its last one, the pages may lie anywhere, and a table remembers which page comes after which.</p>
+
+  <figure class="viz" id="v-pages">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The same cache memory, managed in two ways.</strong> Each board has 128 cells, and each cell can hold the keys and values of one token. Bright cells hold tokens, dim cells are reserved and empty, and each color is one request. The first server reserves 16 cells in a row per request, the longest answer allowed. The second hands out pages of 4 cells on demand. Up to four waiting requests may join per step. If the paged server runs out completely, it sends its newest request back to the queue to start again later.</figcaption>
+  </figure>
+
+  <p>Compare the counts. The first server never holds more than 8 requests, however short they turn out to be. The second fits more, and its only waste is the unfilled part of each last page. More requests at once means larger batches, and that is where the throughput comes from. Pages bring a second benefit: if two requests start with the same system prompt, their tables can point to the same pages, and the prefix is computed and stored once. In week 36 you will write prompts that make use of this.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The KV cache stores the answers to previous questions.”</strong> It stores keys and values of the tokens in one running sequence. It saves recomputation within a request, or for an identical prefix. It is no lookup table for similar questions.</li>
+    <li><strong>“Speculative decoding trades quality for speed.”</strong> With the accept and replace rule, the output has exactly the target’s distribution. The quality of the draft affects speed only. (Some systems loosen the rule to gain more speed, and that does change the output.)</li>
+    <li><strong>“A bigger batch makes my answer come faster.”</strong> It raises the total number of tokens per second across users. Your own answer usually becomes slightly slower per token, though it may start sooner because the queue is shorter.</li>
+    <li><strong>“FlashAttention removes the quadratic cost.”</strong> It removes the quadratic <em>memory</em> for the score table and most of the traffic. The number of operations still grows with the square of the length. Week 35 deals with methods that change that.</li>
+    <li><strong>“Tokens per second tells me how fast the product feels.”</strong> For a long prompt with a short answer, almost all the waiting happens before the first token. Report both numbers.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Speculative decoding is a variant of rejection sampling, an old idea from statistics, and its proof takes three lines. It is a good model for research on systems: find idle capacity, find an exact identity, combine them. Active directions include drafts that come from the target’s own layers, trees of guesses in place of a single line, and caches that keep only the tokens that will matter. For the last group exactness is lost, so the burden of proof moves to evaluation.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Choose an inference engine that already has these five techniques, and spend your effort on measurement. Fix a target such as “p95 time to first token under one second at 20 requests per second”, replay realistic traffic with its true mix of lengths, and raise the load until the target breaks. That gives you the capacity of one machine, and capacity is what turns into cost. Week 42 of the industry path builds on this.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A request has a parallel prefill phase, which sets the time to first token, and a sequential decoding phase, which sets the tokens per second.</li>
+    <li>The KV cache works because the causal mask freezes the keys and values of earlier tokens; its size is \(2 L h_{kv} d_{\text{head}} T B b\) bytes and often limits the number of users.</li>
+    <li>Static batches idle until their longest answer ends, while continuous batching refills free slots after every step.</li>
+    <li>Speculative decoding lets a small model guess and a large one check many guesses in a single pass, with a rule that leaves the output distribution exactly as it was.</li>
+    <li>FlashAttention computes the same attention in tiles without storing the score table, and paged attention stores the cache in small blocks so that little memory is reserved for nothing.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function big(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function secs(v) { return v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(v < 10 ? 2 : 1) + ' s'; }
+
+  /* ---------------------------------------------------------------- figure: phases of a request */
+  (function () {
+    var BASE = 0.020, PER = 0.0001;
+    VZ.stage('#v-phases', {
+      height: function (w) { return w < 620 ? 360 : 300; },
+      state: { lp: 3, out: 100, cache: true },
+      controls: [
+        { type: 'slider', key: 'lp', label: 'Prompt tokens', min: 1, max: 4.3, step: 0.05, value: 3, fmt: function (v) { return big(Math.pow(10, v)); } },
+        { type: 'slider', key: 'out', label: 'Answer tokens', min: 10, max: 400, step: 10, value: 100, fmt: function (v) { return String(v); } },
+        { type: 'toggle', key: 'cache', label: 'KV cache', value: true }
+      ],
+      draw: function (ctx, s, st) {
+        var n = Math.round(Math.pow(10, st.lp)), pre = BASE + n * PER, t = pre, times = [pre], small = s.w < 620;
+        for (var i = 1; i < st.out; i++) { t += BASE + PER * (st.cache ? 1 : n + i); times.push(t); }
+        var L = { x: 16, w: s.w - 32, y: 66, h: 64 }, X = function (v) { return L.x + v / t * L.w; };
+        VZ.text(ctx, 'One request, from arrival to last token', L.x, 22, { size: 13, weight: 600 });
+        VZ.rrect(ctx, L.x, L.y, L.w, L.h, 6, { fill: C.panel });
+        VZ.rrect(ctx, L.x, L.y, Math.max(2, X(pre) - L.x), L.h, 4, { fill: C.amber });
+        times.forEach(function (v) { VZ.line(ctx, X(v), L.y + 5, X(v), L.y + L.h - 5, { color: C.green, width: Math.min(2, Math.max(0.5, L.w / st.out / 2.2)) }); });
+        VZ.line(ctx, X(pre), L.y - 8, X(pre), L.y + L.h + 8, { color: C.white, width: 1.5 });
+        var right = X(pre) > s.w * 0.55; VZ.text(ctx, 'first token', X(pre) + (right ? -7 : 7), L.y - 14, { size: 12, align: right ? 'right' : 'left' });
+        VZ.text(ctx, '0', L.x, L.y + L.h + 16, { size: 11.5, color: C.dim }); VZ.text(ctx, secs(t), L.x + L.w, L.y + L.h + 16, { size: 11.5, color: C.dim, align: 'right' });
+        VZ.legend(ctx, [{ label: 'prefill', color: C.amber }, { label: 'decoding, one tick per token', color: C.green }], L.x, L.y + L.h + 42);
+        var dec = t - pre, tps = (st.out - 1) / dec, last = BASE + PER * (st.cache ? 1 : n + st.out - 1);
+        var items = [['time to first token', secs(pre), C.amber], ['tokens per second', tps.toFixed(1), C.green], ['total time', secs(t), C.ink], ['pass for the last token', secs(last), C.dim]];
+        items.forEach(function (it, k) { var cols = small ? 2 : 4, cx = L.x + L.w * ((k % cols) + 0.5) / cols, y = L.y + L.h + 86 + Math.floor(k / cols) * 60; VZ.text(ctx, it[0], cx, y, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, it[1], cx, y + 23, { size: 18, mono: true, weight: 700, color: it[2], align: 'center' }); });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: KV cache calculator */
+  (function () {
+    VZ.stage('#v-kv', {
+      height: function (w) { return w < 620 ? 360 : 300; },
+      state: { L: 32, h: 32, T: 12, B: 8, b: 2 },
+      controls: [
+        { type: 'slider', key: 'L', label: 'Layers', min: 8, max: 80, step: 4, value: 32, fmt: String },
+        { type: 'seg', key: 'h', label: 'Key/value heads', options: [[32, '32'], [8, '8'], [1, '1']] },
+        { type: 'slider', key: 'T', label: 'Tokens per user', min: 8, max: 17, step: 1, value: 12, fmt: function (v) { return big(Math.pow(2, v)); } },
+        { type: 'slider', key: 'B', label: 'Users at once', min: 1, max: 64, step: 1, value: 8, fmt: String },
+        { type: 'seg', key: 'b', label: 'Precision', options: [[4, '32-bit'], [2, '16-bit'], [1, '8-bit']] }
+      ],
+      draw: function (ctx, s, st) {
+        var T = Math.pow(2, st.T), tok = 2 * st.L * st.h * 128 * st.b, tot = tok * T * st.B / 1e9, small = s.w < 620, free = 66, fits = tot <= free;
+        var L = { x: 16, w: s.w - 32, y: 60, h: 46 }, X = function (g) { return L.x + VZ.clamp(g / 100, 0, 1) * L.w; };
+        VZ.text(ctx, 'Memory on the example device', L.x, 20, { size: 13, weight: 600 });
+        VZ.rrect(ctx, L.x, L.y, X(80) - L.x, L.h, 6, { fill: C.panel });
+        VZ.rrect(ctx, L.x, L.y, X(14) - L.x, L.h, 6, { fill: C.blue });
+        VZ.text(ctx, small ? '14' : 'weights 14', (L.x + X(14)) / 2, L.y + L.h / 2, { size: 12, align: 'center', color: C.bg, weight: 700 });
+        VZ.rrect(ctx, X(14) + 1, L.y, Math.max(2, X(14 + tot) - X(14) - 1), L.h, 4, { fill: fits ? C.amber : C.rose });
+        VZ.line(ctx, X(80), L.y - 10, X(80), L.y + L.h + 10, { color: C.white, width: 2 });
+        VZ.text(ctx, '80 GB', X(80), L.y - 18, { size: 12, align: 'center' });
+        if (14 + tot > 100) VZ.text(ctx, '… far beyond', L.x + L.w - 6, L.y + L.h / 2, { size: 12, color: C.bg, weight: 700, align: 'right' });
+        VZ.legend(ctx, [{ label: 'weights', color: C.blue }, { label: 'KV cache', color: fits ? C.amber : C.rose }], L.x, L.y + L.h + 24);
+        var line = '2 × ' + st.L + ' × ' + st.h + ' × 128 × ' + big(T) + ' × ' + st.B + ' × ' + st.b, y = L.y + L.h + 58;
+        VZ.text(ctx, line, s.w / 2, y, { size: small ? 11 : 14, mono: true, align: 'center', color: C.ink });
+        VZ.text(ctx, 'k,v × layers × heads × size × tokens × users × bytes', s.w / 2, y + 20, { size: small ? 11 : 12, align: 'center', color: C.dim });
+        var per = tok * T, items = [['per token', tok >= 1e6 ? (tok / 1e6).toFixed(2) + ' MB' : (tok / 1e3).toFixed(0) + ' kB', C.dim], ['whole cache', tot >= 100 ? big(tot) + ' GB' : tot.toFixed(tot < 1 ? 2 : 1) + ' GB', fits ? C.amber : C.rose], ['users that fit', big(Math.floor(free * 1e9 / per)), fits ? C.green : C.rose]];
+        items.forEach(function (it, k) { var cx = L.x + L.w * (k + 0.5) / 3; VZ.text(ctx, it[0], cx, y + 60, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, it[1], cx, y + 84, { size: small ? 15 : 18, mono: true, weight: 700, color: it[2], align: 'center' }); });
+        if (small) VZ.text(ctx, fits ? 'It fits.' : 'Too much for this device.', s.w / 2, y + 122, { size: 13, align: 'center', color: fits ? C.green : C.rose, weight: 600 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: batching simulator */
+  (function () {
+    var SL = 4, COLS = 72, PALETTE = [C.blue, C.amber, C.green, C.violet, C.teal, C.orange], sim = null, acc = 0;
+    function server() { return { slots: [null, null, null, null], q: [], hist: [], made: 0, lat: [] }; }
+    function reset(st) { sim = { r: VZ.rng(st.seed), t: 0, id: 0, a: server(), b: server() }; acc = 0; for (var i = 0; i < 40; i++) step(st); }
+    function step(st) {
+      var arr = [];
+      if (sim.r() < st.rate) { var u = sim.r(), len = u < 0.75 ? 2 + sim.r.int(7) : 16 + sim.r.int(17); arr.push({ id: sim.id++, len: len, born: sim.t }); }
+      [['a', true], ['b', false]].forEach(function (p) {
+        var v = sim[p[0]], isStatic = p[1]; arr.forEach(function (x) { v.q.push({ id: x.id, left: x.len, born: x.born }); });
+        var idle = v.slots.every(function (x) { return !x || x.left <= 0; });
+        if (!isStatic || idle) for (var i = 0; i < SL; i++) if ((!v.slots[i] || v.slots[i].left <= 0)) v.slots[i] = v.q.length ? v.q.shift() : null;
+        v.hist.push(v.slots.map(function (x) { if (!x || x.left <= 0) return -1; x.left--; v.made++; if (x.left === 0) v.lat.push(sim.t + 1 - x.born); return x.id; }));
+        if (v.hist.length > COLS) v.hist.shift(); if (v.lat.length > 4000) v.lat.shift();
+      });
+      sim.t++;
+    }
+    VZ.stage('#v-batch', {
+      height: function (w) { return w < 620 ? 460 : 430; }, animate: true,
+      state: { rate: 0.2, seed: 4, speed: 8 },
+      controls: [
+        { type: 'slider', key: 'rate', label: 'Arrivals per step', min: 0.05, max: 0.6, step: 0.01, value: 0.2, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'speed', label: 'Speed', min: 2, max: 30, step: 1, value: 8, fmt: function (v) { return v + ' steps/s'; } },
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(st); } },
+        { type: 'button', label: 'Restart', onClick: function (st) { st.seed++; reset(st); } }
+      ],
+      init: reset,
+      onChange: function (k, v, st) { if (k === 'rate') { [sim.a, sim.b].forEach(function (x) { x.made = 0; x.lat = []; }); sim.t0 = sim.t; } },
+      tick: function (s, st) { acc += s.dt * st.speed; var n = 0; while (acc >= 1 && n++ < 6) { step(st); acc -= 1; } },
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, ph = (s.h - 10) / 2, left = small ? 50 : 96;
+        [['a', 'Static batching', C.rose], ['b', 'Continuous batching', C.green]].forEach(function (p, k) {
+          var v = sim[p[0]], y0 = 8 + k * ph, g = { x: left, y: y0 + 30, w: s.w - left - 12, h: ph - 86 }, cw = g.w / COLS, rh = g.h / SL, i, c;
+          VZ.text(ctx, p[1], 12, y0 + 12, { size: 13.5, weight: 700, color: p[2] });
+          for (i = 0; i < SL; i++) VZ.rrect(ctx, g.x, g.y + i * rh + 2, g.w, rh - 4, 4, { fill: C.panel });
+          for (i = 0; i < SL; i++) for (c = 0; c < v.hist.length; c++) {
+            var id = v.hist[c][i]; if (id < 0) continue; var e = c; while (e + 1 < v.hist.length && v.hist[e + 1][i] === id) e++;
+            VZ.rrect(ctx, g.x + c * cw + 0.5, g.y + i * rh + 3, (e - c + 1) * cw - 1, rh - 6, 3, { fill: PALETTE[id % 6] }); c = e;
+          }
+          VZ.text(ctx, small ? 'queue' : 'queue: ' + v.q.length, 12, g.y + 6, { size: 12, color: C.dim });
+          var per = small ? 3 : 7, showN = Math.min(v.q.length, per * 5); for (i = 0; i < showN; i++) VZ.rrect(ctx, 12 + (i % per) * 10, g.y + 18 + Math.floor(i / per) * 11, 8, 8, 2, { fill: PALETTE[v.q[i].id % 6] });
+          if (v.q.length > showN) VZ.text(ctx, '+' + (v.q.length - showN), 12, g.y + 18 + 5 * 11 + 8, { size: 11, color: C.rose });
+          var T = sim.t - (sim.t0 || 0), lat = v.lat.length ? VZ.mean(v.lat).toFixed(1) : '–', sorted = v.lat.slice().sort(function (a, b) { return a - b; }), p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : '–';
+          var items = [[small ? 'tokens/step' : 'tokens per step', T ? (v.made / T).toFixed(2) : '–'], [small ? 'mean wait+run' : 'mean latency (steps)', lat], [small ? 'p95' : 'p95 latency (steps)', String(p95)]];
+          items.forEach(function (it, j) { var cx = s.w * (j + 0.5) / 3; VZ.text(ctx, it[0], cx, g.y + g.h + 14, { size: small ? 11 : 12, color: C.dim, align: 'center' }); VZ.text(ctx, it[1], cx, g.y + g.h + 33, { size: 15, mono: true, weight: 700, align: 'center' }); });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: speculative decoding */
+  (function () {
+    var V = [['the', 'a', 'my', 'his'], ['mat', 'sofa', 'bed', 'rug'], ['and', '.', 'while', 'near'], ['the', 'a', 'then', 'he']];
+    var P = [[0.55, 0.20, 0.15, 0.10], [0.40, 0.25, 0.15, 0.20], [0.20, 0.50, 0.20, 0.10], [0.35, 0.15, 0.30, 0.20]];
+    var Q = [[0.60, 0.25, 0.05, 0.10], [0.50, 0.15, 0.25, 0.10], [0.55, 0.25, 0.10, 0.10]];
+    var caps = ['', '', '', '', '', ''], R = null;
+    function f2(v) { return VZ.fmt(v, 2); }
+    function roll(seed) {
+      var r = VZ.rng(seed), pos = [], stop = -1;
+      for (var i = 0; i < 3; i++) { var x = VZ.sample(Q[i], r()), a = Math.min(1, P[i][x] / Q[i][x]), u = r(), ok = u < a; pos.push({ x: x, a: a, u: u, ok: ok }); if (!ok && stop < 0) stop = i; }
+      var left = stop < 0 ? P[3] : P[stop].map(function (p, j) { return Math.max(0, p - Q[stop][j]); }), sm = VZ.sum(left); left = left.map(function (v) { return v / sm; });
+      var last = VZ.sample(left, r()), at = stop < 0 ? 3 : stop; R = { pos: pos, stop: stop, left: left, last: last, at: at };
+      caps[0] = 'The text so far is “The cat sat on”. The draft model proposes three tokens, one after another, drawing each from its own distribution q: ' + pos.map(function (p, i) { return '“' + V[i][p.x] + '”'; }).join(', ') + '.';
+      caps[1] = 'The target model reads all three proposals in a single pass. That gives its distribution p at each proposed position, and one more for the position after them.';
+      for (i = 0; i < 3; i++) {
+        var p = pos[i], w = V[i][p.x];
+        caps[2 + i] = stop >= 0 && i > stop ? 'Proposal ' + (i + 1) + ', “' + w + '”, is never examined. It was drafted to follow a token that has been rejected, so it is thrown away.'
+          : 'Check “' + w + '”: p / q = ' + f2(P[i][p.x]) + ' / ' + f2(Q[i][p.x]) + ', so accept with probability ' + f2(p.a) + '. The random number is ' + f2(p.u) + ': ' + (p.ok ? 'accepted.' : 'rejected.');
+      }
+      caps[5] = stop < 0 ? 'All three were accepted, so the target adds a bonus token from its fourth distribution: “' + V[3][last] + '”. Four tokens from one pass of the large model.'
+        : 'Replace the rejected token by a draw from what is left of p after subtracting q: “' + V[at][last] + '”. This round gives ' + (stop + 1) + ' token' + (stop ? 's' : '') + ' from one pass of the large model.';
+    }
+    roll(9);
+    VZ.stage('#v-spec', {
+      height: function (w) { return w < 620 ? 430 : 400; },
+      state: { step: 0, seed: 9 },
+      controls: [
+        { type: 'steps', key: 'step', captions: caps },
+        { type: 'button', label: 'New random numbers', onClick: function (st, stage) { st.seed++; roll(st.seed); stage.goStep(0); } }
+      ],
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, step = st.step, k = VZ.prog(s.stepT, 0.5), n = 4, x0 = 10, cw = (s.w - 20) / n, top = 100, bh = small ? 150 : 170;
+        VZ.text(ctx, 'The cat sat on …', x0 + 4, 18, { size: 14, mono: true, weight: 600 });
+        VZ.legend(ctx, [{ label: 'draft q', color: C.violet }, { label: 'target p', color: C.green }], s.w - 168, 18);
+        for (var i = 0; i < n; i++) {
+          var x = x0 + i * cw, pr = R.pos[i], gone = R.stop >= 0 && i > R.stop && step >= 2 + R.stop, active = (i < 3 && step === 2 + i) || (step === 5 && i === R.at), al = gone ? 0.3 : 1;
+          if (active) VZ.rrect(ctx, x + 2, 38, cw - 4, s.h - 46, 8, { stroke: C.amber, width: 1.5 });
+          /* token chip */
+          var word = '', col = C.panel, tc = C.ink;
+          if (i < 3) { word = V[i][pr.x]; col = VZ.mix(C.panel, C.violet, 0.55); if (step >= 2 + i && !gone) col = pr.ok ? VZ.mix(C.panel, C.green, 0.6) : VZ.mix(C.panel, C.rose, 0.7); }
+          if (step === 5 && i === R.at) { word = V[i][R.last]; col = C.amber; tc = C.bg; }
+          if (word) { VZ.rrect(ctx, x + cw * 0.1, 48, cw * 0.8, 30, 7, { fill: col, alpha: step === 0 && i < 3 ? VZ.clamp(k * 3 - i, 0, 1) : al }); VZ.text(ctx, word, x + cw / 2, 63.5, { size: small ? 12.5 : 14, mono: true, weight: 700, align: 'center', color: tc, alpha: al }); }
+          else VZ.text(ctx, i === 3 ? 'bonus?' : '', x + cw / 2, 63, { size: 12, color: C.faint, align: 'center' });
+          /* bars */
+          var showLeft = step === 5 && i === R.at && R.stop >= 0, gw = (cw - 14) / 4, base = top + bh;
+          for (var j = 0; j < 4; j++) {
+            var gx = x + 7 + j * gw, H = bh - 14;
+            if (showLeft) { VZ.rrect(ctx, gx + gw * 0.2, base - R.left[j] * H * k, gw * 0.6, Math.max(1, R.left[j] * H * k), 2, { fill: C.amber }); }
+            else {
+              if (i < 3) VZ.rrect(ctx, gx + 1, base - Q[i][j] * H / 0.75, gw / 2 - 1.5, Q[i][j] * H / 0.75, 2, { fill: C.violet, alpha: al * (j === pr.x ? 1 : 0.55) });
+              if (step >= 1) { var hp = P[i][j] * H / 0.75 * (step === 1 ? k : 1); VZ.rrect(ctx, gx + gw / 2, base - hp, gw / 2 - 1.5, hp, 2, { fill: C.green, alpha: al * (i === 3 || j === pr.x ? 1 : 0.55) }); }
+            }
+            var chosen = showLeft || (step === 5 && i === 3 && R.at === 3) ? j === R.last : i < 3 && j === pr.x;
+            VZ.text(ctx, V[i][j], gx + gw / 2 + (small ? 3 : 0), base + (small ? 8 : 12), { size: small ? 11 : 12, mono: true, align: small ? 'right' : 'center', color: chosen ? C.white : C.dim, weight: chosen ? 700 : 500, rotate: small ? -Math.PI / 2 : 0, alpha: al });
+          }
+          VZ.line(ctx, x + 5, base, x + cw - 5, base, { color: C.axis, width: 1 });
+          /* test */
+          var ty = base + (small ? 62 : 38);
+          if (i < 3 && step >= 2 + i && !gone) {
+            if (showLeft) { VZ.text(ctx, small ? 'leftover' : 'leftover p − q', x + cw / 2, ty, { size: 12, align: 'center', color: C.amber }); VZ.text(ctx, '→ ' + V[i][R.last], x + cw / 2, ty + 22, { size: 13, mono: true, align: 'center', color: C.amber, weight: 700 }); }
+            else {
+              VZ.text(ctx, (small ? 'if < ' : 'accept if < ') + f2(pr.a), x + cw / 2, ty, { size: 12, mono: true, align: 'center', color: C.ink });
+              var bw = cw - 24; VZ.rrect(ctx, x + 12, ty + 12, bw, 8, 4, { fill: VZ.mix(C.panel, C.rose, 0.45) }); VZ.rrect(ctx, x + 12, ty + 12, bw * pr.a, 8, 4, { fill: C.green });
+              VZ.line(ctx, x + 12 + bw * pr.u, ty + 8, x + 12 + bw * pr.u, ty + 24, { color: C.white, width: 2.5 });
+              VZ.text(ctx, 'draw ' + f2(pr.u), x + cw / 2, ty + 35, { size: 11.5, mono: true, align: 'center', color: C.dim });
+              VZ.text(ctx, pr.ok ? 'accepted' : 'rejected', x + cw / 2, ty + 53, { size: 12.5, weight: 700, align: 'center', color: pr.ok ? C.green : C.rose });
+            }
+          } else if (gone) VZ.text(ctx, 'discarded', x + cw / 2, ty, { size: 12, align: 'center', color: C.faint });
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: expected gain */
+  (function () {
+    function tok(a, k) { var t = 0, p = 1; for (var i = 0; i <= k; i++) { t += p; p *= a; } return t; }
+    VZ.stage('#v-gain', {
+      height: function (w) { return w < 620 ? 380 : 340; },
+      state: { a: 0.8, c: 0.05, k: 4 },
+      controls: [
+        { type: 'slider', key: 'a', label: 'Acceptance rate', min: 0.1, max: 0.98, step: 0.01, value: 0.8, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'k', label: 'Draft length', min: 1, max: 16, step: 1, value: 4, fmt: String },
+        { type: 'slider', key: 'c', label: 'Cost of a draft token', min: 0, max: 0.4, step: 0.01, value: 0.05, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      draw: function (ctx, s, st) {
+        var ks = VZ.range(17), t = ks.map(function (k) { return tok(st.a, k); }), sp = ks.map(function (k) { return tok(st.a, k) / (1 + k * st.c); }), mx = Math.max(3, Math.ceil(VZ.max(t))), best = VZ.argmax(sp), small = s.w < 620;
+        VZ.legend(ctx, [{ label: small ? 'tokens per pass' : 'tokens per pass of the target', color: C.blue }, { label: small ? 'speedup' : 'speedup, with draft cost', color: C.green }], 52, 14);
+        var P = VZ.plot(ctx, { x: 0, y: 24, w: s.w - 4, h: s.h - 84 }, { xmin: 0, xmax: 16, ymin: 0, ymax: mx, xlabel: 'draft length k', ylabel: 'times plain decoding', xticks: [0, 2, 4, 6, 8, 10, 12, 14, 16] });
+        VZ.line(ctx, P.x, P.Y(1), P.x + P.w, P.Y(1), { color: C.dim, dash: [5, 5] });
+        VZ.curve(ctx, P, ks, t, { color: C.blue }); VZ.curve(ctx, P, ks, sp, { color: C.green });
+        VZ.dots(ctx, P, ks, t, { color: C.blue, r: 2.5 }); VZ.dots(ctx, P, ks, sp, { color: C.green, r: 2.5 });
+        VZ.line(ctx, P.X(st.k), P.y, P.X(st.k), P.y + P.h, { color: C.amber, width: 1.5, alpha: 0.7 });
+        VZ.circle(ctx, P.X(st.k), P.Y(t[st.k]), 6, { fill: C.blue, stroke: C.amber, width: 2 }); VZ.circle(ctx, P.X(st.k), P.Y(sp[st.k]), 6, { fill: C.green, stroke: C.amber, width: 2 });
+        var items = [['tokens per pass', t[st.k].toFixed(2), C.blue], ['speedup', sp[st.k].toFixed(2) + '×', sp[st.k] >= 1 ? C.green : C.rose], ['best length here', best ? String(best) + (best === 16 ? '+' : '') : 'no draft', C.amber]];
+        items.forEach(function (it, j) { var cx = s.w * (j + 0.5) / 3; VZ.text(ctx, it[0], cx, s.h - 44, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, it[1], cx, s.h - 21, { size: 17, mono: true, weight: 700, color: it[2], align: 'center' }); });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: contiguous and paged memory */
+  (function () {
+    var PAL = [C.blue, C.amber, C.green, C.violet, C.teal, C.orange, C.rose], N = 128, MAXL = 16, PG = 4, A, B, acc = 0, t = 0, len;
+    function reset(st) { var r = VZ.rng(st.seed); len = VZ.range(4000).map(function () { return 4 + r.int(6) + (r() < 0.25 ? r.int(7) : 0); }); A = { next: 0, run: [], done: 0, back: [], use: 0 }; B = { next: 0, run: [], done: 0, back: [], use: 0, free: VZ.range(N / PG) }; t = 0; acc = 0; for (var i = 0; i < 14; i++) step(); }
+    function take(S) { return S.back.length ? S.back.shift() : S.next++; }
+    function step() {
+      /* contiguous: one reservation of 16 cells each */
+      A.run = A.run.filter(function (q) { if (q.n >= len[q.id % 4000]) { A.done++; return false; } return true; });
+      var used = {}; A.run.forEach(function (q) { used[q.row] = 1; });
+      var joined = 0; for (var row = 0; row < N / MAXL && joined < 4; row++) if (!used[row]) { A.run.push({ id: take(A), row: row, n: 0 }); joined++; }
+      A.run.forEach(function (q) { q.n++; });
+      /* paged */
+      B.run = B.run.filter(function (q) { if (q.n >= len[q.id % 4000]) { B.done++; B.free = B.free.concat(q.pages); return false; } return true; });
+      joined = 0; while (B.free.length > 2 && joined < 4) { B.run.push({ id: take(B), pages: [], n: 0 }); joined++; }
+      for (var i = 0; i < B.run.length; i++) {
+        var q = B.run[i];
+        if (q.n === q.pages.length * PG) { while (!B.free.length && B.run.length - 1 > i) { var v = B.run.pop(); B.free = B.free.concat(v.pages); B.back.unshift(v.id); } if (!B.free.length) continue; q.pages.push(B.free.shift()); }
+        q.n++;
+      }
+      t++; [A, B].forEach(function (S) { S.use += VZ.sum(S.run.map(function (q) { return q.n; })) / N; });
+    }
+    VZ.stage('#v-pages', {
+      height: function (w) { return w < 620 ? 480 : 330; }, animate: true,
+      state: { seed: 3, speed: 3 },
+      controls: [
+        { type: 'slider', key: 'speed', label: 'Speed', min: 1, max: 12, step: 1, value: 3, fmt: function (v) { return v + ' tokens/s'; } },
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(); } },
+        { type: 'button', label: 'Restart', onClick: function (st) { st.seed++; reset(st); } }
+      ],
+      init: reset,
+      tick: function (s, st) { acc += s.dt * st.speed; while (acc >= 1) { step(); acc -= 1; } },
+      draw: function (ctx, s) {
+        var small = s.w < 620, pw = small ? s.w - 24 : (s.w - 48) / 2, ph = small ? (s.h - 16) / 2 : s.h - 10;
+        [[A, 'Reserve the maximum in one piece', false], [B, 'Pages of 4, handed out on demand', true]].forEach(function (p, k) {
+          var S = p[0], x0 = small ? 12 : 12 + k * (pw + 24), y0 = small ? 6 + k * (ph + 4) : 6, cw = pw / 16, ch = Math.min(cw, (ph - 92) / 8), gy = y0 + 28;
+          VZ.text(ctx, p[1], x0, y0 + 10, { size: 13, weight: 700, color: k ? C.green : C.rose });
+          for (var i = 0; i < N; i++) VZ.rrect(ctx, x0 + (i % 16) * cw + 1, gy + Math.floor(i / 16) * ch + 1, cw - 2, ch - 2, 2, { fill: C.panel });
+          var cells = 0;
+          S.run.forEach(function (q) {
+            var col = PAL[q.id % 7], res = p[2] ? q.pages.length * PG : MAXL; cells += q.n;
+            for (var j = 0; j < res; j++) { var c = p[2] ? q.pages[Math.floor(j / PG)] * PG + j % PG : q.row * MAXL + j; VZ.rrect(ctx, x0 + (c % 16) * cw + 1, gy + Math.floor(c / 16) * ch + 1, cw - 2, ch - 2, 2, { fill: col, alpha: j < q.n ? 1 : 0.22 }); }
+          });
+          var items = [['running', String(S.run.length)], ['cells in use', Math.round(cells / N * 100) + '%'], ['average use', Math.round(S.use / Math.max(1, t) * 100) + '%'], ['finished', String(S.done)]];
+          items.forEach(function (it, j) { var cx = x0 + pw * (j + 0.5) / 4, y = gy + ch * 8 + 20; VZ.text(ctx, it[0], cx, y, { size: small ? 11 : 12, color: C.dim, align: 'center' }); VZ.text(ctx, it[1], cx, y + 20, { size: 15, mono: true, weight: 700, align: 'center' }); });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A summarizing service sends 12,000-token documents and receives 50-token summaries. Users say it is slow. Which phase should you examine first?',
+      options: ['Decoding, because it runs one token at a time', 'Sampling, because of the choice of temperature', 'Prefill, because nearly all tokens are in the prompt and must be processed before the first token appears', 'Neither: only a smaller model can help'],
+      answer: 2, why: 'With a long input and a short output, most of the wait comes before the first token. Techniques that speed up decoding, such as speculation, would hardly be felt. See “The two phases of a request”.' },
+    { q: 'You double the context length and cut the number of key/value heads from 32 to 8. What happens to the size of the KV cache?',
+      options: ['It halves', 'It doubles', 'It stays the same', 'It falls to one eighth'],
+      answer: 0, why: 'The size is proportional to both: \\(2 \\times \\tfrac{8}{32} = \\tfrac{1}{2}\\). See “The KV cache in depth”.' },
+    { q: 'At one position the target gives a token \\(p = 0.2\\) and the draft gives it \\(q = 0.5\\). The draft proposes this token. What happens?',
+      options: ['It is always rejected, because the target prefers other tokens', 'It is accepted with probability 0.2', 'It is accepted with probability 0.5', 'It is accepted with probability 0.4'],
+      answer: 3, why: 'The rule is \\(\\min(1, p/q) = 0.2/0.5 = 0.4\\). Since the draft proposes it half the time, it comes out with probability \\(0.5 \\times 0.4 = 0.2\\), which is exactly \\(p\\). See “Speculative decoding”.' },
+    { q: 'Four requests need 5, 5, 5 and 100 tokens and start together as a static batch of four. What fraction of the row-steps does useful work?',
+      options: ['About 29 percent', '100 percent', 'About 5 percent', 'About 75 percent'],
+      answer: 0, why: 'The batch lasts 100 steps and occupies \\(4 \\times 100 = 400\\) row-steps, of which \\(5+5+5+100 = 115\\) produce a token. That is 29 percent. Continuous batching would refill three rows after step 5. See “Batching: sharing a pass”.' },
+    { q: 'Which statement about FlashAttention is right?',
+      options: ['It keeps only the largest scores, so it is an approximation', 'It gives the same result without storing the full table of scores, but the number of operations is still quadratic', 'It makes attention linear in the length of the text', 'It stores the KV cache in pages'],
+      answer: 1, why: 'It works through the score table in tiles and keeps running sums, so memory for the table disappears and memory traffic shrinks. The multiplications are all still done. See “FlashAttention and paged attention”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

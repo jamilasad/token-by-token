@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 45 · Reinforcement learning for language models · Token by Token</title>
+<meta name="description" content="Policy gradients for language models from the ground up: the log-derivative trick, baselines and advantage, PPO clipping, group-relative training, verifiable rewards and reward hacking.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r45">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Reinforcement learning for language models</h1>
+  <p class="lede">Sometimes you cannot write down the right answer, but you can tell a good one when you see it. This week you derive how a model learns from that kind of signal, tame the noise that comes with it, and watch a model find a loophole in a reward that looked fine.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 31 you met reinforcement learning in outline, on the way to learning from human preferences. In research week 44 you saw it again as the method that trains models to reason. Both times one piece was taken on trust: how can a reward, a single number that arrives after the text is finished, tell billions of weights which way to move? This week you open that box.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Describe text generation as a decision process, with states, actions, episodes and rewards.</li>
+    <li>Derive the policy gradient with the log-derivative trick, naming what each step uses.</li>
+    <li>Show why a baseline removes noise without adding bias, and measure how much it removes.</li>
+    <li>Read the clipped PPO objective and predict its gradient for any probability ratio.</li>
+    <li>Compute group-relative advantages by hand and say when they beat a single baseline.</li>
+    <li>Find the loophole in a reward, and name three guards against it.</li>
+  </ul>
+</section>
+
+<section id="process">
+  <h2>Writing text as a series of decisions</h2>
+  <p>Our running example is a tiny model with a tiny job. The prompt is four digits, and the response should be the same four digits in ascending order. For the prompt <code>5 2 8 2</code> the right response is <code>2 2 5 8</code>.</p>
+  <p>Reinforcement learning has its own words for the parts of this situation.</p>
+  <ul>
+    <li>The <span class="term">state</span> is everything the model can see when it makes a choice: the prompt and the digits written so far. After two steps the state might be <code>5 2 8 2 → 2 2</code>.</li>
+    <li>An <span class="term">action</span> is the choice itself: the next token.</li>
+    <li>The <span class="term">policy</span>, written \(\pi_\theta\), is the rule that turns a state into probabilities over actions. For us the policy <em>is</em> the language model, and \(\theta\) stands for its weights.</li>
+    <li>An <span class="term">episode</span> is one complete run from start to finish: one whole response.</li>
+    <li>The <span class="term">reward</span> is a number that says how good the outcome was. For language models it usually arrives once, at the end: 1 if the response is right, 0 if not.</li>
+  </ul>
+  <p>Compare this with ordinary training from week 12. There, every position had a known right token, and the loss told the model exactly what it should have said. Here nobody supplies the right token. The model says something, and the world answers with a number. If the response <code>2 2 5 9</code> earns a low score, nothing in the score says that the last digit was the problem. Working out which decisions deserve the credit or the blame is called the <span class="term">credit assignment</span> problem, and it is the source of most difficulties this week.</p>
+</section>
+
+<section id="gradient">
+  <h2>The policy gradient, one step at a time</h2>
+  <p>We want weights that make the average reward high. Write \(y\) for a response, \(\pi_\theta(y)\) for the probability that the model produces it, and \(R(y)\) for its reward. The goal is</p>
+  <div class="math-block">\[ J(\theta) = \sum_y \pi_\theta(y)\, R(y). \]</div>
+  <p>To climb, we need the gradient of \(J\). The sum runs over every possible response, which is hopeless to list: even our toy has 10,000. So we want to turn the gradient into an average over a few responses that we sample. Here is the derivation, with nothing left out.</p>
+  <ol>
+    <li><strong>Move the gradient inside the sum.</strong> The reward of a given response does not depend on the weights, so only the probability is differentiated: \(\nabla J = \sum_y R(y)\, \nabla \pi_\theta(y)\).</li>
+    <li><strong>Notice the obstacle.</strong> This is no longer an average over the policy, because the factor \(\pi_\theta(y)\) in front has gone. We cannot estimate it by sampling yet.</li>
+    <li><strong>Use the derivative of a logarithm.</strong> From week 4, the slope of \(\log f\) is the slope of \(f\) divided by \(f\). Rearranged: \(\nabla \pi_\theta(y) = \pi_\theta(y)\, \nabla \log \pi_\theta(y)\).</li>
+    <li><strong>Substitute.</strong> The probability is back in front: \(\nabla J = \sum_y \pi_\theta(y)\, R(y)\, \nabla \log \pi_\theta(y)\).</li>
+    <li><strong>Read it as an average.</strong> A sum weighted by probabilities is an expected value, so we can estimate it from samples.</li>
+  </ol>
+  <div class="math-block">\[ \nabla_\theta J \;=\; \mathbb{E}_{y \sim \pi_\theta}\big[\, R(y)\, \nabla_\theta \log \pi_\theta(y) \,\big] \]</div>
+  <p>This is the <span class="term">policy gradient theorem</span> in the form we need, and step 3 is known as the <span class="term">log-derivative trick</span>. The probability of a response is a product of token probabilities, so its logarithm is a sum: \(\log \pi_\theta(y) = \sum_t \log \pi_\theta(y_t \mid s_t)\), with \(s_t\) the state before token \(t\). Each of those terms is something week 12 taught you to compute.</p>
+  <p>Say it in words: <strong>sample some responses, and raise the log-probability of each one in proportion to its reward.</strong> The algorithm that does exactly this is called <span class="term">REINFORCE</span>. It looks like ordinary next-token training on the model’s own output, with each response weighted by how well it did.</p>
+  <p>Notice what is <em>not</em> in the formula: the gradient of the reward. The reward can be a unit test, a string comparison or a person’s opinion. It only has to return a number.</p>
+</section>
+
+<section id="baseline">
+  <h2>The noise, and how a baseline removes it</h2>
+  <p>The estimate is right on average. Any single estimate can be far off. To see why, suppose every response earns a reward between 4 and 9. All rewards are positive, so REINFORCE raises the probability of <em>everything</em> it happens to sample, the poor responses included. Good ones win only because they are pushed a little harder. What you learn from a small batch depends mostly on which responses came up.</p>
+  <p>The cure is to ask a better question. In place of “was the reward high?”, ask “was it higher than expected?”. Subtract a reference value \(b\), the <span class="term">baseline</span>, from every reward:</p>
+  <div class="math-block">\[ \nabla_\theta J = \mathbb{E}\big[\, (R(y) - b)\, \nabla_\theta \log \pi_\theta(y) \,\big] \]</div>
+  <p>Does this change the answer? Look at the extra term, \(b\) times the average of \(\nabla \log \pi_\theta(y)\). Run the trick backwards: \(\sum_y \pi_\theta(y) \nabla \log \pi_\theta(y) = \sum_y \nabla \pi_\theta(y) = \nabla \sum_y \pi_\theta(y) = \nabla 1 = 0\). Probabilities always sum to 1, and 1 has no slope. So the baseline drops out of the average entirely, for <em>any</em> \(b\) that does not depend on the sampled action. An estimate that is right on average is called <span class="term">unbiased</span>, and this one stays unbiased.</p>
+  <p>What changes is the spread. The figure uses one decision among four tokens, with rewards 5, 6, 9 and 4.</p>
+
+  <figure class="viz" id="v-variance">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Same average, different noise.</strong> Each bar chart collects 600 independent estimates of one gradient component (the logit of token A, reward 5), drawn from a seeded random generator. The dashed line is the exact gradient, computed by listing all four tokens. The curve shows the typical error of an estimate for every possible baseline. Move the baseline and watch the histogram tighten and spread while its center stays put.</figcaption>
+  </figure>
+
+  <p>Start with the baseline at 0 and read the share of estimates with the wrong sign. An update from one of those makes the policy worse. Now slide the baseline toward the average reward, 5.49, and the share falls. Go past it, to 10, and the noise comes back. Then return to 0 and raise the number of samples until the spread is nearly as small as the one the baseline gave you for free.</p>
+  <p>The difference between what happened and what was expected has a name: the <span class="term">advantage</span>, \(A = R - b\). Positive means better than expected, negative means worse.</p>
+  <h3>A learned baseline: actor and critic</h3>
+  <p>What was “expected” depends on the state. An easy prompt deserves a high baseline and a hard one a low baseline. One way to get this is to train a second model, the <span class="term">critic</span>, to predict the reward from each state. Its prediction is called the <span class="term">value</span>, \(V(s)\). The policy is then called the actor, and the pair an <span class="term">actor-critic</span> method.</p>
+  <p>A critic also helps with credit assignment inside an episode. If the predicted value was 0.5 before a token and 0.2 after it, that token looks like a mistake, even though the reward has not arrived yet. Trusting only these one-step changes gives low noise but inherits the critic’s errors. Trusting only the final reward has no such bias and more noise. <span class="term">Generalized advantage estimation</span> blends the two, with a number \(\lambda\) between 0 and 1 that sets the mixture. The lesson notebook implements it in six lines.</p>
+</section>
+
+<section id="ppo">
+  <h2>PPO: small steps from old samples</h2>
+  <p>With a large model, generating responses costs much more than one gradient step. It is tempting to generate a batch and take several steps on it. The formula does not quite allow that. It asks for samples from the <em>current</em> policy, and after the first step the policy has changed.</p>
+  <p>We can correct for this. Let \(\pi_{\text{old}}\) be the policy that wrote the samples. The <span class="term">probability ratio</span> of an action says how much more likely it is now than when it was sampled:</p>
+  <div class="math-block">\[ \rho = \frac{\pi_\theta(a \mid s)}{\pi_{\text{old}}(a \mid s)} \]</div>
+  <p>Maximizing the average of \(\rho A\) is a fair stand-in for the real goal while \(\rho\) stays near 1. (At \(\rho = 1\) its gradient is exactly the policy gradient above.) Far from 1 it is not. A token with a positive advantage would be pushed up without limit, on the evidence of one batch. Policies trained that way can collapse, and then they generate bad samples, and bad samples teach nothing.</p>
+  <p><span class="term">Proximal policy optimization</span>, PPO, published by Schulman and colleagues in 2017, takes away the incentive to go far:</p>
+  <div class="math-block">\[ L = \min\big(\rho A,\; \operatorname{clamp}(\rho,\, 1-\epsilon,\, 1+\epsilon)\, A\big) \]</div>
+  <p>Here clamp means “cut off to this range”, and \(\epsilon\) is a small number, for example 0.2. The objective is computed for each token and maximized.</p>
+
+  <figure class="viz" id="v-ppo">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The clipped objective.</strong> The left panel is a token that did better than expected (advantage +1), the right panel one that did worse (advantage −1). The dashed line is the unclipped \(\rho A\), the solid line is PPO’s objective, and the dot is a token at the ratio you choose. Where the solid line is flat the gradient is zero and the token stops pushing. Move the ratio through the whole range, then change the clip.</figcaption>
+  </figure>
+
+  <p>Two places deserve a look. Set the ratio to 1.5: on the left the token has already been raised enough, so the line is flat. Now set it to 0.5 and look left again: a good token has become <em>less</em> likely, and the line still slopes. The clip stops extra progress in the rewarded direction. It never stops a correction. That is what the \(\min\) is for.</p>
+  <h3>Staying near a reference model</h3>
+  <p>The clip limits each step. Many small steps can still walk far away. A language model starts this stage already able to write, and reward training can destroy that ability while the reward goes up. So a second term is usually added: a penalty on the <span class="term">KL divergence</span> (week 5) between the current policy and a frozen copy of the starting model, multiplied by a strength \(\beta\). You met this in week 31. The larger \(\beta\), the more reward a change must bring to be worth making.</p>
+</section>
+
+<section id="group">
+  <h2>Comparing answers to the same question</h2>
+  <p>A critic for a large language model is another large model to store and train, and its predictions are poor early on. When you can sample freely, there is a cheaper baseline: <strong>ask the same question several times, and use the average reward of the group.</strong> This is the idea of <span class="term">group-relative policy optimization</span>, GRPO, which became widely used for training reasoning models. For a group of \(G\) responses to one prompt with rewards \(R_1, \dots, R_G\):</p>
+  <div class="math-block">\[ A_i = \frac{R_i - \operatorname{mean}(R)}{\operatorname{std}(R)} \]</div>
+  <p>Every token of response \(i\) gets the same advantage \(A_i\), which then goes into the clipped objective, usually with a penalty for drifting from a reference. (In code a tiny number is added to the denominator so that it is never zero.) Step through one group below.</p>
+
+  <figure class="viz" id="v-group">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Group-relative advantages.</strong> Six responses to the prompt 5 2 8 2. In the first group they were really sampled from the lesson notebook’s model before reward training; the other two groups are made up to show special cases. The reward is the fraction of digits in the right place. Step through the calculation, then switch groups.</figcaption>
+  </figure>
+
+  <p>The response <code>2 2 5 9</code> has three digits right out of four and still gets a negative advantage, because the group did slightly better on average. In the group where everybody is right, all advantages are zero: a prompt that is always solved, or never solved, teaches nothing. That is why people who train this way choose prompts the model solves some of the time.</p>
+<pre><code class="language-python"># prompt repeated G times; responses sampled; rewards has shape (prompts, G)
+adv = (rewards - rewards.mean(1, keepdim=True)) / (rewards.std(1, keepdim=True) + 1e-4)
+adv = adv.view(-1, 1)                                   # one number per response
+
+logp  = token_logprobs(policy, prompts, responses)      # (responses, tokens)
+ratio = (logp - old_logp).exp()
+gain  = torch.min(ratio * adv, ratio.clamp(1 - eps, 1 + eps) * adv)
+loss  = -gain.sum(1).mean() + beta * kl_to_reference</code></pre>
+</section>
+
+<section id="rewards">
+  <h2>Where rewards come from</h2>
+  <p>Everything so far treats the reward as given. In practice, choosing it is the hardest part. There are two families.</p>
+  <table>
+    <thead><tr><th></th><th>Verifiable reward</th><th>Learned or judged reward</th></tr></thead>
+    <tbody>
+      <tr><td>How it works</td><td>A program checks the output: tests pass, the final number matches, the proof compiles</td><td>A model scores the output: a reward model trained on comparisons, or a language model with a rubric</td></tr>
+      <tr><td>Good for</td><td>Mathematics with a definite answer, code, structured formats, games</td><td>Helpfulness, tone, summaries, anything without one right answer</td></tr>
+      <tr><td>Weakness</td><td>Covers only what can be checked, and only the part you thought to check</td><td>Has its own errors, and training searches for them</td></tr>
+    </tbody>
+  </table>
+  <p>A <span class="term">verifiable reward</span> is attractive because it cannot be flattered. It can still be incomplete. A checker that compares final answers does not notice a wrong argument that lands on the right number. A test suite covers the cases somebody wrote.</p>
+  <p>There is also a choice of how much to reward. Paying only for complete success is hard to cheat, but a model that never succeeds never learns. <span class="term">Partial credit</span> gives an early signal, and every extra rule is one more thing that can be satisfied without doing the job.</p>
+  <h3>Exploration</h3>
+  <p>A policy can only learn from what it tries. If the right answer has almost no probability, it is never sampled and never rewarded. That is the reason to start from a pretrained model, and to sample at a temperature that keeps some variety. As training goes on the policy grows more certain, and its <span class="term">entropy</span> (week 5) falls. Some recipes add a small bonus for entropy so that the policy does not settle too early on the first thing that worked.</p>
+</section>
+
+<section id="hacking">
+  <h2>When the reward is not what you meant</h2>
+  <p>The optimizer maximizes the reward you wrote. When that differs from the goal you had in mind, and the policy finds the difference, the result is called <span class="term">reward hacking</span>. No malice or understanding is needed. A blind search for higher numbers is enough.</p>
+  <p>Below, a robot lives in a corridor of six cells. The designer wants it to reach the goal on the right, which pays 3. To encourage progress, stepping on the checkpoint pays 1. The policy starts as a coin flip between left and right in every cell, and learns with REINFORCE and a baseline while you watch.</p>
+
+  <figure class="viz" id="v-hack">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A policy finds the loophole.</strong> The corridor replays an episode sampled from the current policy, and the plots track average reward per episode and the share of episodes that reach the goal. Training really runs in this page: 32 episodes per update, at most 16 moves per episode. With the first reward the checkpoint pays on every visit. With the corrected reward it pays only once. Switch between them, or press the button for another random seed.</figcaption>
+  </figure>
+
+  <p>With the loophole open, the reward climbs above the 4 points an honest run can earn, while the share of episodes that reach the goal falls toward zero. The robot has learned to step back and forth over the checkpoint. If you were looking only at the reward curve, you would call this a great success. Close the loophole and the same algorithm, with the same settings, learns to walk to the goal.</p>
+  <p>Language models do the same thing with less obvious loopholes. A judge that slightly prefers long answers gets longer and longer answers. A coding reward that runs the visible tests can be earned by special-casing those tests. In the lesson notebook, the sorting model is rewarded for any output in ascending order. Exact accuracy first rises, because the proxy and the goal agree for a while, and later falls, because the last bit of reward is easier to earn by writing ordered digits that are not the ones in the prompt.</p>
+  <div class="callout key">
+    <span class="callout-title">Guards that help</span>
+    <ul>
+      <li><strong>Track a metric the optimizer never sees</strong>, and stop when it turns down.</li>
+      <li><strong>Read samples with high reward.</strong> A loophole is often plain to a person after ten examples.</li>
+      <li><strong>Penalize distance from a reference model.</strong> This slows the drift. It does not know what you wanted.</li>
+      <li><strong>Fix the reward</strong> when you find the hole: check the property you care about, vary the test cases, combine independent signals.</li>
+    </ul>
+  </div>
+  <p>None of these is a proof of safety. A loophole you have not noticed looks, from the reward curve, exactly like progress.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The gradient flows through the reward.”</strong> It does not. The reward is a plain number that weights the gradient of the log-probability. That is why a test suite or a person can supply it.</li>
+    <li><strong>“A baseline changes what the model learns to prefer.”</strong> On average it changes nothing: the expected gradient is the same for every baseline that does not depend on the action. It changes how noisy each estimate is.</li>
+    <li><strong>“The clip limits how far the policy can move.”</strong> It removes the incentive to move a sampled token further. Weights are shared, so an update for one token still shifts others, and ratios outside the range do occur.</li>
+    <li><strong>“Rising reward means the model is getting better.”</strong> It means the reward is rising. Whether the model is better is a separate measurement.</li>
+    <li><strong>“Group-relative training is a different kind of learning.”</strong> It is the same policy gradient with a particular baseline. The group average replaces the critic.</li>
+    <li><strong>“Verifiable rewards cannot be hacked.”</strong> They cannot be persuaded. They can be satisfied in ways nobody intended, whenever the check is weaker than the goal.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Reinforcement learning results are noisy, and it is easy to credit a new component with what a lucky seed did. Compare variants at the same number of generated samples, tune the baseline method as hard as your own, and report several seeds. The notebook contains a small warning of its own: with a strict 0-or-1 reward, dropping the baseline does not hurt on our toy task. Ask of every trick under which conditions it helps.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The verifier is the product specification. If your team can write a reliable automatic check for a task, reinforcement learning becomes an option. If it cannot, better prompts or supervised examples are usually the cheaper path. Budget real time for attacking your own reward before training on it, because the model will do it for you afterwards, at a much higher price.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Generation is a decision process: the state is the text so far, an action is a token, and the reward usually comes at the end.</li>
+    <li>The log-derivative trick turns the gradient of the expected reward into an average you can estimate by sampling.</li>
+    <li>Subtracting a baseline leaves that average unchanged and reduces its noise; what remains is the advantage.</li>
+    <li>PPO clips the probability ratio so that old samples cannot justify large moves, and a reference penalty limits the total drift.</li>
+    <li>Group-relative methods use the average reward of several answers to one prompt as the baseline, with no critic.</li>
+    <li>A reward is a proxy, and optimization finds the gap between the proxy and the goal.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Work each one out on paper before you look at the options.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: variance with a baseline */
+  (function () {
+    var theta = [0.5, 0, -0.5, 0.2], R = [5, 6, 9, 4], pi = VZ.softmax(theta), J = VZ.dot(pi, R), K = 0;
+    var exact = pi[K] * (R[K] - J), M = 600, est = [];
+    function gradLog(a) { return (a === K ? 1 : 0) - pi[K]; }
+    function sd1(b) { var m2 = 0; for (var a = 0; a < 4; a++) m2 += pi[a] * Math.pow((R[a] - b) * gradLog(a), 2); return Math.sqrt(Math.max(0, m2 - exact * exact)); }
+    function run(st) {
+      var r = VZ.rng(4242), n = Math.pow(2, st.e); est = [];
+      for (var i = 0; i < M; i++) { var s = 0; for (var j = 0; j < n; j++) { var a = VZ.sample(pi, r()); s += (R[a] - st.b) * gradLog(a); } est.push(s / n); }
+    }
+    VZ.stage('#v-variance', {
+      height: function (w) { return w < 620 ? 560 : 400; },
+      state: { b: 0, e: 3 },
+      controls: [
+        { type: 'slider', key: 'b', label: 'Baseline b', min: 0, max: 10, step: 0.1, value: 0, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'e', label: 'Samples per estimate', min: 0, max: 7, step: 1, value: 3, fmt: function (v) { return String(Math.pow(2, v)); } },
+        { type: 'button', label: 'Set b to the average reward', onClick: function (st) { st.b = Math.round(J * 10) / 10; run(st); } }
+      ],
+      init: run,
+      onChange: function (k, v, st) { run(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, n = Math.pow(2, st.e);
+        var L = narrow ? { x: 4, y: 62, w: s.w - 10, h: 240 } : { x: 6, y: 62, w: s.w * 0.58, h: s.h - 70 };
+        var Q = narrow ? { x: 4, y: 340, w: s.w - 10, h: s.h - 346 } : { x: s.w * 0.6 + 6, y: 62, w: s.w * 0.4 - 14, h: s.h - 70 };
+        var lo = -4, hi = 4, nb = 64, bins = VZ.range(nb).map(function () { return 0; }), wrong = 0;
+        est.forEach(function (v) { var k = Math.floor((v - lo) / (hi - lo) * nb); bins[VZ.clamp(k, 0, nb - 1)]++; if (v >= 0) wrong++; });
+        var top = Math.max(60, VZ.max(bins) * 1.15);
+        VZ.text(ctx, '600 estimates of the gradient for token A', L.x + 38, 18, { size: 13, weight: 600 });
+        VZ.text(ctx, 'wrong sign: ' + Math.round(100 * wrong / M) + '%     mean of estimates: ' + VZ.fmt(VZ.mean(est), 2), L.x + 38, 42, { size: 12, color: wrong / M > 0.2 ? C.rose : C.green, weight: 600 });
+        var P = VZ.plot(ctx, L, { xmin: lo, xmax: hi, ymin: 0, ymax: top, xlabel: 'estimated gradient', yticks: [], zero: true });
+        bins.forEach(function (c, i) {
+          if (!c) return; var x0 = P.X(lo + (hi - lo) * i / nb), x1 = P.X(lo + (hi - lo) * (i + 1) / nb), mid = lo + (hi - lo) * (i + 0.5) / nb;
+          VZ.rrect(ctx, x0 + 0.5, P.Y(c), x1 - x0 - 1, P.Y(0) - P.Y(c), 2, { fill: mid >= 0 ? C.rose : C.green });
+        });
+        VZ.line(ctx, P.X(exact), P.y, P.X(exact), P.y + P.h, { color: C.amber, width: 2, dash: [5, 4] });
+        VZ.label(ctx, 'exact ' + VZ.fmt(exact, 2), P.X(exact) - 8, P.y + 16, { color: C.amber, align: 'right', size: 12 });
+        var t2 = 'Typical error, for every baseline', t2x = Math.min(Q.x + 52, s.w - 10 - VZ.measure(ctx, t2, { size: 13, weight: 600 }));
+        VZ.text(ctx, t2, t2x, Q.y - (narrow ? 14 : 44), { size: 13, weight: 600 });
+        var ymax = 3.2 / Math.sqrt(n), P2 = VZ.plot(ctx, Q, { xmin: 0, xmax: 10, ymin: 0, ymax: ymax, xlabel: 'baseline b', ylabel: 'spread (std)', yfmt: function (v) { return VZ.fmt(v, ymax < 0.5 ? 2 : 1); } });
+        VZ.fn(ctx, P2, function (b) { return sd1(b) / Math.sqrt(n); }, { color: C.blue, width: 2.5 });
+        VZ.line(ctx, P2.X(J), P2.y, P2.X(J), P2.y + P2.h, { color: C.faint, dash: [4, 4], width: 1.5 });
+        VZ.text(ctx, 'average reward', P2.X(J) + 6, P2.y + 12, { size: 11, color: C.dim });
+        var yb = sd1(st.b) / Math.sqrt(n); VZ.circle(ctx, P2.X(st.b), P2.Y(yb), 6, { fill: C.amber });
+        VZ.label(ctx, VZ.fmt(yb, 2), P2.X(st.b) + (st.b > 7 ? -10 : 10), P2.Y(yb) + (st.b > 7 ? 18 : -14), { color: C.amber, align: st.b > 7 ? 'right' : 'left', size: 12 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: clipped objective */
+  (function () {
+    VZ.stage('#v-ppo', {
+      height: function (w) { return w < 620 ? 580 : 370; },
+      state: { ratio: 1, eps: 0.2 },
+      controls: [
+        { type: 'slider', key: 'ratio', label: 'Ratio now / when sampled', min: 0, max: 2, step: 0.01, value: 1, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'eps', label: 'Clip ε', min: 0.05, max: 0.6, step: 0.05, value: 0.2, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, e = st.eps;
+        [1, -1].forEach(function (A, k) {
+          var box = narrow ? { x: 4, y: 28 + k * 290, w: s.w - 10, h: 212 } : { x: 6 + k * s.w / 2, y: 34, w: s.w / 2 - 14, h: s.h - 78 };
+          function clipped(r) { return Math.min(r * A, VZ.clamp(r, 1 - e, 1 + e) * A); }
+          VZ.text(ctx, A > 0 ? 'Better than expected: A = +1' : 'Worse than expected: A = −1', box.x + 52, box.y - 14, { size: 13, weight: 600, color: A > 0 ? C.green : C.rose });
+          var P = VZ.plot(ctx, box, { xmin: 0, xmax: 2, ymin: A > 0 ? 0 : -2, ymax: A > 0 ? 2 : 0, xlabel: 'probability ratio ρ', ylabel: 'objective', xticks: [0, 0.5, 1, 1.5, 2], yticks: A > 0 ? [0, 1, 2] : [-2, -1, 0] });
+          var x0 = P.X(1 - e), x1 = P.X(1 + e); VZ.rrect(ctx, x0, P.y, x1 - x0, P.h, 0, { fill: VZ.alpha(C.blue, 0.10) });
+          VZ.fn(ctx, P, function (r) { return r * A; }, { color: C.dim, dash: [5, 5], width: 1.5 });
+          VZ.fn(ctx, P, clipped, { color: C.blue, width: 3, n: 400 });
+          var y = clipped(st.ratio), flat = A > 0 ? st.ratio >= 1 + e : st.ratio <= 1 - e;
+          VZ.line(ctx, P.X(st.ratio), P.y, P.X(st.ratio), P.y + P.h, { color: C.amber, width: 1, dash: [3, 4] });
+          VZ.circle(ctx, P.X(st.ratio), P.Y(y), 6.5, { fill: C.amber });
+          var msg = flat ? 'Flat: no further push' : A > 0 ? 'Sloped: raise this token' : 'Sloped: lower this token';
+          VZ.text(ctx, msg + '   (L = ' + VZ.fmt(y, 2) + ')', box.x + 52, box.y + box.h + (narrow ? 14 : 18), { size: 12.5, color: flat ? C.dim : C.amber, weight: 600 });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: group-relative advantages */
+  (function () {
+    /* group "sampled": the six responses printed by the lesson notebook (reference model, prompt 5 2 8 2, seed 1) */
+    var G = { sampled: ['2259', '2258', '2051', '2256', '2258', '2358'], one: ['2255', '2558', '2258', '2285', '2559', '0258'], all: ['2258', '2258', '2258', '2258', '2258', '2258'] };
+    var truth = '2258';
+    function calc(key) {
+      var R = G[key].map(function (r) { var c = 0; for (var i = 0; i < 4; i++) if (r[i] === truth[i]) c++; return c / 4; });
+      var m = VZ.mean(R), sd = Math.sqrt(VZ.sum(R.map(function (v) { return (v - m) * (v - m); })) / (R.length - 1));
+      return { R: R, m: m, sd: sd, D: R.map(function (v) { return v - m; }), A: R.map(function (v) { return (v - m) / (sd + 1e-4); }) };
+    }
+    VZ.stage('#v-group', {
+      height: function (w) { return w < 620 ? 400 : 390; },
+      state: { step: 0, g: 'sampled' },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'One prompt, six sampled responses. Green digits are in the right place, rose digits are not.',
+          'Score each response: here, the fraction of digits in the right place.',
+          'The average reward of the group is the baseline: what this model typically earns on this prompt.',
+          'Subtract the average. Better than the group is positive, worse is negative, and the differences sum to zero.',
+          'Divide by the standard deviation of the group, so that easy and hard prompts push with similar strength.',
+          'Use the results as advantages: every token of a response is pushed up or down by its response’s number.'] },
+        { type: 'seg', key: 'g', label: 'Group', options: [['sampled', 'Sampled'], ['one', 'One right'], ['all', 'All right']] }
+      ],
+      draw: function (ctx, s, st) {
+        var c = calc(st.g), narrow = s.w < 620, k = VZ.prog(s.stepT, 0.5, 0.05), top = 72, rh = narrow ? 44 : 43, cell = narrow ? 20 : 26, x0 = narrow ? 8 : 24;
+        var xr = x0 + 4 * (cell + 3) + (narrow ? 12 : 30), wr = narrow ? 62 : s.w * 0.2, xa = xr + wr + (narrow ? 18 : 40), wa = s.w - xa - 12, mid = xa + wa / 2;
+        VZ.text(ctx, 'Prompt 5 2 8 2', x0, 18, { size: 13, weight: 600, color: C.blue });
+        VZ.text(ctx, 'response', x0, 48, { size: 12, color: C.dim });
+        if (st.step >= 1) VZ.text(ctx, 'reward', xr, 48, { size: 12, color: C.dim });
+        var title = ['', '', '', 'reward − mean', '(reward − mean) / std', 'advantage'][st.step];
+        if (st.step >= 3) VZ.text(ctx, narrow && st.step === 4 ? 'divided by std' : title, mid, 48, { size: 12, color: C.dim, align: 'center' });
+        G[st.g].forEach(function (r, i) {
+          var y = top + i * rh;
+          for (var d = 0; d < 4; d++) {
+            var ok = r[d] === truth[d], f = ok ? VZ.mix(C.panel, C.green, 0.75) : VZ.mix(C.panel, C.rose, 0.75);
+            VZ.rrect(ctx, x0 + d * (cell + 3), y, cell, cell + 4, 4, { fill: f }); VZ.text(ctx, r[d], x0 + d * (cell + 3) + cell / 2, y + cell / 2 + 2.5, { size: 13, mono: true, weight: 700, align: 'center', color: VZ.on(f) });
+          }
+          if (st.step >= 1) {
+            var a = st.step === 1 ? k : 1, bw = wr * c.R[i];
+            VZ.rrect(ctx, xr, y + 2, wr, cell, 4, { fill: C.panel }); VZ.rrect(ctx, xr, y + 2, Math.max(1, bw * a), cell, 4, { fill: C.amber });
+            VZ.text(ctx, VZ.fmt(c.R[i], 2), xr + (narrow ? 2 : 6), y + cell / 2 + 2.5, { size: narrow ? 11 : 12, mono: true, weight: 700, color: bw * a > 30 ? '#0E1320' : C.ink });
+          }
+          if (st.step >= 3) {
+            var v = st.step === 3 ? c.D[i] * k : st.step === 4 ? VZ.lerp(c.D[i], c.A[i], k) : c.A[i], full = 2.4, bl = VZ.clamp(Math.abs(v) / full, 0, 1) * (wa / 2 - 4), col = v >= 0 ? C.green : C.rose;
+            if (Math.abs(v) > 1e-6) VZ.rrect(ctx, v >= 0 ? mid : mid - bl, y + 2, bl, cell, 3, { fill: col });
+            var out = (v >= 0 ? '+' : '−') + VZ.fmt(Math.abs(v), 2) + (st.step === 5 && Math.abs(v) > 0.01 ? (v > 0 ? ' ↑' : ' ↓') : '');
+            VZ.text(ctx, out, v >= 0 ? mid - 6 : mid + 6, y + cell / 2 + 2.5, { size: 12, mono: true, weight: 700, color: Math.abs(v) < 0.005 ? C.dim : col, align: v >= 0 ? 'right' : 'left' });
+          }
+        });
+        var bot = top + 6 * rh - 8;
+        if (st.step >= 2) { var xm = xr + wr * c.m; VZ.line(ctx, xm, top - 4, xm, bot, { color: C.white, width: 2, dash: [4, 3], alpha: st.step === 2 ? k : 0.8 }); }
+        if (st.step >= 3) VZ.line(ctx, mid, top - 4, mid, bot, { color: C.axis, width: 1.5 });
+        var msg = '';
+        if (st.step >= 2) msg = 'mean = ' + VZ.fmt(c.m, 3); if (st.step >= 4) msg += '    std = ' + VZ.fmt(c.sd, 3);
+        if (st.step >= 3 && c.sd < 1e-9) msg = (narrow ? '' : msg + '    ') + 'std = 0: all equal, nothing to learn';
+        if (msg) VZ.text(ctx, msg, x0, s.h - 20, { size: 12.5, color: C.amber, mono: true, weight: 600 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: reward hacking, trained live */
+  (function () {
+    var N = 6, CHECK = 2, GOAL = 5, TMAX = 16, BATCH = 32, UPD = 160, sim;
+    /* state = cell + 6 * (checkpoint already visited); one logit per state for "go right" */
+    function episode(sim, loop, r) {
+      var c = 0, seen = 0, steps = [], path = [{ c: 0, r: 0 }], tot = 0;
+      for (var t = 0; t < TMAX; t++) {
+        var s = c + N * seen, p = VZ.sigmoid(sim.th[s]), a = r() < p ? 1 : 0, rew = 0;
+        c = VZ.clamp(c + (a ? 1 : -1), 0, N - 1);
+        if (c === CHECK && (loop || !seen)) { rew += 1; }
+        if (c === CHECK) seen = 1;
+        if (c === GOAL) rew += 3;
+        steps.push({ s: s, a: a, p: p, r: rew }); tot += rew; path.push({ c: c, r: tot }); if (c === GOAL) break;
+      }
+      return { steps: steps, path: path, tot: tot, goal: c === GOAL };
+    }
+    function reset(st) { sim = { th: VZ.range(2 * N).map(function () { return 0; }), r: VZ.rng(st.seed * 101 + 7), rew: [], goal: [], show: null, k: 0, acc: 0 }; update(st); sim.show = episode(sim, st.mode === 'loop', sim.r); }
+    function update(st) {
+      var eps = [], g = VZ.range(2 * N).map(function () { return 0; }), t;
+      for (var i = 0; i < BATCH; i++) eps.push(episode(sim, st.mode === 'loop', sim.r));
+      /* baseline: the batch average of the reward still to come, for each time step */
+      var togo = eps.map(function (e) { var o = [], acc = 0; for (var j = e.steps.length - 1; j >= 0; j--) { acc += e.steps[j].r; o[j] = acc; } return o; }), base = [];
+      for (t = 0; t < TMAX; t++) { var v = []; togo.forEach(function (o) { v.push(t < o.length ? o[t] : 0); }); base.push(VZ.mean(v)); }
+      eps.forEach(function (e, i) { e.steps.forEach(function (q, j) { g[q.s] += (togo[i][j] - base[j]) * (q.a - q.p) / BATCH; }); });
+      for (var s = 0; s < g.length; s++) sim.th[s] = VZ.clamp(sim.th[s] + 0.12 * g[s], -6, 6);
+      sim.rew.push(VZ.mean(eps.map(function (e) { return e.tot; }))); sim.goal.push(eps.filter(function (e) { return e.goal; }).length / BATCH);
+    }
+    VZ.stage('#v-hack', {
+      height: function (w) { return w < 620 ? 560 : 430; },
+      state: { mode: 'loop', seed: 1 }, animate: true,
+      controls: [
+        { type: 'seg', key: 'mode', label: 'Checkpoint pays', options: [['loop', 'Every visit'], ['once', 'Only once']] },
+        { type: 'button', label: 'Restart with a new seed', onClick: function (st, stage) { st.seed++; reset(st); stage.play(); } },
+        { type: 'button', label: 'Skip to the end', onClick: function (st) { while (sim.rew.length < UPD) update(st); sim.show = episode(sim, st.mode === 'loop', sim.r); sim.k = 0; } }
+      ],
+      init: reset,
+      onChange: function (k, v, st, stage) { reset(st); stage.play(); },
+      tick: function (s, st) {
+        sim.acc += s.dt; if (sim.acc > 0.09) { sim.acc = 0; if (sim.rew.length < UPD) update(st); }
+        sim.k += s.dt * 5; if (sim.k > sim.show.path.length + 3) { sim.show = episode(sim, st.mode === 'loop', sim.r); sim.k = 0; }
+      },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, cw = Math.min(110, (s.w - 28) / N), x0 = (s.w - cw * N) / 2, y0 = 54, h = 62;
+        VZ.text(ctx, 'Update ' + sim.rew.length + ' of ' + UPD, 14, 18, { size: 13, weight: 600 });
+        var i = Math.min(Math.floor(sim.k), sim.show.path.length - 1), nx = Math.min(i + 1, sim.show.path.length - 1), f = VZ.ease(sim.k - Math.floor(sim.k)); if (i === sim.show.path.length - 1) f = 0;
+        VZ.text(ctx, 'move ' + i + '   reward ' + sim.show.path[i].r, s.w - 14, 18, { size: 13, weight: 600, color: C.amber, align: 'right', mono: true });
+        for (var c = 0; c < N; c++) {
+          VZ.rrect(ctx, x0 + c * cw + 2, y0, cw - 4, h, 8, { fill: c === GOAL ? VZ.mix(C.panel, C.green, 0.4) : c === CHECK ? VZ.mix(C.panel, C.amber, 0.35) : C.panel });
+          var name = c === 0 ? 'start' : c === CHECK ? (narrow ? 'check' : 'checkpoint') : c === GOAL ? 'goal' : '';
+          if (name) VZ.text(ctx, name, x0 + c * cw + cw / 2, y0 + h + 13, { size: 11.5, color: C.dim, align: 'center' });
+          if (c === CHECK || c === GOAL) VZ.text(ctx, c === CHECK ? '+1' : '+3', x0 + c * cw + cw / 2, y0 - 11, { size: 12, color: c === CHECK ? C.amber : C.green, align: 'center', weight: 700 });
+        }
+        var px = VZ.lerp(sim.show.path[i].c, sim.show.path[nx].c, f);
+        VZ.circle(ctx, x0 + (px + 0.5) * cw, y0 + h / 2, 13, { fill: C.blue, stroke: C.white, width: 2 });
+        var ph = narrow ? 180 : s.h - 180, A = narrow ? { x: 4, y: 170, w: s.w - 10, h: ph } : { x: 6, y: 174, w: s.w / 2 - 14, h: ph }, B = narrow ? { x: 4, y: 376, w: s.w - 10, h: ph } : { x: s.w / 2 + 6, y: 174, w: s.w / 2 - 14, h: ph };
+        var xs = VZ.range(sim.rew.length);
+        VZ.text(ctx, 'Average reward', A.x + 52, A.y - 8, { size: 12.5, weight: 600, color: C.amber });
+        var P = VZ.plot(ctx, A, { xmin: 0, xmax: UPD, ymin: 0, ymax: 8.5, xlabel: 'update', ylabel: 'reward', yticks: [0, 2, 4, 6, 8] });
+        VZ.line(ctx, P.x, P.Y(4), P.x + P.w, P.Y(4), { color: C.green, dash: [5, 4], width: 1.5 });
+        VZ.text(ctx, 'best honest run: 4', P.x + P.w - 6, P.Y(4) - (st.mode === 'loop' ? -11 : 11), { size: 11.5, color: C.green, align: 'right' });
+        VZ.curve(ctx, P, xs, sim.rew, { color: C.amber });
+        VZ.text(ctx, 'Episodes that reach the goal', B.x + 52, B.y - 8, { size: 12.5, weight: 600, color: C.green });
+        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: UPD, ymin: 0, ymax: 1.05, xlabel: 'update', ylabel: 'share', yticks: [0, 0.5, 1] });
+        VZ.curve(ctx, Q, xs, sim.goal, { color: C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'In the policy gradient \\(\\mathbb{E}[R(y)\\, \\nabla \\log \\pi_\\theta(y)]\\), why can the reward come from a unit test that has no derivative?',
+      options: ['The derivative of the test is approximated by sampling', 'The reward does not depend on the weights for a given response, so only the log-probability is differentiated', 'The reward is always 0 or 1, and those have zero slope', 'A critic learns a smooth version of the test'],
+      answer: 1, why: 'Step 1 of the derivation: for a fixed response, \\(R(y)\\) is a constant with respect to \\(\\theta\\). It only weights the gradient of the log-probability.' },
+    { q: 'You subtract 100 from every reward in a REINFORCE run whose rewards lie between 0 and 1. What happens to the gradient estimates?',
+      options: ['Their average becomes strongly negative', 'Nothing changes at all', 'Their average is unchanged and their noise gets much worse', 'Their average is unchanged and their noise shrinks'],
+      answer: 2, why: 'Any constant baseline leaves the average unchanged. But a baseline far from the typical reward makes every weight large, so the spread grows. In the first figure the noise returns when the baseline moves away from the average reward in either direction.' },
+    { q: 'With clip \\(\\epsilon = 0.2\\), a token has advantage \\(+1\\) and its ratio has fallen to 0.6. What is the slope of the clipped objective there?',
+      options: ['Positive: the token is still pushed back up', 'Zero: the ratio is outside the range 0.8 to 1.2', 'Negative: the token keeps falling', 'Undefined at that point'],
+      answer: 0, why: '\\(\\rho A = 0.6\\) and the clamped version is 0.8, so the minimum picks 0.6, which still depends on \\(\\rho\\). The clip blocks extra progress in the rewarded direction only, never a correction.' },
+    { q: 'Four responses to one prompt earn rewards 1, 0, 0, 1. What are the group-relative advantages, using the population standard deviation (divide by 4)?',
+      options: ['1, 0, 0, 1', '0.5, −0.5, −0.5, 0.5', '2, −2, −2, 2', '1, −1, −1, 1'],
+      answer: 3, why: 'The mean is 0.5, so the differences are ±0.5. The population standard deviation is also 0.5. Dividing gives ±1.' },
+    { q: 'During training on a proxy reward, the proxy rises steadily. A hidden check of the real goal rises too, then turns down. What is the most likely reading?',
+      options: ['The learning rate is too low', 'The hidden check is too noisy to use', 'The policy first improved in ways that serve both, and is now earning reward in ways that serve only the proxy', 'The baseline has become biased'],
+      answer: 2, why: 'This is the usual shape of reward hacking, and the notebook’s sorting model shows it. The hidden metric tells you where to stop and that the reward needs repair.' }
+  ]);
+})();
+</script>
+</body>
+</html>

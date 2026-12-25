@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industry week 47 · Fine-tuning in production and data flywheels · Token by Token</title>
+<meta name="description" content="Decide between prompting, retrieval, fine-tuning and distillation; collect and label data from a product; route between models; and work out when tuning pays.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="i47">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Fine-tuning in production and data flywheels</h1>
+  <p class="lede">You know how to fine-tune a model. This week is about whether you should, where the data comes from, how a small model and a large one can share the work, and what it costs to own a model that nobody else maintains for you.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In weeks 28 to 32 you tuned classifiers, instruction followers and low-rank adapters, and distilled a large model into a small one. Those weeks asked “how?”. In a company the first question is “why?”, and the second is “who looks after it next year?”. Weeks 43 and 44 gave you what you need to answer: a test set you trust, and logs that show what users really send.</p>
+  <p>The running example is one job inside Harbor, the parcel company’s assistant. Every incoming message must be sorted into one of a few queues: lost parcel, refund, address change, complaint, other. The team calls it triage. A large hosted model does it well today with a good prompt. The bill is growing.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Decide whether a failing system needs a better prompt, retrieval, fine-tuning, distillation or none of them.</li>
+    <li>Collect training data from product logs with consent, and check the quality of labels from people, models and weak signals.</li>
+    <li>Split data by time and explain what a random split would hide.</li>
+    <li>Fit a learning curve and predict what more labels would buy.</li>
+    <li>Run a cascade of a small and a large model, and calibrate the confidence that drives it.</li>
+    <li>Compute the break-even point of a tuned or distilled model, including its upkeep.</li>
+  </ul>
+</section>
+
+<section id="decide">
+  <h2>What each tool fixes</h2>
+  <p>Four tools can improve an LLM system, and each fixes a different kind of failure. Choosing starts with reading failures. Take fifty wrong answers from your test set, and sort them by cause.</p>
+  <table>
+    <thead><tr><th>Tool</th><th>Fixes</th><th>Does not fix</th><th>Time to change it</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Prompting</strong> (week 36)</td><td>Unclear instructions, missing format rules, a few edge cases</td><td>Facts the model never saw; hundreds of subtle rules</td><td>Minutes</td></tr>
+      <tr><td><strong>Retrieval</strong> (week 38)</td><td>Missing, private or changing facts</td><td>Tone, format, judgment</td><td>Edit a document</td></tr>
+      <tr><td><strong>Fine-tuning</strong> (weeks 28 to 30)</td><td>Consistent behavior: a house style, a labeling scheme, a narrow skill shown by many examples</td><td>Facts that change; a task nobody can define</td><td>Days, for each change</td></tr>
+      <tr><td><strong>Distillation</strong> (week 32)</td><td>A system that is good but too slow or expensive</td><td>Quality: the student rarely beats its teacher by much</td><td>Days, for each change</td></tr>
+    </tbody>
+  </table>
+  <p>A useful short form: <strong>retrieval changes what the model knows, fine-tuning changes how it behaves, distillation changes what it costs.</strong> A common mistake is to tune a model on the company handbook so that it “knows” the rules. It will learn the style of the handbook, recall some facts and invent others, and it will be out of date at the next revision.</p>
+  <p>The last column matters more than it seems. Every step down the table makes the system slower to change. That is why you try them from top to bottom.</p>
+
+  <figure class="viz" id="v-decide">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Six questions before you tune anything.</strong> Answer with the Yes and No buttons. The board shows the path you took and stops at a recommendation with its reason. This is a rule of thumb drawn as a flow, not a law: real systems often combine two of the outcomes.</figcaption>
+  </figure>
+
+  <p>Walk through it for triage. There is a test set, the prompt has been worked on, no facts are missing, behavior is fine, and the volume is large and the bill too high. The path ends at distillation. Now change one answer: say the system lacks a test set. Everything stops at the first question, because without one you could not tell whether tuning helped.</p>
+  <h3>When not to</h3>
+  <p>Do not tune when the task definition still changes every week, when volume is low, when nobody will own the model after launch, or when a newer general model with the same prompt closes the gap. That last case is common. Always rerun your baseline with the current best general model on the day you decide, not with the one from last year.</p>
+</section>
+
+<section id="data">
+  <h2>Where the data comes from</h2>
+  <p>A <span class="term">data flywheel</span> is a loop: people use the product, their use produces examples, the examples improve the model, and the better product attracts more use. The word suggests that it spins on its own. It does not. Every turn needs decisions about permission, selection and quality.</p>
+  <h3>Permission first</h3>
+  <p>People who write to a support desk are not volunteering training data. Before you use logs, check what your terms and your privacy notice say, what your customers’ contracts say, and what the law requires where they live. Then apply three habits. Collect only from people who agreed, and make declining easy. Remove personal details before the text reaches a training set (you build a detector next week). Record where each example came from, so that when someone asks for deletion you can find their data and say which model versions used it.</p>
+  <h3>Choose what to label</h3>
+  <p>Labels cost money, so do not label at random only. Take a random sample for measuring, since only that tells you the true rate of each kind of message. For training, add cases that teach more: those where the current model is unsure, where two models disagree, and where users corrected the system.</p>
+  <h3>Three sources of labels</h3>
+  <ul>
+    <li><strong>People.</strong> The most trustworthy source, if they have a written guide with examples of hard cases. Have two people label the same sample and measure their agreement, corrected for chance (Cohen’s kappa, week 43). If experts agree on 85 percent, a model scored against one of them cannot be shown to be better than that.</li>
+    <li><strong>A model, checked by people.</strong> A large model proposes, a person confirms or corrects. It is several times faster, and it has a trap: people tend to accept a plausible suggestion. Mix in some cases without a suggestion, and some with a wrong one, to see how carefully they look.</li>
+    <li><strong>Weak signals.</strong> A <span class="term">weak signal</span> is behavior that hints at a label: the agent moved the ticket to another queue, the user rephrased the question, the draft was sent without edits. These are free and plentiful, and biased. A draft may be sent unedited because it was good or because it was Friday afternoon. Check a few hundred against human labels before you trust them.</li>
+  </ul>
+  <p>Watch for a loop that feeds itself. If the model decides which queue a message goes to, and you treat the final queue as the truth, then the model is graded partly by its own choices. Keep a small random share of traffic that people label without seeing the model’s answer. That share is your anchor.</p>
+</section>
+
+<section id="split">
+  <h2>Split by time</h2>
+  <p>In week 28 you shuffled the data and held out a random part. For product data this is usually too kind. The model will be used on <em>next</em> month’s messages, so the honest test is: train on the past, test on the future.</p>
+  <p>Random splits hide two things. The first is <strong>near-duplicates</strong>. One delayed ship produces three hundred messages in a day with almost the same wording. Under a random split, some land in training and their twins in the test set, and the model scores well by remembering. That is <span class="term">leakage</span>: information about the test answers reaching the training data. The second is <strong>drift</strong> (week 44): new products, new wordings, new reasons to complain. A random split mixes the future into the training set, so the test never meets anything new.</p>
+  <p>So cut at a date. Put everything before it into training and everything after into the test set. Keep whole conversations and whole incidents on one side of the cut. If customers write often, keep each customer on one side too. The number you get will be lower. It will also be the number you see after launch. The notebook builds a dataset where the random split claims a much better score than the future delivers.</p>
+</section>
+
+<section id="curve">
+  <h2>How many labels are enough?</h2>
+  <p>Someone will ask what another 5,000 labels would buy. You can answer with an experiment that costs nothing: train on parts of the data you already have, and look at the trend. The plot of accuracy against training size is a <span class="term">learning curve</span>. It often follows a simple shape:</p>
+  <div class="math-block">\[ \text{acc}(n) \;\approx\; a - b\,n^{-c} \]</div>
+  <p>Here \(a\) is the ceiling this kind of model approaches with unlimited data, \(b\) is how far below the ceiling it starts, and \(c\) is how fast it catches up. This is the same family of curve as the scaling laws of week 25. Fit the three numbers to the sizes you have, then read the curve at the size you are thinking of buying.</p>
+
+  <figure class="viz" id="v-curve">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A forecast from the labels you already have.</strong> A small classifier (nearest class average, 30 features) is really trained in the page at each size, and the dots show its accuracy averaged over 8 repeats. The amber curve is fitted only to the solid dots, the ones within your current budget. Turn on “Reveal” to see how the larger sizes really came out. Wrong labels lower the whole curve.</figcaption>
+  </figure>
+
+  <p>Start with 128 labels and read the predicted gain from doubling. Reveal the rest and judge the forecast: one doubling ahead it is usually within a point or two, and further out it can drift above the best score that is possible at all. Then drop to 32 labels and press “New data” a few times. A fit through three points swings widely. Trust a forecast for a step or two beyond your data, not more. Finally raise the share of wrong labels to 30 percent. The curve still climbs, but it takes far more labels to reach the same accuracy. Fixing labels and buying labels are two ways to spend the same money, and the curve lets you compare them.</p>
+  <p>If the curve is already flat at your size, more of the same data will not help. The remaining errors need something else: better features, a larger model, clearer label definitions or a different kind of example.</p>
+</section>
+
+<section id="continuous">
+  <h2>Training again and again, safely</h2>
+  <p>A tuned model starts aging on the day it is deployed. <span class="term">Continuous training</span> means retraining on a schedule or when monitoring shows drift, with the same automated steps every time: gather, filter, label, train, evaluate, compare, release. The step that makes it safe is the comparison, a <span class="term">regression gate</span>. The new model replaces the old one only if it passes conditions that were written down beforehand:</p>
+  <ul>
+    <li>It is at least as good overall, on a time-based test set, by a margin larger than the noise of the measurement.</li>
+    <li>It is not worse by more than an agreed amount on any important <span class="term">slice</span> (a subset such as one language, one queue or one customer).</li>
+    <li>It passes every must-not-fail case, including the security cases of week 45.</li>
+    <li>It meets the limits on latency and cost.</li>
+  </ul>
+<pre><code class="language-python">def gate(new, old, slices, min_gain=0.0, max_slice_drop=0.02):
+    reasons = []
+    if new["overall"] &lt; old["overall"] + min_gain:
+        reasons.append("no overall gain")
+    for s in slices:
+        if new[s] &lt; old[s] - max_slice_drop:
+            reasons.append(f"worse on {s}")
+    return (len(reasons) == 0), reasons</code></pre>
+  <p>The slices matter because averages hide trades. A model that gains two points on refunds, the largest queue, and loses fifteen on address changes looks better overall and is worse to live with. After the gate, release as in week 43: first in <strong>shadow</strong>, where the new model answers and nobody sees it, then to a small share of traffic, then to all. Keep the old version ready to switch back.</p>
+</section>
+
+<section id="cascade">
+  <h2>Let a small model go first</h2>
+  <p>Most triage messages are easy. “Where is my parcel, number 1182?” does not need the largest model. A <span class="term">router</span> looks at each request and picks a model before anything is generated. A <span class="term">cascade</span> asks the small model first and passes the request on, or <em>escalates</em> it, only when the small model’s confidence is below a threshold \(t\).</p>
+  <p>If the small model costs \(c_s\) per request, the large one \(c_\ell\), and a share \(e\) is escalated, the average cost is</p>
+  <div class="math-block">\[ \text{cost} \;=\; c_s + e\,c_\ell \]</div>
+  <p>because every request pays for the small model and the escalated ones pay for both. With example prices of 0.20 dollars per thousand requests for the small model, 4 dollars for the large one and 25 percent escalated, the cascade costs \(0.20 + 0.25 \times 4 = 1.20\) dollars per thousand. That is 70 percent less than sending everything to the large model.</p>
+  <p>All of it depends on the confidence score being honest. A score is <span class="term">calibrated</span> when it matches reality: among the answers given with confidence 0.9, nine in ten are right. Neural classifiers are often <span class="term">overconfident</span>, saying 0.99 where they are right nine times in ten. A model’s own statement “I am 95 percent sure” is a score too, and needs the same check.</p>
+
+  <figure class="viz" id="v-cascade">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A cascade, with honest and with boastful confidence.</strong> 4,000 simulated requests. The small model’s true chance of being right varies from request to request. On the left, the dot is your cascade and the line shows every threshold from 0 to 1. On the right, promised confidence is compared with actual accuracy; an honest score follows the diagonal. Prices are the example values from the text.</figcaption>
+  </figure>
+
+  <p>Set the threshold to 0.90 with honest scores: the answers kept by the small model average well above 0.90. Now raise the overconfidence. The dot slides down the line, fewer requests are escalated, and accuracy drops, although you did not touch the threshold. Notice what does <em>not</em> change: the line itself. Overconfidence of this kind keeps the requests in the same order, so every point is still reachable. The threshold no longer means what it says.</p>
+  <p>The usual repair is <span class="term">temperature scaling</span>: divide the model’s scores (its logits, week 13) by one number \(T\) before the softmax, and choose \(T\) on held-out labeled data so that the probabilities fit best. An overconfident model gets \(T &gt; 1\). The predicted class never changes, only the confidence. Then pick the threshold from measured cost and accuracy on that held-out data, and recheck it after every retraining.</p>
+</section>
+
+<section id="economics">
+  <h2>Distilling for cost, and what ownership costs</h2>
+  <p>A cascade still pays for the large model on hard cases. Distillation goes further: let the large model label a large pile of real, unlabeled messages, and train a small model on its answers (week 32). For a narrow task such as triage the student can come close, because it needs only a sliver of what the teacher can do. Check two things first. Does the teacher’s license or terms of service allow its outputs to be used for training another model? Many restrict it. And is the teacher right? A student copies mistakes faithfully, so filter the labels and check a sample by hand.</p>
+  <p>Now the money. Tuning has a one-off cost \(F\) (labels, training runs, engineering time, evaluation), a saving on every request, and an <strong>upkeep</strong> \(U\) per month: monitoring, fresh labels, retraining, hosting, and someone’s attention. With \(N\) requests per month, the number of months until it has paid for itself is</p>
+  <div class="math-block">\[ m \;=\; \frac{F}{N\,(c_{\text{before}} - c_{\text{after}}) - U} \]</div>
+  <p>Take example values: \(F = 12{,}000\) dollars, 500,000 requests a month, 0.004 dollars per request before and 0.0004 after, and 600 dollars of upkeep. The saving is \(500{,}000 \times 0.0036 = 1{,}800\) dollars a month, minus 600 leaves 1,200, and the project breaks even after 10 months.</p>
+
+  <figure class="viz" id="v-breakeven">
+    <div class="viz-stage"></div>
+    <figcaption><strong>When does owning a model pay?</strong> The rose line is the total spent if you keep the hosted large model. The green line starts at the one-off cost and grows with the small model’s price plus upkeep. They cross at the break-even month. All values are examples: put in your own. The last slider lowers the hosted price by a fixed percentage each year.</figcaption>
+  </figure>
+
+  <p>Reduce the volume to 100,000 requests a month: the upkeep eats the saving and the lines never meet. Go back to 500,000 and let the hosted price fall by 50 percent a year. The break-even moves out or disappears. That is a real risk of these projects. You are betting against the price of the alternative, so prefer projects that pay back within a few months.</p>
+  <p>Some reasons to own a model do not appear in the figure: data that may not leave your building, latency, or independence from a provider’s changes. They can justify a project that loses money on paper. Say so openly in the proposal, and do not dress them up as savings.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“We should fine-tune so that the model knows our documents.”</strong> That is what retrieval is for. Tuning teaches behavior reliably and facts unreliably, and it cannot show a source.</li>
+    <li><strong>“Usage gives us training data for free.”</strong> Usage gives you raw, biased, personal text. Permission, selection, labels and quality checks are the work.</li>
+    <li><strong>“The random split said 94 percent, so production will see 94.”</strong> Only if next month looks like a shuffled copy of last month. Split by time.</li>
+    <li><strong>“A confidence of 0.9 means 90 percent right.”</strong> Only for a calibrated model. Measure it on held-out data, after every retraining.</li>
+    <li><strong>“Calibration makes the small model better.”</strong> Temperature scaling changes no prediction. It makes thresholds mean what they say.</li>
+    <li><strong>“Once it is tuned, we are done.”</strong> The base model will be retired, the data will drift and the labeling guide will change. Budget for upkeep or do not start.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Knowing when a model does not know is still an open problem, above all for free-form text, where there is no single class probability to calibrate. Look at how papers on routing choose their baselines: a router should beat random mixing of the two models at the same cost, and many of the easy gains disappear under that test. Learning-curve forecasts are another small, honest research tool: they replace “more data would help” by a number that can turn out wrong.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The lasting asset is the data and the evaluation, not the weights. Weights are replaced with every new base model. A clean labeled set, a written guide, a time-based test and an automatic gate let you move to the next base model in days. If you can do only one thing this quarter, build those, and keep using the prompt.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Read the failures first: retrieval changes what a model knows, tuning how it behaves, distillation what it costs.</li>
+    <li>A flywheel needs permission, careful selection and checked labels, plus a random anchor sample the model has not touched.</li>
+    <li>Train on the past and test on the future, with whole incidents on one side of the cut.</li>
+    <li>A fitted learning curve turns “more labels would help” into a forecast you can check.</li>
+    <li>Cascades save money when confidence is calibrated and the threshold is chosen from measurements.</li>
+    <li>Break-even depends on volume, upkeep and the falling price of the alternative.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ------------------------------------------------ figure 1: decision walk */
+  (function () {
+    var Q = [
+      { s: 'A test set exists', q: 'Do you have a test set that shows which cases fail?', no: 'eval', yes: 1 },
+      { s: 'Prompt was worked on', q: 'Have you tried a clear prompt with examples, on a current strong model?', no: 'prompt', yes: 2 },
+      { s: 'Facts are missing', q: 'Does it fail because it lacks facts that are private or change?', yes: 'rag', no: 3 },
+      { s: 'Behavior is off', q: 'Is its behavior wrong in a consistent way: labels, style, format?', yes: 4, no: 5 },
+      { s: 'Examples available', q: 'Can you get at least a few hundred checked examples, and an owner?', yes: 'tune', no: 'collect' },
+      { s: 'Too costly or slow', q: 'Is quality fine, but cost or delay too high at large, steady volume?', yes: 'distill', no: 'stay' }];
+    var R = {
+      eval: ['Build a test set first', 'Without one you cannot see whether any change helped. Fifty real cases with correct answers are a good start.', C.amber],
+      prompt: ['Improve the prompt', 'It is the cheapest change and the quickest to undo. It also gives you the baseline that tuning would have to beat.', C.blue],
+      rag: ['Use retrieval', 'Facts belong in documents that can be corrected in a minute and cited. Tuning stores them unreliably.', C.teal],
+      tune: ['Fine-tune', 'A steady behavior shown by many examples is what tuning teaches well. Start with a low-rank adapter on a small model.', C.green],
+      collect: ['Collect data, keep the prompt', 'Too few examples teach the quirks of those few. Log, ask permission, label, and come back.', C.amber],
+      distill: ['Distill, or build a cascade', 'The large model already shows the right behavior. Let it teach a small one, and compute the break-even point first.', C.violet],
+      stay: ['Leave it as it is', 'Nothing here is fixed by training. Look again at the task definition, or spend the effort elsewhere.', C.dim]
+    };
+    function answer(st, yes) { if (typeof st.at !== 'number') return; st.path.push([st.at, yes]); st.at = Q[st.at][yes ? 'yes' : 'no']; }
+    VZ.stage('#v-decide', {
+      height: function (w) { return w < 620 ? 470 : 400; },
+      state: { at: 0, path: [] },
+      controls: [
+        { type: 'button', label: 'Yes', primary: true, onClick: function (st) { answer(st, true); } },
+        { type: 'button', label: 'No', onClick: function (st) { answer(st, false); } },
+        { type: 'button', label: 'Undo', onClick: function (st) { var p = st.path.pop(); if (p) st.at = p[0]; } },
+        { type: 'button', label: 'Start over', onClick: function (st) { st.path = []; st.at = 0; } }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, lw = narrow ? s.w - 24 : Math.min(290, s.w * 0.38), rh = narrow ? 29 : 52, x = 12, y0 = 14, ans = {};
+        st.path.forEach(function (p) { ans[p[0]] = p[1]; });
+        Q.forEach(function (q, i) {
+          var y = y0 + i * rh, h = rh - (narrow ? 5 : 10), seen = i in ans, now = st.at === i, col = now ? C.amber : seen ? C.ink : C.faint;
+          if (i && !narrow) VZ.line(ctx, x + 18, y - 10, x + 18, y, { color: C.axis });
+          VZ.rrect(ctx, x, y, lw, h, 7, { fill: now || seen ? C.panel : C.bg, stroke: now ? C.amber : C.grid, width: now ? 2 : 1 });
+          VZ.text(ctx, (i + 1) + '.  ' + q.s, x + 12, y + h / 2, { size: narrow ? 12 : 13, color: col, weight: now ? 700 : 500 });
+          if (seen) VZ.text(ctx, ans[i] ? 'yes' : 'no', x + lw - 12, y + h / 2, { size: 13, weight: 700, color: ans[i] ? C.green : C.rose, align: 'right' });
+          else if (!now) VZ.text(ctx, 'not asked', x + lw - 12, y + h / 2, { size: 11, color: C.faint, align: 'right' });
+        });
+        var bx = narrow ? 12 : lw + 40, by = narrow ? y0 + 6 * rh + 10 : 14, bw = s.w - bx - 12, bh = narrow ? s.h - by - 12 : 6 * rh - 10;
+        var isQ = typeof st.at === 'number', r = isQ ? null : R[st.at];
+        VZ.rrect(ctx, bx, by, bw, bh, 10, { fill: C.panel, stroke: isQ ? C.amber : r[2], width: 2 });
+        var tw = bw - 36, ty = by + (narrow ? 18 : 34);
+        VZ.text(ctx, isQ ? 'Question ' + (st.at + 1) : 'Recommendation', bx + 18, ty, { size: 12, color: C.dim, weight: 600 });
+        ty += 18;
+        if (isQ) { ty += VZ.wrap(ctx, Q[st.at].q, bx + 18, ty, tw, { size: narrow ? 16 : 20, weight: 700 }); VZ.wrap(ctx, 'Answer with the buttons below the board.', bx + 18, ty + 12, tw, { size: 13, color: C.dim }); }
+        else {
+          ty += VZ.wrap(ctx, r[0], bx + 18, ty, tw, { size: narrow ? 18 : 22, weight: 700, color: r[2] });
+          ty += VZ.wrap(ctx, r[1], bx + 18, ty + 8, tw, { size: 13.5 }) + 8;
+          VZ.wrap(ctx, 'Because: ' + st.path.map(function (p) { return Q[p[0]].s.toLowerCase() + ', ' + (p[1] ? 'yes' : 'no'); }).slice(-2).join('; ') + '.', bx + 18, ty + 10, tw, { size: 12, color: C.dim });
+        }
+      }
+    });
+  })();
+
+  function Phi(z) { var x = Math.abs(z) / Math.SQRT2, t = 1 / (1 + 0.3275911 * x), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return z >= 0 ? 0.5 * (1 + y) : 0.5 * (1 - y); }
+
+  /* ------------------------------------------------ figure 2: learning curve of a real tiny learner */
+  (function () {
+    var SIZES = [8, 16, 32, 64, 128, 256, 512, 1024], D = 30, REP = 8, SEP = 1.0, acc = [], fit = null;
+    /* Two classes, y = +1 or -1, x = y * mu + noise in D dimensions, |mu| = SEP. The learner is the class average: w = mean(y * x).
+       Its true accuracy is known exactly: Phi(w . mu / |w|), because the noise has spread 1 in every direction. */
+    function train(st) {
+      var r = VZ.rng(st.seed * 101 + 7), sum = SIZES.map(function () { return 0; });
+      for (var q = 0; q < REP; q++) {
+        var w = [], d, n = 0; for (d = 0; d < D; d++) w.push(0);
+        SIZES.forEach(function (S, si) {
+          for (; n < S; n++) { var flip = r() < st.noise ? -1 : 1; for (d = 0; d < D; d++) w[d] += flip * (r.normal() + (d === 0 ? SEP : 0)); }
+          sum[si] += Phi(w[0] * SEP / VZ.norm(w));
+        });
+      }
+      acc = sum.map(function (v) { return v / REP; });
+    }
+    /* least squares for acc = a - b n^-c: for each c the best a and b have a closed form */
+    function refit(st) {
+      var m = st.have + 1, best = null;
+      for (var c = 0.1; c <= 2.001; c += 0.02) {
+        var xs = SIZES.slice(0, m).map(function (n) { return Math.pow(n, -c); }), ys = acc.slice(0, m), mx = VZ.mean(xs), my = VZ.mean(ys), sxy = 0, sxx = 0, e = 0;
+        xs.forEach(function (x, i) { sxy += (x - mx) * (ys[i] - my); sxx += (x - mx) * (x - mx); });
+        var b = -sxy / sxx, a = my + b * mx; if (a > 1) { a = 1; var num = 0, den = 0; xs.forEach(function (x, i) { num += x * (1 - ys[i]); den += x * x; }); b = num / den; }
+        xs.forEach(function (x, i) { var q = a - b * x - ys[i]; e += q * q; });
+        if (!best || e < best.e) best = { a: a, b: b, c: c, e: e };
+      }
+      fit = best;
+    }
+    VZ.stage('#v-curve', {
+      height: function (w) { return w < 620 ? 460 : 420; },
+      state: { seed: 1 },
+      controls: [
+        { type: 'slider', key: 'have', label: 'Labels you have', min: 2, max: 6, step: 1, value: 4, fmt: function (v) { return String(SIZES[Math.round(v)]); } },
+        { type: 'slider', key: 'noise', label: 'Wrong labels', min: 0, max: 0.4, step: 0.05, value: 0, fmt: function (v) { return Math.round(v * 100) + '%'; } },
+        { type: 'toggle', key: 'show', label: 'Reveal larger sizes' },
+        { type: 'button', label: 'New data', onClick: function (st) { st.seed++; train(st); refit(st); } }
+      ],
+      init: function (st) { train(st); refit(st); },
+      onChange: function (key, v, st) { st.have = Math.round(st.have); if (key === 'noise') train(st); if (key !== 'show') refit(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, lg = function (n) { return Math.log2(n); }, m = st.have, f = function (n) { return fit.a - fit.b * Math.pow(n, -fit.c); };
+        var P = VZ.plot(ctx, { x: 0, y: 30, w: s.w - 6, h: s.h - (narrow ? 146 : 116) }, { xmin: 2.7, xmax: 10.3, ymin: 0.5, ymax: 1, xticks: (narrow ? [3, 5, 7, 9] : [3, 4, 5, 6, 7, 8, 9, 10]), xfmt: function (v) { return String(Math.pow(2, v)); }, yfmt: function (v) { return Math.round(v * 100) + '%'; }, xlabel: 'labeled examples (each step doubles)', ylabel: 'accuracy' });
+        VZ.legend(ctx, [{ label: 'measured', color: C.green }, { label: 'fitted', color: C.amber }], 14, 16);
+        var top = Phi(SEP); VZ.line(ctx, P.x, P.Y(top), P.x + P.w, P.Y(top), { color: C.faint, dash: [3, 4] }); VZ.text(ctx, 'best possible ' + (top * 100).toFixed(1) + '%', P.x + 8, P.Y(top) - 10, { size: 11.5, color: C.dim });
+        VZ.rrect(ctx, P.x, P.y, P.X(lg(SIZES[m])) - P.x, P.h, 0, { fill: VZ.alpha(C.blue, 0.08) });
+        var a = VZ.linspace(2.8, lg(SIZES[m]), 60), b = VZ.linspace(lg(SIZES[m]), 10.2, 60), g = function (x) { return f(Math.pow(2, x)); };
+        VZ.curve(ctx, P, a, a.map(g), { color: C.amber }); VZ.curve(ctx, P, b, b.map(g), { color: C.amber, dash: [6, 5] });
+        SIZES.forEach(function (n, i) { if (i <= m) VZ.circle(ctx, P.X(lg(n)), P.Y(acc[i]), 5, { fill: C.green }); else if (st.show) VZ.circle(ctx, P.X(lg(n)), P.Y(acc[i]), 5, { stroke: C.green, width: 2, fill: C.bg }); });
+        var n0 = SIZES[m], n1 = SIZES[m + 1], y = s.h - (narrow ? 96 : 66), sz = narrow ? 12.5 : 13.5;
+        VZ.text(ctx, 'Fit: acc(n) = ' + fit.a.toFixed(3) + ' − ' + fit.b.toFixed(2) + ' · n^−' + fit.c.toFixed(2), 14, y, { size: sz, color: C.amber, mono: true });
+        VZ.wrap(ctx, 'Going from ' + n0 + ' to ' + n1 + ' labels: predicted ' + (acc[m] * 100).toFixed(1) + '% → ' + (f(n1) * 100).toFixed(1) + '%' + (st.show ? ', measured ' + (acc[m + 1] * 100).toFixed(1) + '%.' : '. Reveal to check.'), 14, y + 16, s.w - 28, { size: sz });
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure 3: cascade */
+  (function () {
+    var N = 4000, CS = 0.2, CL = 4, req = [], line = [], cur = null, rel = [];
+    (function () {
+      var r = VZ.rng(4);
+      for (var i = 0; i < N; i++) {
+        var z = 2.2 + 1.9 * r.normal(), p = VZ.sigmoid(z), pl = 0.90 + 0.08 * p;   /* the large model is a little weaker on the same hard cases */
+        req.push({ z: z, p: p, ok: r() < p ? 1 : 0, big: r() < pl ? 1 : 0 });
+      }
+    })();
+    function at(t, over) {
+      var esc = 0, good = 0, keptOk = 0, conf = 0;
+      req.forEach(function (q) { var c = VZ.sigmoid(q.z * over); if (c < t) { esc++; good += q.big; } else { good += q.ok; keptOk += q.ok; conf += c; } });
+      var k = N - esc; return { e: esc / N, acc: good / N, cost: CS + esc / N * CL, kept: k ? keptOk / k : null, conf: k ? conf / k : null };
+    }
+    function calc(st) {
+      cur = at(st.t, st.over); rel = [];
+      for (var b = 0; b < 10; b++) rel.push({ n: 0, c: 0, a: 0 });
+      req.forEach(function (q) { var c = VZ.sigmoid(q.z * st.over), b = Math.min(9, Math.floor(c * 10)); rel[b].n++; rel[b].c += c; rel[b].a += q.ok; });
+    }
+    for (var i = 0; i <= 60; i++) line.push(at(i === 60 ? 1.01 : i / 60, 1));
+    VZ.stage('#v-cascade', {
+      height: function (w) { return w < 620 ? 640 : 420; },
+      controls: [
+        { type: 'slider', key: 't', label: 'Escalate below confidence', min: 0, max: 1, step: 0.01, value: 0.9, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'over', label: 'Overconfidence', min: 1, max: 4, step: 0.1, value: 1, fmt: function (v) { return v === 1 ? 'none' : '× ' + v.toFixed(1); } }
+      ],
+      init: calc, onChange: function (k, v, st) { calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, ph = narrow ? 230 : s.h - 130, L = { x: 0, y: 32, w: narrow ? s.w - 4 : s.w * 0.52, h: ph }, R = narrow ? { x: 0, y: 32 + ph + 34, w: s.w - 4, h: ph } : { x: s.w * 0.52 + 8, y: 32, w: s.w * 0.48 - 14, h: ph };
+        VZ.text(ctx, 'Cost and accuracy', L.x + 40, 16, { size: 13, weight: 600 }); VZ.text(ctx, 'Is the confidence honest?', R.x + 40, R.y - 16, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, L, { xmin: 0, xmax: 4.5, ymin: 0.75, ymax: 1, xlabel: 'dollars per 1,000 requests', yticks: [0.75, 0.8, 0.85, 0.9, 0.95, 1], yfmt: function (v) { return Math.round(v * 100) + '%'; } });
+        VZ.curve(ctx, P, line.map(function (v) { return v.cost; }), line.map(function (v) { return v.acc; }), { color: C.blue });
+        VZ.circle(ctx, P.X(line[0].cost), P.Y(line[0].acc), 4, { fill: C.blue }); VZ.text(ctx, 'small only', P.X(line[0].cost) + 9, P.Y(line[0].acc) + 6, { size: 11.5, color: C.dim });
+        var big = VZ.mean(req.map(function (q) { return q.big; })); VZ.circle(ctx, P.X(CL), P.Y(big), 5, { fill: C.violet }); VZ.text(ctx, 'large only', P.X(CL), P.Y(big) + 16, { size: 11.5, color: C.dim, align: 'center' });
+        VZ.circle(ctx, P.X(cur.cost), P.Y(cur.acc), 7, { fill: C.amber, stroke: C.bg });
+        var Q = VZ.plot(ctx, R, { xmin: 0, xmax: 1, ymin: 0, ymax: 1, xticks: [0, 0.25, 0.5, 0.75, 1], yticks: [0, 0.25, 0.5, 0.75, 1], xlabel: 'confidence it reports', yfmt: function (v) { return Math.round(v * 100) + '%'; } });
+        VZ.line(ctx, Q.X(0), Q.Y(0), Q.X(1), Q.Y(1), { color: C.faint, dash: [4, 4] });
+        VZ.line(ctx, Q.X(st.t), Q.y, Q.X(st.t), Q.y + Q.h, { color: C.amber, dash: [5, 4] });
+        rel.forEach(function (b) { if (b.n > 15) { var c = b.c / b.n, a = b.a / b.n; VZ.line(ctx, Q.X(c), Q.Y(c), Q.X(c), Q.Y(a), { color: C.rose, width: 1.5 }); VZ.circle(ctx, Q.X(c), Q.Y(a), 3 + 7 * Math.sqrt(b.n / N), { fill: C.green }); } });
+        VZ.text(ctx, 'share really correct', Q.x + 8, Q.y + 12, { size: 11.5, color: C.dim });
+        var y = s.h - (narrow ? 72 : 62), sz = narrow ? 12 : 13.5;
+        VZ.text(ctx, 'Escalated ' + (cur.e * 100).toFixed(0) + '%', 14, y, { size: sz, weight: 600, color: C.amber });
+        VZ.text(ctx, '$' + CS.toFixed(2) + ' + ' + cur.e.toFixed(2) + ' × $' + CL + ' = $' + cur.cost.toFixed(2), narrow ? 108 : 150, y, { size: sz, mono: true });
+        VZ.text(ctx, 'Accuracy ' + (cur.acc * 100).toFixed(1) + '%  (large model alone: ' + (big * 100).toFixed(1) + '%)', 14, y + 21, { size: sz, weight: 600, color: C.green });
+        VZ.text(ctx, cur.kept == null ? 'The small model keeps nothing.' : 'Kept answers: promised ' + (cur.conf * 100).toFixed(1) + '%, really ' + (cur.kept * 100).toFixed(1) + '% right', 14, y + 42, { size: sz, color: cur.kept != null && cur.conf - cur.kept > 0.02 ? C.rose : C.dim });
+      }
+    });
+  })();
+
+  /* ------------------------------------------------ figure 4: break-even */
+  (function () {
+    var M = 36, us = function (v) { return '$' + Math.round(v).toLocaleString('en-US'); };
+    VZ.stage('#v-breakeven', {
+      height: function (w) { return w < 620 ? 450 : 420; },
+      controls: [
+        { type: 'slider', key: 'F', label: 'One-off cost', min: 1000, max: 60000, step: 1000, value: 12000, fmt: us },
+        { type: 'slider', key: 'N', label: 'Requests per month', min: 50000, max: 2000000, step: 50000, value: 500000, fmt: function (v) { return Math.round(v / 1000) + 'k'; } },
+        { type: 'slider', key: 'cb', label: 'Hosted, per 1,000', min: 0.5, max: 10, step: 0.1, value: 4, fmt: function (v) { return '$' + v.toFixed(2); } },
+        { type: 'slider', key: 'ca', label: 'Own model, per 1,000', min: 0.1, max: 4, step: 0.1, value: 0.4, fmt: function (v) { return '$' + v.toFixed(2); } },
+        { type: 'slider', key: 'U', label: 'Upkeep per month', min: 0, max: 5000, step: 100, value: 600, fmt: us },
+        { type: 'slider', key: 'drop', label: 'Hosted price falls per year', min: 0, max: 0.8, step: 0.05, value: 0, fmt: function (v) { return Math.round(v * 100) + '%'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var A = [0], B = [st.F], be = null, k = st.N / 1000, narrow = s.w < 620;
+        for (var m = 1; m <= M; m++) {
+          A.push(A[m - 1] + k * st.cb * Math.pow(1 - st.drop, (m - 1) / 12)); B.push(B[m - 1] + k * st.ca + st.U);
+          if (be == null && B[m] <= A[m]) { var d0 = B[m - 1] - A[m - 1], d1 = B[m] - A[m]; be = m - 1 + (d0 === d1 ? 1 : d0 / (d0 - d1)); }
+        }
+        var top = Math.max(A[M], B[M]) * 1.05, xs = VZ.range(M + 1);
+        VZ.legend(ctx, [{ label: 'hosted large model', color: C.rose }, { label: 'own small model', color: C.green }], 14, 16);
+        var P = VZ.plot(ctx, { x: 0, y: 30, w: s.w - 6, h: s.h - (narrow ? 142 : 110) }, { xmin: 0, xmax: M, ymin: 0, ymax: top, xticks: [0, 6, 12, 18, 24, 30, 36], xlabel: 'months', yfmt: function (v) { return v >= 1000 ? Math.round(v / 1000) + 'k' : String(v); } });
+        VZ.curve(ctx, P, xs, A, { color: C.rose }); VZ.curve(ctx, P, xs, B, { color: C.green });
+        if (be != null) { var i = Math.min(M - 1, Math.floor(be)), yb = VZ.lerp(A[i], A[i + 1], be - i); VZ.line(ctx, P.X(be), P.Y(yb), P.X(be), P.y + P.h, { color: C.amber, dash: [5, 4] }); VZ.circle(ctx, P.X(be), P.Y(yb), 6, { fill: C.amber }); }
+        var net = k * (st.cb - st.ca) - st.U, y = s.h - (narrow ? 100 : 67), sz = narrow ? 12.5 : 14;
+        y += VZ.wrap(ctx, 'First month: ' + us(k * (st.cb - st.ca)) + ' saved − ' + us(st.U) + ' upkeep = ' + (net < 0 ? '−' : '') + us(Math.abs(net)), 14, y, s.w - 28, { size: sz });
+        VZ.wrap(ctx, be != null ? 'Break-even after ' + be.toFixed(1) + ' months. After three years: ' + (A[M] >= B[M] ? us(A[M] - B[M]) + ' ahead.' : us(B[M] - A[M]) + ' behind.') : 'No break-even within three years: ' + us(B[M] - A[M]) + ' behind.', 14, y + 5, s.w - 28, { size: sz, weight: 700, color: be != null && A[M] >= B[M] ? C.amber : C.rose });
+      }
+    });
+  })();
+
+  TBT.quiz('#quiz', [
+    { q: 'Harbor gives wrong delivery fees after every price change. The team proposes to fine-tune on the new price list each month. What do you recommend?',
+      options: ['Fine-tune weekly, so that it is fresher', 'Put the price list where retrieval or a tool can read it', 'Distill a smaller model on the price list', 'Raise the temperature so that it explores more answers'],
+      answer: 1, why: 'The failure is a missing, changing fact. Retrieval changes what the model knows, can be corrected in a minute and can show its source. See “What each tool fixes”.' },
+    { q: 'With a random split a classifier scores 93%. Trained on January to April and tested on May, it scores 81%. Which statement is best supported?',
+      options: ['The time split is wrong, because it uses less varied data', 'The model needs a higher learning rate', 'The average of the two, 87%, is what production will see', 'The random split was inflated by near-duplicates and by mixing the future into training; expect something near 81%'],
+      answer: 3, why: 'Production always means training on the past and predicting the future, which is what the time split measures. See “Split by time”.' },
+    { q: 'A cascade’s small model costs 0.50 dollars per 1,000 requests and the large one 5 dollars. 40% of requests are escalated. What does the cascade cost per 1,000?',
+      options: ['2.50 dollars', '2.30 dollars', '5.50 dollars', '2.00 dollars'],
+      answer: 0, why: 'Every request pays for the small model and 40% also pay for the large one: \\(0.50 + 0.4 \\times 5 = 2.50\\). See “Let a small model go first”.' },
+    { q: 'You apply temperature scaling with \\(T = 2\\) to an overconfident classifier and keep the same escalation threshold of 0.9. What changes?',
+      options: ['Its accuracy on its own predictions rises', 'Nothing, since the predicted classes are the same', 'Its confidences fall, so more requests are escalated', 'Its confidences rise, so fewer requests are escalated'],
+      answer: 2, why: 'Dividing logits by 2 flattens the probabilities, so fewer answers clear 0.9. The predicted classes, and so its own accuracy, do not change. See “Let a small model go first”.' },
+    { q: 'Tuning costs 9,000 dollars once. It saves 0.002 dollars per request on 400,000 requests a month, and upkeep is 500 dollars a month. When does it break even?',
+      options: ['After about 11 months', 'After 30 months', 'After 18 months', 'Never'],
+      answer: 1, why: 'The saving is \\(400{,}000 \\times 0.002 = 800\\) dollars, minus 500 of upkeep leaves 300 a month, and \\(9{,}000 / 300 = 30\\). Forgetting the upkeep gives 11. See “Distilling for cost, and what ownership costs”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

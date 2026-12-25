@@ -1,0 +1,43 @@
+(window.GLOSSARY = window.GLOSSARY || []).push(
+  /* week 9 */
+  { term: 'Hidden layer', def: 'A row of neurons between the input and the output of a network; its outputs are used inside the network and are not the final answer.', week: 'w09' },
+  { term: 'Multilayer perceptron (MLP)', def: 'A network made of layers in which every unit is connected to every unit of the next layer, with a nonlinear function between layers.', week: 'w09' },
+  { term: 'Activation function', def: 'A function that is not a straight line, applied to each number between layers so that stacked layers can do more than a single one.', week: 'w09' },
+  { term: 'ReLU', def: 'An activation function that keeps positive numbers and replaces negative ones by zero.', week: 'w09' },
+  { term: 'GELU', def: 'A smooth relative of ReLU, common in transformers, that multiplies its input by the share of a bell curve lying to the left of it.', week: 'w09' },
+  { term: 'Universal approximation', def: 'The result that a network with one hidden layer and enough units can come as close as you like to any continuous function on a bounded range.', week: 'w09' },
+  { term: 'Capacity', def: 'How wide a range of functions a model is able to represent; more units and layers usually mean more capacity.', week: 'w09' },
+  { term: 'Overfitting', def: 'When a model fits accidental details of its training data and so does worse on new data.', week: 'w09' },
+  { term: 'Validation set', def: 'Data kept out of the gradient updates and used to measure how well a model does on examples it was not trained on.', week: 'w09' },
+  { term: 'Early stopping', def: 'Keeping the version of a model from the moment its validation loss was lowest, and not the one from the end of training.', week: 'w09' },
+  /* week 10 */
+  { term: 'Tensor', def: 'A multi-dimensional array of numbers in PyTorch that can live on a graphics processor and can record how it was computed.', week: 'w10' },
+  { term: 'Dtype', def: 'The kind of number an array holds, such as 32-bit floating point or 64-bit integer.', week: 'w10' },
+  { term: 'Device', def: 'The place where a tensor is stored and computed on, such as the CPU or a GPU.', week: 'w10' },
+  { term: 'Autograd', def: 'The part of PyTorch that records operations on tensors and then computes gradients by going backwards through the record.', week: 'w10' },
+  { term: 'nn.Module', def: 'The PyTorch class that all models and layers are built from; it keeps track of the parameters and defines how the output is computed.', week: 'w10' },
+  { term: 'Optimizer', def: 'The object that changes the parameters of a model, using their gradients and a rule such as SGD or Adam.', week: 'w10' },
+  { term: 'Epoch', def: 'One complete pass over the training data.', week: 'w10' },
+  { term: 'DataLoader', def: 'The PyTorch tool that takes examples from a data set, shuffles them if asked, and hands them out in batches.', week: 'w10' },
+  { term: 'State dict', def: 'A dictionary from parameter names to their values, used to save a model to a file and load it again.', week: 'w10' },
+  /* week 11 */
+  { term: 'Vanishing and exploding gradients', def: 'The tendency of gradients in deep networks to shrink towards zero or grow without limit as they are multiplied layer after layer.', week: 'w11' },
+  { term: 'Xavier initialization', def: 'Random starting weights scaled by the number of inputs and outputs of a layer, so that signals keep their size with tanh-like activations.', week: 'w11' },
+  { term: 'Kaiming initialization', def: 'Random starting weights with variance 2 divided by the number of inputs, which makes up for the half of the signal that ReLU removes.', week: 'w11' },
+  { term: 'Batch normalization', def: 'Rescaling each feature to mean 0 and spread 1 using the examples in the current batch, or stored averages when the model is evaluated.', week: 'w11' },
+  { term: 'Layer normalization', def: 'Rescaling the features of one example to mean 0 and spread 1, without looking at any other example.', week: 'w11' },
+  { term: 'Residual connection', def: 'A shortcut that adds the input of a block to its output, so that signals and gradients can pass through unchanged.', week: 'w11' },
+  { term: 'Dropout', def: 'Setting a random share of activations to zero during training so that a network does not depend on any single unit.', week: 'w11' },
+  { term: 'Weight decay', def: 'Pulling every weight slightly towards zero at each training step to discourage needlessly large weights.', week: 'w11' },
+  { term: 'Learning-rate schedule', def: 'A plan for changing the step size during training, often a short warmup followed by a slow decrease.', week: 'w11' },
+  { term: 'Gradient clipping', def: 'Shrinking the gradient of the whole model to a maximum length when it is too long, without changing its direction.', week: 'w11' },
+  /* week 12 */
+  { term: 'Language model', def: 'A model that takes the text so far and gives every possible next token a probability.', week: 'w12' },
+  { term: 'N-gram', def: 'A run of n neighboring tokens; a bigram has two and a trigram three.', week: 'w12' },
+  { term: 'Corpus', def: 'A body of text used as data.', week: 'w12' },
+  { term: 'Sampling', def: 'Choosing the next token at random according to the probabilities that the model gives.', week: 'w12' },
+  { term: 'Autoregressive generation', def: 'Producing text one token at a time, feeding each new token back in as input for the next prediction.', week: 'w12' },
+  { term: 'Negative log-likelihood', def: 'The average surprise of a model at the tokens that really occurred; lower means a better fit.', week: 'w12' },
+  { term: 'Perplexity', def: 'The exponential of the average surprise, which can be read as the number of equally likely choices the model is torn between.', week: 'w12' },
+  { term: 'Add-k smoothing', def: 'Adding a small number k to every count so that pairs that never occurred still get a probability above zero.', week: 'w12' }
+);

@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 35 · Long context and alternative architectures · Token by Token</title>
+<meta name="description" content="Why attention gets expensive as texts grow, how sliding windows, sparse patterns and linear attention reduce the cost, what a long context window does not buy, and how state-space and diffusion language models work.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w35">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Long context and alternative architectures</h1>
+  <p class="lede">Attention compares every token with every other, and that bill grows with the square of the text. This week you work out the bill, study the ways to make it smaller, and meet two families of models that follow a different plan from the start.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 17 a short remark said that the table of attention scores has \(n^2\) entries and that this would come back. In week 34 it came back as memory: a cache that grows with every token, and a score table that FlashAttention avoids writing down. The amount of <em>work</em> stayed quadratic. This week we face that directly.</p>
+  <p>It matters because people want to put a great deal into a prompt: a contract, a code base, a year of messages. The number of tokens a model can take in at once is its <span class="term">context window</span>. Early GPT models had about a thousand tokens. Some current models accept a million. Two questions follow. What does that cost? And does the model make good use of it?</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Calculate how the cost of attention changes when a text becomes ten times longer.</li>
+    <li>Draw the masks of windowed, strided and global attention, and count the pairs each one scores.</li>
+    <li>Explain how linear attention avoids the score table, and what it gives up.</li>
+    <li>Give reasons why a long window is not the same as good use of long text, and name two alternatives.</li>
+    <li>Describe a state-space model as a running state with a gate, and a diffusion language model as repeated filling in.</li>
+    <li>Choose between these designs for a stated problem.</li>
+  </ul>
+</section>
+
+<section id="cost">
+  <h2>The bill for a long text</h2>
+  <p>With a causal mask, token 1 looks at one token, token 2 at two, and token \(n\) at \(n\). The number of pairs that one attention head has to score is</p>
+  <div class="math-block">\[ 1 + 2 + \dots + n \;=\; \frac{n(n+1)}{2} \;\approx\; \frac{n^2}{2}. \]</div>
+  <p>For a page of 1,000 tokens that is half a million pairs. For a long report of 10,000 tokens it is 50 million. For a million tokens it is 500 billion, in every head of every layer. The text became a thousand times longer, and the work a million times larger. This is what <span class="term">quadratic</span> cost means: multiply the length by 10, and the work is multiplied by 100.</p>
+  <p>Compare that with the rest of the transformer. The feed-forward network treats each token on its own, so its work is <span class="term">linear</span>: ten times the text, ten times the work. In a short prompt the feed-forward part is the larger one, and attention hardly matters. Somewhere the lines cross, and beyond that point attention dominates everything.</p>
+
+  <figure class="viz" id="v-cost">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Three ways to grow.</strong> Work per attention head against the length of the text, on two logarithmic axes, where a straight line with slope 2 is quadratic and slope 1 is linear. The unit is the work of scoring one pair and adding its value. For linear attention with heads of size 64, updating and reading the running state costs as much as 64 pairs per token. Move the length and the window and read off the ratios.</figcaption>
+  </figure>
+
+  <p>Set the length to 1,024 tokens and the window to 4,096. The full and windowed curves coincide, since a window longer than the text restricts nothing. Now move to a million tokens. The gap has become a factor of more than a hundred. In the lesson notebook you time real implementations and fit the slope. Measured slopes come out near 2 for full attention and near 1 for the window, and never exactly there, because real memory and real overheads do not read the formula.</p>
+</section>
+
+<section id="patterns">
+  <h2>Look at fewer tokens</h2>
+  <p>The first way to save is to leave pairs out. A <span class="term">sparse attention</span> pattern is a mask that allows only some of the pairs, together with code that never computes the others. (A mask on its own hides scores that were already computed, which saves nothing.) Three patterns cover most designs:</p>
+  <ul>
+    <li><span class="term">Sliding-window attention</span>, also called local attention: each token sees itself and the \(w - 1\) tokens before it. Nearby words matter most in language, so this keeps much of what is useful. The cost is about \(n \times w\).</li>
+    <li><strong>Strided attention:</strong> each token also sees every \(s\)-th token further back, a coarse view of the distant past.</li>
+    <li><span class="term">Global tokens</span>: a few chosen positions, such as the first tokens or a task description, are visible to everyone.</li>
+  </ul>
+
+  <figure class="viz" id="v-patterns">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A gallery of attention patterns.</strong> Row \(i\) shows which tokens token \(i\) attends to. Amber cells are scored directly, and the count underneath is the number of amber cells. Blue cells are not scored, but information from them can still arrive through tokens in between once several layers are stacked. Change the pattern, the length, the window and the number of layers.</figcaption>
+  </figure>
+
+  <p>Choose the window, set it to 4, and raise the number of layers one at a time. The blue band widens by three tokens per layer. In general, information moves back up to \(w - 1\) tokens in each layer, so stacked windows reach much further than a single one. It is a relay, though: a message that needs ten hops is mixed with other content at each hop. Now switch to “window + global”. One or two extra columns connect every token to the start of the text in a single step, for very little work. This is why several production models alternate layers with a window and layers with full attention: most layers are cheap and some can look anywhere.</p>
+</section>
+
+<section id="linear">
+  <h2>Never make the table</h2>
+  <p>A second way to save is to keep all the pairs but avoid listing them. Look at the output for one token, leaving out the normalization for a moment: \(\sum_j \exp(q \cdot k_j)\, v_j\). The exponential ties query and key together, so nothing can be computed before the query is known. Suppose we replace it by a plain product of features, \(\phi(q) \cdot \phi(k_j)\), where \(\phi\) is some function with positive outputs. Then the query can be moved out of the sum:</p>
+  <div class="math-block">\[ \sum_{j \le i} \big(\phi(q_i)\,\phi(k_j)^{\top}\big)\, v_j \;=\; \phi(q_i) \Big( \sum_{j \le i} \phi(k_j)^{\top} v_j \Big). \]</div>
+  <p>The part in large brackets no longer mentions the query. It is one matrix of fixed size, and when a new token arrives you add one more term to it. This is <span class="term">linear attention</span>. Every token costs the same amount of work, however much text came before, and there is no growing cache.</p>
+  <p>All we did was change the order of a multiplication, so where is the catch? It is in \(\phi\). Softmax can put 90 percent of its weight on a single token out of thousands. Simple feature functions give much flatter weights: in the notebook, over 200 random tokens, the largest linear weight was 0.007, close to the uniform 0.005, against 0.038 for softmax. Exact lookup, “find the one place where this name was defined”, needs sharp focus. Closing this gap is what most research on linear attention is about.</p>
+  <p>Notice what the model has become. It carries a state of fixed size and updates it once per token. That is a recurrent network, the design from week 16 that attention had replaced. We return to it below.</p>
+</section>
+
+<section id="use">
+  <h2>What a long window does and does not buy</h2>
+  <p>Suppose the cost were no concern. Would a million-token window solve the problem of long documents? Only partly. A window is a statement about what the model <em>accepts</em>. How reliably it <em>uses</em> what it was given is a separate, empirical question.</p>
+  <p>Several studies have placed one relevant passage among many irrelevant ones and moved it around. A tendency reported for a number of models is that passages near the beginning or the end of a very long input are used more reliably than passages in the middle. The size of the effect differs between models and tasks, and newer models are often better at simple lookups, so do not treat it as a law. Treat it as a reason to test. Harder tasks, such as combining facts from three distant places, tend to suffer sooner than finding one odd sentence.</p>
+  <p>There are plausible reasons. Very long texts are rarer in training data. Attention weights must sum to 1, so more distracting tokens compete for the same total. And positions beyond those seen in training are unfamiliar, a problem you met in week 19. In addition, all those tokens cost money and time for every request.</p>
+  <p>So before you fill the window, consider sending less:</p>
+  <table>
+    <thead><tr><th>Approach</th><th>Works well when</th><th>Watch out for</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Put everything in the prompt</strong></td><td>the text fits, and the question depends on all of it</td><td>cost per request; uneven use of the middle</td></tr>
+      <tr><td><span class="term">Retrieval</span>: search first, then send the few passages that match (week 38)</td><td>the answer sits in a few places of a large collection</td><td>what the search misses, the model never sees</td></tr>
+      <tr><td><strong>Summarize in stages</strong>: condense each part, then work on the summaries</td><td>you need an overview and not exact details</td><td>details that a summary drops are gone</td></tr>
+    </tbody>
+  </table>
+  <p>The approaches combine well. A common design retrieves generously and then relies on a reasonably long window to hold the results. If you do send a long document, put the instructions and the question where they are hard to miss, at the start or the end, and measure whether that helps.</p>
+</section>
+
+<section id="ssm">
+  <h2>State-space models: keep a running state</h2>
+  <p>A <span class="term">state-space model</span> (SSM) reads a sequence the way you listen to a talk. You do not store every word. You keep a mental state and update it. For each token \(x_t\), the model updates a state \(h_t\) of fixed size:</p>
+  <div class="math-block">\[ h_t = a \cdot h_{t-1} + (1 - a) \cdot u_t, \]</div>
+  <p>where \(u_t\) is computed from the token and \(a\), between 0 and 1, says how much of the old state to keep. Real models have many such numbers with learned rates, and a more general form of the update. The cost per token is constant, so the total is linear, and generation needs no growing cache. Since this simple update is linear in \(h\), it can also be computed for a whole training sequence in parallel, which the recurrent networks of week 16 could not do.</p>
+  <p>With a fixed \(a\), the state forgets at a fixed speed. After \(k\) further tokens, only \(a^k\) of a contribution is left. For \(a = 0.9\) and \(k = 50\) that is 0.005. A slower decay remembers longer but writes less of each new token and piles up more irrelevant ones. No single speed is right, because it depends on the content whether something is worth keeping.</p>
+  <p>The step that made these models competitive is to let the input decide. In a <span class="term">selective</span> state-space model, of which Mamba is the best-known example, the keep factor is computed from the current token. For an irrelevant token the gate says “keep the state, ignore this”. For an important one it says “write this down”.</p>
+
+  <figure class="viz" id="v-state">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Holding on to one token.</strong> At the top are the input values: small random distractions and one marked token with the value 1. In the middle is the keep factor used at each step, and at the bottom the state, computed with the formula above. With a fixed decay the same factor applies everywhere. With the gate, the marked token is written at once and all others are kept with the hold factor. The rule for the gate is given by hand here; in the notebook it is learned.</figcaption>
+  </figure>
+
+  <p>With the fixed decay, try to find a value that still shows the marked token clearly at the end. Low values forget it. High values never write it properly, since \(1 - a\) is small. Then switch to the gate and the state jumps to 1 and stays there. Lower the hold factor from 1.000 to 0.980 and watch how even a small leak adds up. The notebook trains both versions on such a task. When 50 distracting tokens follow the mark, the fixed decay is right 39 percent of the time (guessing gives 25) and the gate 97 percent.</p>
+  <p>The limit is equally clear. A fixed-size state cannot hold everything. Ask such a model to repeat a long list of random numbers word for word, and at some length it has to fail, while attention can look every item up. Many recent designs are therefore <span class="term">hybrids</span>: mostly state-space layers, with an attention layer now and then for exact recall.</p>
+</section>
+
+<section id="diffusion">
+  <h2>Diffusion language models: refine everything at once</h2>
+  <p>All models so far write from left to right, one token per pass. That is called <span class="term">autoregressive</span> generation. A <span class="term">diffusion language model</span> gives up that order. The name comes from image generation, where a model learns to undo noise step by step. For text, the most common “noise” is masking: words are replaced by a blank.</p>
+  <p>Training resembles the masked-word task of BERT from week 26. Hide a random share of the tokens, sometimes a few and sometimes nearly all, and train a transformer without a causal mask to restore them. To generate, start with every position blank and repeat: predict all blanks, keep the predictions the model is most confident about, leave the rest blank for the next round. If there are fewer rounds than tokens, this can be faster than writing left to right, because each round fills several positions.</p>
+
+  <figure class="viz" id="v-diffuse">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Uncovering a sentence.</strong> A toy language with sentences on three topics (sea, farm, music), always of the form “the … … the … near the …”. In place of a trained network, this figure uses the exact probabilities of that toy language, so every guess is the best possible one given the visible words. Choose the number of rounds and press “Next round”. The bars at the bottom count, over 2,000 generated sentences for each setting, how often all four topic words belong together.</figcaption>
+  </figure>
+
+  <p>Run it with 8 rounds, then with 1. In a single round every position is drawn without knowing what the others will be. Each guess is reasonable, and together they produce a farmer who anchors a waltz. Words can only agree with words that are already visible. That is the central trade-off: fewer rounds are faster, more rounds are more consistent. Look at the setting with 2 rounds as well. It is no better than 1, because the first round is spent on the words that never change.</p>
+  <p>Seeing the whole text gives these models a natural ability to fill gaps in the middle and to work on a draft as a whole. Open issues include choosing the length in advance, caching (positions keep changing, so the KV cache of week 34 does not carry over directly), and matching the quality of autoregressive models, which have had far more work put into them.</p>
+</section>
+
+<section id="tradeoffs">
+  <h2>The trade-offs side by side</h2>
+  <table>
+    <thead><tr><th>Design</th><th>Work for \(n\) tokens</th><th>Memory while generating</th><th>Exact lookup far back</th></tr></thead>
+    <tbody>
+      <tr><td>Full attention</td><td>\(n^2\)</td><td>grows with \(n\)</td><td>yes</td></tr>
+      <tr><td>Sliding window</td><td>\(n \cdot w\)</td><td>capped at \(w\) tokens</td><td>only through stacked layers</td></tr>
+      <tr><td>Window plus global or full layers</td><td>between the two</td><td>between the two</td><td>through those tokens or layers</td></tr>
+      <tr><td>Linear attention</td><td>\(n\)</td><td>constant</td><td>weak, since the weights are flat</td></tr>
+      <tr><td>State-space, selective</td><td>\(n\)</td><td>constant</td><td>only what the gate chose to keep</td></tr>
+      <tr><td>Masked diffusion</td><td>rounds × one full pass</td><td>depends on the design</td><td>yes, it uses full attention</td></tr>
+    </tbody>
+  </table>
+  <p>No row wins everywhere. Constant memory and perfect recall exclude each other: whatever keeps a bounded state must forget something. Full attention remains the default for general-purpose models because it never has to guess in advance what will matter. The other designs earn their place when texts are very long, when memory is scarce, or when the signal is a continuous stream such as audio.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“FlashAttention solved the quadratic problem.”</strong> It removed the quadratic memory for scores and much of the traffic. The number of multiplications is unchanged, so doubling the text still multiplies the attention work by four.</li>
+    <li><strong>“A sliding-window model cannot know anything outside its window.”</strong> One layer cannot. Stacked layers pass information on, up to \(w - 1\) tokens further back in each.</li>
+    <li><strong>“A model with a million-token window reads a million tokens as well as it reads a thousand.”</strong> The window says what is accepted. How well it is used has to be measured, for your task and at your lengths.</li>
+    <li><strong>“State-space models are the old recurrent networks under a new name.”</strong> They share the running state. The update is built so that training can run in parallel over the sequence, and that removes the obstacle which had stopped recurrent networks from scaling.</li>
+    <li><strong>“A diffusion language model adds noise to the letters.”</strong> The usual version hides whole tokens and restores them. No half-visible letters are involved.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Every method here is a hypothesis about language: that nearby words matter most, that a few positions deserve global access, that a small state is enough if it is updated wisely. Test such hypotheses with tasks that isolate one ability (copying, lookup, counting, combining two facts) before you trust an average loss. An average over ordinary text can hide a complete failure at long-range recall, because few tokens need it.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Treat context as a budget. Know your cost per request at the lengths your users really send, and log those lengths. Before you pay for a longer window, compare three versions on your own questions: full document, retrieved passages, and staged summaries. Place a known fact at several depths in a real document and check that it is found. If a shorter prompt gives the same quality, it is cheaper and faster on every request.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Causal attention scores about \(n^2/2\) pairs per head, so a text ten times longer costs a hundred times as much attention work.</li>
+    <li>Windows, strides and global tokens leave pairs out; stacked layers let information travel further than a single window.</li>
+    <li>Linear attention moves the query out of the sum and carries a fixed-size state, at the price of flatter weights.</li>
+    <li>A long context window tells you what a model accepts, and only a test tells you how well it uses it; retrieval and summaries are often the better tool.</li>
+    <li>Selective state-space models update a running state in linear time and let the input decide what to keep, but a bounded state cannot recall everything.</li>
+    <li>Diffusion language models fill in all positions over several rounds and trade speed against consistency.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function big(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function short(n) { return n >= 1e12 ? (n / 1e12).toFixed(1) + ' trillion' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' billion' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' million' : big(n); }
+
+  /* ---------------------------------------------------------------- figure: cost against length */
+  (function () {
+    function full(n) { return n * (n + 1) / 2; }
+    function win(n, w) { w = Math.min(n, w); return w * (w + 1) / 2 + (n - w) * w; }
+    var tick = { 8: '256', 10: '1K', 12: '4K', 14: '16K', 16: '66K', 18: '262K', 20: '1M' };
+    VZ.stage('#v-cost', {
+      height: function (w) { return w < 620 ? 450 : 390; },
+      state: { e: 15, w: 11 },
+      controls: [
+        { type: 'slider', key: 'e', label: 'Tokens', min: 8, max: 20, step: 1, value: 15, fmt: function (v) { return big(Math.pow(2, v)); } },
+        { type: 'slider', key: 'w', label: 'Window', min: 6, max: 13, step: 1, value: 11, fmt: function (v) { return big(Math.pow(2, v)); } }
+      ],
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, n = Math.pow(2, st.e), w = Math.pow(2, st.w), xs = VZ.linspace(8, 20, 60), lg = function (v) { return Math.log10(v); };
+        VZ.legend(ctx, [{ label: 'full', color: C.rose }, { label: 'window', color: C.amber }, { label: 'linear attention', color: C.green }], 52, 14);
+        var P = VZ.plot(ctx, { x: 0, y: 24, w: s.w - 6, h: s.h - (small ? 146 : 104) }, { xmin: 8, xmax: 20, ymin: 4, ymax: 12, xlabel: 'length of the text in tokens', ylabel: 'pairs of work per head', xticks: small ? [8, 12, 16, 20] : [8, 10, 12, 14, 16, 18, 20], xfmt: function (v) { return tick[v]; }, yticks: [4, 6, 8, 10, 12], yfmt: function (v) { return '1e' + v; } });
+        var vals = [full(n), win(n, w), n * 64], cols = [C.rose, C.amber, C.green];
+        VZ.curve(ctx, P, xs, xs.map(function (x) { return lg(full(Math.pow(2, x))); }), { color: C.rose, width: 3 });
+        VZ.curve(ctx, P, xs, xs.map(function (x) { return lg(win(Math.pow(2, x), w)); }), { color: C.amber, dash: [7, 5] });
+        VZ.curve(ctx, P, xs, xs.map(function (x) { return lg(Math.pow(2, x) * 64); }), { color: C.green });
+        VZ.line(ctx, P.X(st.e), P.y, P.X(st.e), P.y + P.h, { color: C.white, width: 1, alpha: 0.6 });
+        vals.forEach(function (v, i) { VZ.circle(ctx, P.X(st.e), P.Y(lg(v)), 5, { fill: cols[i] }); });
+        var y = s.h - (small ? 100 : 56), names = ['full attention', 'window of ' + big(w), 'linear attention'];
+        vals.forEach(function (v, i) {
+          var share = i ? (vals[0] / v >= 1.05 ? big(vals[0] / v * 10) / 10 : 1) : 0, txt = i ? (vals[0] / v >= 1.05 ? 'full costs ' + (vals[0] / v >= 10 ? big(vals[0] / v) : (vals[0] / v).toFixed(1)) + '× as much' : vals[0] / v <= 0.95 ? 'costs more than full here' : 'no saving here') : '×4 when the text doubles';
+          if (small) { VZ.text(ctx, names[i], 12, y + i * 34, { size: 12, color: cols[i], weight: 600 }); VZ.text(ctx, txt, 12, y + i * 34 + 15, { size: 11, color: C.dim }); VZ.text(ctx, short(v), s.w - 12, y + i * 34 + 6, { size: 14, mono: true, weight: 700, align: 'right' }); }
+          else { var cx = s.w * (i + 0.5) / 3; VZ.text(ctx, names[i], cx, y, { size: 12.5, color: cols[i], weight: 600, align: 'center' }); VZ.text(ctx, short(v), cx, y + 20, { size: 15, mono: true, weight: 700, align: 'center' }); VZ.text(ctx, txt, cx, y + 40, { size: 11.5, color: C.dim, align: 'center' }); }
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: attention patterns */
+  (function () {
+    var M = null;
+    function compute(st) {
+      var n = st.n, w = st.w, i, j, k, l, A = [], R;
+      for (i = 0; i < n; i++) { A.push([]); for (j = 0; j < n; j++) A[i].push(j <= i && (st.kind === 'full' || i - j < w || (st.kind === 'stride' && (i - j) % w === 0) || (st.kind === 'global' && j < 2))); }
+      R = A.map(function (r) { return r.slice(); });
+      for (l = 1; l < st.layers; l++) { var N = []; for (i = 0; i < n; i++) { N.push([]); for (j = 0; j < n; j++) { var ok = false; for (k = j; k <= i && !ok; k++) ok = A[i][k] && R[k][j]; N[i].push(ok); } } R = N; }
+      var c = 0; A.forEach(function (r) { r.forEach(function (v) { if (v) c++; }); });
+      M = { A: A, R: R, count: c, full: n * (n + 1) / 2, back: R[n - 1].filter(Boolean).length };
+    }
+    VZ.stage('#v-patterns', {
+      height: function (w) { return w < 620 ? Math.round(w + 128) : 420; },
+      state: { kind: 'window', n: 24, w: 4, layers: 1 },
+      controls: [
+        { type: 'seg', key: 'kind', label: 'Pattern', options: [['full', 'Full'], ['window', 'Window'], ['stride', 'Window + stride'], ['global', 'Window + global']] },
+        { type: 'slider', key: 'n', label: 'Tokens', min: 8, max: 40, step: 1, value: 24, fmt: String },
+        { type: 'slider', key: 'w', label: 'Window', min: 2, max: 10, step: 1, value: 4, fmt: String },
+        { type: 'slider', key: 'layers', label: 'Layers', min: 1, max: 8, step: 1, value: 1, fmt: String }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, n = M.A.length, side = small ? s.w - 44 : s.h - 50, x0 = small ? 30 : 34, y0 = 28, c = side / n;
+        VZ.text(ctx, 'attended to (earlier → later)', x0 + side / 2, 13, { size: 12, color: C.dim, align: 'center' });
+        VZ.text(ctx, 'asking token', 14, y0 + side / 2, { size: 12, color: C.dim, align: 'center', rotate: -Math.PI / 2 });
+        for (var i = 0; i < n; i++) for (var j = 0; j < n; j++) VZ.rrect(ctx, x0 + j * c + 0.5, y0 + i * c + 0.5, c - 1, c - 1, Math.min(3, c / 5), { fill: M.A[i][j] ? C.amber : M.R[i][j] ? VZ.mix(C.panel, C.blue, 0.55) : j > i ? C.bg : C.panel });
+        var items = [['pairs scored per layer', M.count + ' of ' + M.full, C.amber], ['share of full attention', Math.round(M.count / M.full * 100) + '%', C.ink], ['last token hears from', M.back + ' of ' + n + ' tokens', C.blue]];
+        if (small) items.forEach(function (it, k) { var y = y0 + side + 24 + k * 26; VZ.text(ctx, it[0], 14, y, { size: 12.5, color: C.dim }); VZ.text(ctx, it[1], s.w - 14, y, { size: 13.5, mono: true, weight: 700, color: it[2], align: 'right' }); });
+        else {
+          var rx = x0 + side + 34; items.forEach(function (it, k) { VZ.text(ctx, it[0], rx, 60 + k * 66, { size: 12.5, color: C.dim }); VZ.text(ctx, it[1], rx, 84 + k * 66, { size: 19, mono: true, weight: 700, color: it[2] }); });
+          VZ.legend(ctx, [{ label: 'scored directly', color: C.amber }], rx, 268); VZ.legend(ctx, [{ label: 'reached through layers', color: VZ.mix(C.panel, C.blue, 0.55) }], rx, 290); VZ.legend(ctx, [{ label: 'earlier, but out of reach', color: C.panel }], rx, 312);
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: running state */
+  (function () {
+    var N = 70, D = null;
+    function compute(st) {
+      var r = VZ.rng(st.seed), u = [], a = [], h = [], pure = [], v = 0, m = 0, p = st.pos;
+      for (var t = 0; t < N; t++) { var x = VZ.clamp(r.normal() * 0.22, -0.6, 0.6); u.push(t === p ? 1 : x); }
+      for (t = 0; t < N; t++) { var k = st.mode === 'fixed' ? st.a : (t === p ? 0 : st.hold); a.push(k); v = k * v + (1 - k) * u[t]; m = k * m + (1 - k) * (t === p ? 1 : 0); h.push(v); pure.push(m); }
+      D = { u: u, a: a, h: h, pure: pure };
+    }
+    VZ.stage('#v-state', {
+      height: function (w) { return w < 620 ? 460 : 420; },
+      state: { mode: 'fixed', a: 0.9, hold: 1, pos: 12, seed: 2 },
+      controls: [
+        { type: 'seg', key: 'mode', label: 'Update', options: [['fixed', 'Fixed decay'], ['gate', 'Input-dependent gate']] },
+        { type: 'slider', key: 'a', label: 'Fixed decay', min: 0.5, max: 0.995, step: 0.005, value: 0.9, fmt: function (v) { return v.toFixed(3); } },
+        { type: 'slider', key: 'hold', label: 'Gate: hold factor', min: 0.9, max: 1, step: 0.002, value: 1, fmt: function (v) { return v.toFixed(3); } },
+        { type: 'slider', key: 'pos', label: 'Marked token', min: 2, max: 60, step: 1, value: 12, fmt: String },
+        { type: 'button', label: 'New distractions', onClick: function (st) { st.seed++; compute(st); } }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var x0 = 44, w = s.w - 58, bw = w / N, X = function (t) { return x0 + (t + 0.5) * bw; }, y1 = 78, i;
+        VZ.text(ctx, 'input', 12, 16, { size: 12.5, weight: 600 });
+        VZ.line(ctx, x0, y1, x0 + w, y1, { color: C.axis, width: 1 });
+        for (i = 0; i < N; i++) { var hgt = D.u[i] * 44; VZ.rrect(ctx, X(i) - bw * 0.38, Math.min(y1, y1 - hgt), bw * 0.76, Math.max(1, Math.abs(hgt)), 1.5, { fill: i === st.pos ? C.amber : C.blue, alpha: i === st.pos ? 1 : 0.7 }); }
+        VZ.text(ctx, 'marked', VZ.clamp(X(st.pos), x0 + 24, x0 + w - 24), y1 - 56, { size: 12, color: C.amber, weight: 600, align: 'center' });
+        var y2 = 176;
+        VZ.text(ctx, 'keep factor', 12, 122, { size: 12.5, weight: 600 });
+        for (i = 0; i < N; i++) { VZ.rrect(ctx, X(i) - bw * 0.38, y2 - 40, bw * 0.76, 40, 1.5, { fill: C.panel }); VZ.rrect(ctx, X(i) - bw * 0.38, y2 - 40 * D.a[i], bw * 0.76, 40 * D.a[i], 1.5, { fill: C.violet, alpha: 0.85 }); }
+        VZ.text(ctx, '1', x0 - 8, y2 - 38, { size: 11, color: C.dim, align: 'right' }); VZ.text(ctx, '0', x0 - 8, y2 - 4, { size: 11, color: C.dim, align: 'right' });
+        VZ.text(ctx, 'state', 12, 202, { size: 12.5, weight: 600 });
+        var P = VZ.plot(ctx, { x: x0 - 38, y: 206, w: w + 50, h: s.h - 256 }, { xmin: -0.5, xmax: N - 0.5, ymin: -0.35, ymax: 1.1, yticks: [0, 0.5, 1], xlabel: 'token' }), ts = VZ.range(N);
+        VZ.line(ctx, P.X(st.pos), P.y, P.X(st.pos), P.y + P.h, { color: C.amber, dash: [4, 4], width: 1 });
+        VZ.curve(ctx, P, ts, D.pure, { color: C.amber, width: 1.75, dash: [5, 4] }); VZ.curve(ctx, P, ts, D.h, { color: C.green, width: 2.5 });
+        var left = D.pure[N - 1];
+        VZ.legend(ctx, [{ label: 'state', color: C.green }, { label: s.w < 620 ? 'part from marked token' : 'part that comes from the marked token', color: C.amber }], 14, s.h - 36);
+        VZ.text(ctx, 'left of the marked token at the end: ' + (left < 0.001 && left > 0 ? 'under 0.001' : left.toFixed(3)), 14, s.h - 14, { size: 12.5, weight: 600, color: left > 0.5 ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure: iterative unmasking, exact probabilities of a toy language */
+  (function () {
+    var T = [[['sailor', 'captain', 'diver'], ['steers', 'anchors', 'paints'], ['boat', 'ship', 'raft'], ['harbor', 'island', 'reef']],
+      [['farmer', 'shepherd', 'miller'], ['feeds', 'washes', 'leads'], ['horse', 'goat', 'cow'], ['barn', 'field', 'mill']],
+      [['singer', 'pianist', 'drummer'], ['tunes', 'records', 'plays'], ['song', 'waltz', 'march'], ['stage', 'studio', 'hall']]];
+    var F = ['the', 0, 1, 'the', 2, 'near', 'the', 3], NAMES = ['sea', 'farm', 'music'], TC = [C.blue, C.green, C.violet];
+    function posterior(x) { var p = [1, 1, 1]; x.forEach(function (c) { if (c && c.t != null) p = p.map(function (v, k) { return k === c.t ? v : 0; }); }); var s = VZ.sum(p); return s ? p.map(function (v) { return v / s; }) : null; }
+    function guess(x, r) {
+      var post = posterior(x);          /* null once two topics are visible: no sentence of the language fits, fall back to equal chances */
+      var q = post || [1 / 3, 1 / 3, 1 / 3];
+      return F.map(function (f, i) { if (x[i]) return x[i]; if (typeof f === 'string') return { w: f, p: 1 }; var t = VZ.sample(q, r()), k = r.int(3); return { w: T[t][f][k], t: t, p: q[t] / 3 }; });
+    }
+    function round(x, r, n, total) {
+      var g = guess(x, r), hid = VZ.range(8).filter(function (i) { return !x[i]; }), keep = Math.ceil(8 * n / total) - (8 - hid.length);
+      var tie = hid.map(function () { return r(); }), ord = VZ.range(hid.length).sort(function (a, b) { return g[hid[b]].p - g[hid[a]].p || tie[a] - tie[b]; });
+      var nx = x.slice(); ord.slice(0, keep).forEach(function (o) { nx[hid[o]] = { w: g[hid[o]].w, t: g[hid[o]].t, p: g[hid[o]].p, at: n }; });
+      return { x: nx, g: g };
+    }
+    function consistent(x) { var ts = {}; x.forEach(function (c) { if (c && c.t != null) ts[c.t] = 1; }); return Object.keys(ts).length === 1; }
+    var stat = null, S = null, r = null;
+    function restart(st) { r = VZ.rng(st.seed * 101 + 7); S = { x: F.map(function () { return null; }), n: 0, g: null }; }
+    function next(st) { if (S.n >= st.rounds) { st.seed++; restart(st); return; } S.n++; var o = round(S.x, r, S.n, st.rounds); S.x = o.x; S.g = o.g; }
+    VZ.stage('#v-diffuse', {
+      height: function (w) { return w < 620 ? 500 : 390; },
+      state: { rounds: 8, seed: 1 },
+      controls: [
+        { type: 'seg', key: 'rounds', label: 'Rounds', options: [[8, '8'], [4, '4'], [2, '2'], [1, '1']] },
+        { type: 'button', label: 'Next round', primary: true, testClicks: 10, onClick: function (st) { next(st); } },
+        { type: 'button', label: 'Start over', onClick: function (st) { st.seed++; restart(st); } }
+      ],
+      init: function (st) {
+        restart(st); var q = VZ.rng(77);
+        stat = [1, 2, 4, 8].map(function (R) { var ok = 0; for (var i = 0; i < 2000; i++) { var x = F.map(function () { return null; }); for (var n = 1; n <= R; n++) x = round(x, q, n, R).x; if (consistent(x)) ok++; } return ok / 2000; });
+      },
+      onChange: function (k, v, st) { restart(st); },
+      draw: function (ctx, s, st) {
+        var small = s.w < 620, cols = small ? 4 : 8, gap = 6, cw = (s.w - 24 - gap * (cols - 1)) / cols, done = S.n >= st.rounds, i;
+        VZ.text(ctx, S.n === 0 ? 'Everything is hidden' : 'After round ' + S.n + ' of ' + st.rounds, 12, 18, { size: 13.5, weight: 700 });
+        for (i = 0; i < 8; i++) {
+          var x = 12 + (i % cols) * (cw + gap), y = 38 + Math.floor(i / cols) * 74, c = S.x[i], fresh = c && c.at === S.n;
+          VZ.rrect(ctx, x, y, cw, 38, 7, { fill: c ? (c.t != null ? VZ.mix(C.panel, TC[c.t], 0.55) : VZ.mix(C.panel, C.dim, 0.35)) : C.panel, stroke: fresh ? C.amber : null, width: 2 });
+          VZ.text(ctx, c ? c.w : '?', x + cw / 2, y + 19.5, { size: small ? 13 : Math.min(15, cw / 6.2), mono: true, weight: 700, align: 'center', color: c ? C.ink : C.faint });
+          if (c) VZ.text(ctx, fresh ? 'p = ' + c.p.toFixed(2) : '', x + cw / 2, y + 51, { size: 11, mono: true, align: 'center', color: C.amber });
+          else if (S.g && S.g[i]) VZ.text(ctx, '(' + S.g[i].w + ')', x + cw / 2, y + 51, { size: 11, mono: true, align: 'center', color: C.dim });
+        }
+        var y0 = small ? 202 : 122, post = posterior(S.x);
+        VZ.wrap(ctx, done ? (consistent(S.x) ? 'Finished: all four topic words belong together.' : 'Finished: the topics are mixed. The words were chosen without seeing each other.') : S.n ? 'Outlined words were kept this round. Guesses in brackets were thrown away and will be made again.' : 'Press “Next round” to fill in the most confident guesses.', 12, y0, s.w - 24, { size: 12.5, color: done ? (consistent(S.x) ? C.green : C.rose) : C.dim });
+        var yb = y0 + (small ? 52 : 40), half = small ? s.w - 24 : (s.w - 60) / 2;
+        VZ.text(ctx, 'Topic, given the visible words', 12, yb, { size: 12.5, weight: 600 });
+        if (post) VZ.bars(ctx, post, { x: 6, y: yb + 14, w: half, h: 72 }, { labels: NAMES, labelW: 54, max: 1, color: function (k) { return TC[k]; } });
+        else VZ.text(ctx, 'none: the visible words contradict each other', 12, yb + 30, { size: 12, color: C.rose });
+        var xr = small ? 12 : 48 + half, yr = small ? yb + 104 : yb;
+        VZ.text(ctx, 'Consistent sentences out of 2,000', xr, yr, { size: 12.5, weight: 600 });
+        VZ.bars(ctx, stat, { x: xr - 6, y: yr + 14, w: half, h: small ? 88 : 110 }, { labels: ['1 round', '2 rounds', '4 rounds', '8 rounds'], labelW: 76, max: 1, color: function (k) { return [1, 2, 4, 8][k] === st.rounds ? C.amber : C.axis; }, fmt: function (v) { return Math.round(v * 100) + '%'; } });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You triple the length of a prompt. By roughly what factor does the attention work grow, and by what factor the work of the feed-forward layers?',
+      options: ['3 and 3', '6 and 3', '9 and 9', '9 and 3'],
+      answer: 3, why: 'Attention scores pairs, so its work grows with the square: \\(3^2 = 9\\). The feed-forward network handles each token separately, so it grows by 3. See “The bill for a long text”.' },
+    { q: 'A model has 6 layers, each with a sliding window of 5 tokens (the token itself and 4 before it). How far back can information that reaches the last token come from?',
+      options: ['4 tokens back', '24 tokens back', '30 tokens back', 'Anywhere in the text'],
+      answer: 1, why: 'Each layer extends the reach by \\(w - 1 = 4\\) tokens, and \\(6 \\times 4 = 24\\). Multiplying by 5 counts the token itself again in every layer. See “Look at fewer tokens”.' },
+    { q: 'What makes it possible for linear attention to avoid the \\(n \\times n\\) table?',
+      options: ['The score is a product of separate features of query and key, so the sum over earlier tokens can be accumulated before the query is known', 'It rounds small scores to zero', 'It splits the table into tiles', 'It uses only the nearest tokens'],
+      answer: 0, why: 'With \\(\\phi(q)\\cdot\\phi(k)\\) in place of \\(\\exp(q \\cdot k)\\), the query can be moved out of the sum and a fixed-size state is enough. Tiles are FlashAttention, and nearest tokens are a sliding window. See “Never make the table”.' },
+    { q: 'A state decays with a fixed factor 0.95 per token. A fact was written 100 tokens ago. Which change would let the model still recall it clearly, without making it deaf to new important tokens?',
+      options: ['Raise the fixed factor to 0.9999', 'Lower the fixed factor to 0.5', 'Compute the factor from each token, so that it is near 1 for unimportant tokens and low for important ones', 'Process the sequence twice'],
+      answer: 2, why: 'With 0.95, less than 1 percent is left after 100 tokens. A fixed factor very close to 1 holds the past but writes only a tiny part of every new token. An input-dependent gate can do both. See “State-space models: keep a running state”.' },
+    { q: 'A masked diffusion model fills in a whole paragraph in a single round. What is the most likely flaw in the output?',
+      options: ['Words are plausible one by one but do not fit together', 'The paragraph is always identical', 'Only the first word is good', 'The words appear in alphabetical order'],
+      answer: 0, why: 'All positions are sampled at the same time, each without knowing the choices of the others. Agreement needs further rounds, in which visible words guide the rest. See “Diffusion language models”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

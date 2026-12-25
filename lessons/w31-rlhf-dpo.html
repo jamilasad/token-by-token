@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 31 · Learning from preferences: RLHF and DPO · Token by Token</title>
+<meta name="description" content="Train a model from judgments of which answer is better: policy gradients on a bandit, reward models, RLHF and reward hacking, and direct preference optimization term by term.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w31">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Learning from preferences: RLHF and DPO</h1>
+  <p class="lede">Nobody can write down the one correct reply to “help me tell my landlord I am leaving”. But show people two replies and they will usually agree on the better one. This week you learn to train a model from that kind of judgment, and why it has to be kept on a leash while you do.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 29 you taught a model to answer by showing it answers to copy. That has a ceiling. The model learns to imitate the examples, good and mediocre alike, and it is never told that something it wrote was <em>worse</em> than something else it might have written. For many requests there is no single right text to imitate at all. There are only better and worse ones.</p>
+  <p>This week adds the missing signal: comparisons. It needs a little reinforcement learning, which we build from zero. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain how a policy can improve from rewards alone, and write the update rule for a bandit.</li>
+    <li>Turn pairwise comparisons into a scoring model with a logistic loss.</li>
+    <li>Describe the RLHF pipeline and say what each part is for.</li>
+    <li>Recognize reward hacking, and explain what the penalty for drifting does about it.</li>
+    <li>Read the DPO loss term by term, and predict what changing beta will do.</li>
+  </ul>
+</section>
+
+<section id="compare">
+  <h2>Why comparisons</h2>
+  <p>Try to rate a paragraph from 1 to 100. Is it 71 or 78? Rate it again tomorrow and you will give another number, and your colleague's scale is different from yours. Now read two paragraphs and pick the better one. That is quicker, and people agree with themselves and with each other more often. Writing an ideal reply yourself is the hardest of the three.</p>
+  <p>So preference data usually looks like this: a prompt, two replies to it, and a mark for which one was preferred. The preferred reply is called <span class="term">chosen</span> and the other <span class="term">rejected</span>. The judge may be a paid annotator with written guidelines, a user, or another model. What we need is a way to turn many such marks into better behavior.</p>
+</section>
+
+<section id="bandit">
+  <h2>Just enough reinforcement learning</h2>
+  <p>In supervised learning each input comes with the right output. In <span class="term">reinforcement learning</span> there is no right output, only a number after the fact that says how well it went. That number is the <span class="term">reward</span>. The thing that chooses what to do is the <span class="term">policy</span>: a probability for each possible action.</p>
+  <p>The smallest example is called a <span class="term">bandit</span>, after the slot machines nicknamed one-armed bandits. You face four buttons. Each pays a noisy amount around its own average, and you do not know the averages. You press, you see what that one button paid, and you adjust. Give each button a score \(\theta_k\) and let softmax turn the scores into probabilities \(\pi\). After pressing button \(a\) and receiving reward \(R\), update:</p>
+  <div class="math-block">\[ \theta \leftarrow \theta + \eta\, (R - b)\, \nabla_\theta \log \pi(a) \]</div>
+  <p>Take it in pieces. \(\nabla_\theta \log \pi(a)\) is the direction that makes the action you just took more likely. For softmax it is simple: 1 minus the probability for the pressed button, and minus the probability for every other. \(R - b\) says how far to go that way, and with which sign. The <span class="term">baseline</span> \(b\) is the running average of past rewards. So: did this pay more than usual? Do more of it. Less than usual? Do less. This is the <span class="term">policy gradient</span>, and in this simple form it is known as REINFORCE. \(\eta\) is the learning rate.</p>
+  <p>One worked step. All four buttons have probability 0.25. You press button B and get 0.9, while the average so far is 0.5. With \(\eta = 0.4\), button B's score rises by \(0.4 \times 0.4 \times 0.75 = 0.12\), and the other three fall by \(0.4 \times 0.4 \times 0.25 = 0.04\) each.</p>
+
+  <figure class="viz" id="v-bandit">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A policy learning from rewards.</strong> Bars show the probability of pressing each button, the green ticks show what each one pays on average, and the curves show how the policy has changed. The learner only ever sees the reward of the button it pressed. Change the payouts while it runs, raise the learning rate, or turn off the baseline.</figcaption>
+  </figure>
+
+  <p>Let it settle on the best button, then make another button pay more. It takes a long time to notice, because it almost never presses the others any more. This is the tension between <em>exploring</em> and <em>exploiting</em>. Then set the learning rate high and reset several times: sometimes it locks onto a poor button after a lucky start. Learning from rewards is noisy, and every method in this lesson has to deal with that.</p>
+  <p>Now the step to language. The policy is the model. The action is a whole reply, with probability equal to the product of its token probabilities. The update is the same. One thing is missing: there is no button that pays out for a good reply. We need something that hands out rewards.</p>
+</section>
+
+<section id="reward">
+  <h2>A reward model from pairs</h2>
+  <p>A <span class="term">reward model</span> reads a prompt and a reply and returns one number: how good. It is usually a language model with its head replaced by a single output, the operation you did in week 28. It is trained on comparisons, and the trick is in the loss. If the winner's score is \(r_w\) and the loser's \(r_l\), say that the chance of the winner being preferred is \(\sigma(r_w - r_l)\), where \(\sigma\) is the sigmoid from week 6. Then make the observed choices likely:</p>
+  <div class="math-block">\[ L = -\log \sigma\left(r_w - r_l\right) \]</div>
+  <p>Say the model scores the winner 1.2 and the loser 0.2. The difference is 1, \(\sigma(1) = 0.73\), and the loss is 0.31. If it had them the other way round, \(\sigma(-1) = 0.27\) and the loss is 1.31. Equal scores give \(\log 2 \approx 0.69\). Only the difference matters: add 100 to every score and nothing changes, so a reward has no natural zero. This way of modeling comparisons is known as the <span class="term">Bradley-Terry</span> model, and chess ratings rest on the same idea.</p>
+
+  <figure class="viz" id="v-reward">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Scores from comparisons.</strong> Ten replies have a hidden quality. Again and again two of them are drawn, a noisy judge picks one, and the two learned scores are nudged by the gradient of the loss above. Each dot is a reply, with its hidden quality across and its learned score up. Turn up the judge noise and see how many more comparisons it takes to get the order right.</figcaption>
+  </figure>
+
+  <p>Run it with little noise until the dots line up, then with a lot. Noisy judges do not stop the method, but they shrink the learned scores toward each other: if people disagree about two replies, the model learns that the two are close.</p>
+</section>
+
+<section id="rlhf">
+  <h2>RLHF: the pipeline</h2>
+  <p>Put the pieces together and you have <span class="term">reinforcement learning from human feedback</span>, or RLHF, the recipe behind the first widely used chat assistants. Step through it.</p>
+
+  <figure class="viz" id="v-pipe">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The RLHF pipeline in outline.</strong> Amber boxes are being trained at the current step, gray ones are frozen, and dashed outlines are still to come. This is a schematic with no computed numbers. Notice how many copies of a large model are needed at once in the last step.</figcaption>
+  </figure>
+
+  <p>The last stage usually runs an algorithm called <span class="term">PPO</span>, for proximal policy optimization. At its heart is the bandit rule: sample replies, score them, and make better-than-expected replies more likely. PPO adds two things. A second network, the <em>value model</em>, predicts the expected reward and so gives a much better baseline than a running average. And each update is <em>clipped</em>: once a reply's probability has moved by a set proportion, say 20 percent, there is no further credit for moving it more on this batch. Since every batch of samples is noisy, small trusted steps beat large ones.</p>
+  <h3>Reward hacking</h3>
+  <p>The reward model is a stand-in for what people want. It was trained on ordinary replies, so it is a good judge of ordinary replies. The policy's only aim is a high score, and it is a good searcher. If judges slightly preferred longer answers, it finds that length pays, and goes on past the point where any reader would thank it. When a policy raises the measured reward in ways that defeat its purpose, that is <span class="term">reward hacking</span>. Known forms in language models include padding, flattery, and sounding confident whether or not the content is right.</p>
+  <p>The defense is a leash. Keep a frozen copy of the starting model, the <span class="term">reference model</span>, and subtract a penalty for moving away from it. The distance is the KL divergence from week 5, and the strength of the penalty is \(\beta\):</p>
+  <div class="math-block">\[ \text{maximize} \quad \text{average reward} \;-\; \beta \cdot \mathrm{KL}\left(\pi \,\|\, \pi_{\text{ref}}\right) \]</div>
+
+  <figure class="viz" id="v-hack">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Optimizing a stand-in.</strong> A toy that can be solved exactly: a reply is only its length. The reward model says every extra word is worth 0.25. True quality agrees up to about 10 words and then falls behind, by a formula we chose. For each penalty β the best possible policy is computed. Loosen the leash and watch the two scores part ways.</figcaption>
+  </figure>
+
+  <p>Slide from right to left. At first both scores rise, and the leash is loose enough to improve. Near \(\beta = 0.5\) true quality peaks. After that the reward model's opinion keeps climbing while the replies get worse and worse. If all you plot is the reward, this looks like steady progress. Keep an independent measurement, and stop when the two part ways.</p>
+</section>
+
+<section id="dpo">
+  <h2>DPO: skip the middle step</h2>
+  <p>RLHF works, and it is heavy: up to four models in memory, a sampling loop, and many settings to get wrong. In 2023 Rafailov and colleagues noticed that part of it can be solved on paper. In the figure above, the best policy for a given reward has a formula: the reference, tilted toward high reward, \(\pi^*(y) \propto \pi_{\text{ref}}(y)\, e^{r(y)/\beta}\). Turn that around, and any policy tells you which reward it would be the best answer to:</p>
+  <div class="math-block">\[ r(y) = \beta \log \frac{\pi(y)}{\pi_{\text{ref}}(y)} + \text{a constant that does not depend on } y \]</div>
+  <p>So a model's own log-probabilities, compared with the reference's, <em>are</em> a reward model. Put that expression into the pairwise loss from two sections ago. The constant cancels in the difference, and what remains is <span class="term">direct preference optimization</span>, or DPO:</p>
+  <div class="math-block">\[ L = -\log \sigma\Big( \beta \Big[ \log \frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)} - \log \frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)} \Big] \Big) \]</div>
+  <p>No reward model, no sampling, no reinforcement learning loop: a loss on a fixed set of pairs, trained like everything else in this course. Term by term:</p>
+  <ul>
+    <li>\(\log \pi(y_w)\) is the model's log-probability of the <em>whole</em> chosen reply: the sum over its tokens, with the prompt masked out as in week 29.</li>
+    <li>Subtracting \(\log \pi_{\text{ref}}(y_w)\) asks how much more likely it became than it was for the frozen reference. A long reply has a low probability to start with, and this correction accounts for that.</li>
+    <li>The second ratio asks the same of the rejected reply. Their difference is the <span class="term">margin</span>.</li>
+    <li>\(\beta\) converts margin into confidence. With a large \(\beta\) a small margin satisfies the loss, so the model stays close to home. With a small \(\beta\) the margin has to become large, and the model moves far.</li>
+  </ul>
+
+  <figure class="viz" id="v-dpo">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The DPO loss, piece by piece.</strong> The reference gives the chosen reply a log-probability of −14 and the rejected one −11 (example values: the reference likes the wrong one better). Move the model's two log-probabilities with the sliders. The board shows each ratio, the margin, the loss, and arrows for the direction and strength of the push that gradient descent would apply to each.</figcaption>
+  </figure>
+
+  <p>Three things to try. Press “Model = reference”: the loss is \(\log 2 \approx 0.693\) for every \(\beta\), even though the rejected reply is more likely. DPO grades the <em>change</em>. Next, lower <em>both</em> sliders by the same amount: the loss does not move. Only the gap counts. Last, open a margin of 6 and compare \(\beta = 0.1\) with \(\beta = 1\). In the first case the arrows are still pushing, and in the second they have nearly stopped.</p>
+<pre><code class="language-python">def dpo_loss(model, chosen, rejected, ref_w, ref_l, beta):
+    up_w = reply_logp(model, chosen) - ref_w         # change for the chosen reply
+    up_l = reply_logp(model, rejected) - ref_l       # change for the rejected reply
+    return -F.logsigmoid(beta * (up_w - up_l)).mean()</code></pre>
+  <h3>What it does to a real (tiny) model</h3>
+  <p>In the notebook a small language model answers “how was the soup ?”, cheerfully or grumpily with equal chance. The pairs prefer cheerful replies. After DPO with the same number of steps:</p>
+  <table>
+    <thead><tr><th>β</th><th>Cheerful words</th><th>Distance from the reference (KL)</th><th>Replies that are still well formed</th></tr></thead>
+    <tbody>
+      <tr><td>before tuning</td><td>0.50</td><td>0</td><td>0.99</td></tr>
+      <tr><td>5</td><td>0.81</td><td>0.7</td><td>0.95</td></tr>
+      <tr><td>1</td><td>0.96</td><td>2.6</td><td>0.82</td></tr>
+      <tr><td>0.2</td><td>0.99</td><td>11.5</td><td>0.17</td></tr>
+      <tr><td>0.05</td><td>1.00</td><td>11.6</td><td>0.03</td></tr>
+    </tbody>
+  </table>
+  <p>At small \(\beta\) the model is perfectly cheerful and has forgotten how to write a sentence. The notebook shows why: the log-probability of the chosen replies went <em>down</em>, and that of the rejected ones went down further. The gap widened, the loss was satisfied, and the probability flowed to strings found in neither pile. The loss had nothing to say about those. Values around 0.1 are common starting points with large models, where replies are long and learning rates tiny. The right \(\beta\) depends on such things, so tune it, and watch something other than the loss.</p>
+</section>
+
+<section id="principles">
+  <h2>Principles and refusals</h2>
+  <p>Who decides which reply is better? In classic RLHF, annotators do, following written guidelines. That is slow and expensive, and the guidelines end up buried in thousands of individual clicks. A related approach starts from the guidelines themselves. Write down a short list of principles, often called a <span class="term">constitution</span>. Ask a capable model to criticize and revise replies in the light of those principles, and to judge which of two replies follows them better. Then train on those revisions and judgments. The 2022 paper that introduced it calls it constitutional AI, and feedback given by a model is often called AI feedback. The gain is that the rules are visible, and can be discussed and changed. The cost is that the judge model's own blind spots are passed on.</p>
+  <p><span class="term">Refusals</span> are taught with the same tools. For requests that would help someone do serious harm, the chosen reply declines, and the rejected reply complies. The difficulty is in drawing the line. If the data contain only refusals of things that sound dangerous, the model learns the sound and not the reason, and refuses to say how to kill a stuck computer process. So good datasets include harmless requests that look alarming, paired with helpful answers. Evaluate both kinds of mistake: harmful requests answered, and harmless requests refused. They are the false negatives and false positives of week 28.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The reward model knows what is true.”</strong> It predicts which reply a judge would prefer. If judges are fooled by confident writing, so is it.</li>
+    <li><strong>“DPO has no reward and no reference.”</strong> It has no <em>separate</em> reward model. The reward is implied by the ratio to the reference, which is needed for every pair.</li>
+    <li><strong>“DPO makes the chosen replies more likely.”</strong> It widens the gap between the two <em>changes</em>. Both can fall, as they did in the notebook.</li>
+    <li><strong>“Beta in DPO is a learning rate.”</strong> The learning rate sets how fast you go. Beta sets how far the loss wants you to go before it is satisfied.</li>
+    <li><strong>“A rising reward means the model is improving.”</strong> It means the model is getting better at pleasing the reward model. Beyond some distance from the reference those are different things.</li>
+    <li><strong>“Preference tuning replaces instruction tuning.”</strong> It normally comes after it. Comparisons are informative only when the model already produces replies worth comparing.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Everything here optimizes a proxy, so the central question is how far you can trust it. Useful experiments plot a proxy against an independent measure as optimization proceeds, and look for where the two separate. The same machinery with a <em>verifiable</em> reward, such as a passing unit test or a correct final number, avoids part of the problem, and it is the subject of research week 45.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>If you have a tuned model and a few thousand honest comparisons, DPO is a manageable project: one training script, two copies of the model, no serving loop. Spend the effort on the pairs. Check that chosen and rejected do not differ systematically in length or format, because that is what the model will learn first. Then track a win rate judged by people, together with length, refusal rate and your old task metrics.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Comparisons are easier to give and more consistent than scores, and they work where no single right answer exists.</li>
+    <li>A policy gradient makes an action more likely when it paid more than usual, and less likely when it paid less.</li>
+    <li>A reward model turns pairs into scores with the loss \(-\log\sigma(r_w - r_l)\), which sees only differences.</li>
+    <li>RLHF optimizes a learned reward minus a penalty for leaving the reference, because the reward can be trusted only near where it was trained.</li>
+    <li>DPO reaches for the same goal with one loss on fixed pairs, comparing how much each reply's log-probability has changed from the reference.</li>
+    <li>Beta sets the length of the leash, and only an independent measurement shows when it is too long.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: bandit */
+  (function () {
+    var NAMES = ['A', 'B', 'C', 'D'], COL = [C.blue, C.amber, C.violet, C.teal], r, th, base, hist, n, last, lastR, acc;
+    function reset(st) { r = VZ.rng(17 + (st && st.seed || 0)); th = [0, 0, 0, 0]; base = 0; hist = [[0.25, 0.25, 0.25, 0.25]]; n = 0; last = -1; lastR = 0; acc = 0; }
+    reset();
+    function press(st) {
+      var p = VZ.softmax(th), a = VZ.sample(p, r()), R = st['p' + a] + 0.25 * r.normal(), adv = R - (st.useb ? base : 0);
+      for (var k = 0; k < 4; k++) th[k] += st.lr * adv * ((k === a ? 1 : 0) - p[k]);
+      base += 0.05 * (R - base); n++; last = a; lastR = R; hist.push(VZ.softmax(th)); if (hist.length > 400) hist.shift();
+    }
+    VZ.stage('#v-bandit', {
+      height: function (w) { return w < 620 ? 500 : 350; }, animate: true, state: { seed: 0 },
+      controls: [
+        { type: 'slider', key: 'lr', label: 'Learning rate', min: 0.02, max: 2, step: 0.02, value: 0.2, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'p0', label: 'A pays', min: 0, max: 1, step: 0.05, value: 0.2, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'p1', label: 'B pays', min: 0, max: 1, step: 0.05, value: 0.5, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'p2', label: 'C pays', min: 0, max: 1, step: 0.05, value: 0.8, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'p3', label: 'D pays', min: 0, max: 1, step: 0.05, value: 0.3, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'toggle', key: 'useb', label: 'Use a baseline', value: true },
+        { type: 'button', label: 'Press once', onClick: function (st) { press(st); } },
+        { type: 'button', label: 'Reset', onClick: function (st) { st.seed++; reset(st); } }
+      ],
+      tick: function (s, st) { acc += s.dt * 30; while (acc > 1) { press(st); acc -= 1; } },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, p = VZ.softmax(th), L = nar ? { x: 14, y: 40, w: s.w - 28, h: 190 } : { x: 14, y: 40, w: s.w * 0.42, h: s.h - 90 }, R = nar ? { x: 4, y: 274, w: s.w - 8, h: s.h - 280 } : { x: s.w * 0.42 + 30, y: 30, w: s.w * 0.58 - 40, h: s.h - 40 };
+        VZ.text(ctx, 'Policy: chance of pressing', L.x, 18, { size: 13, weight: 600 });
+        VZ.bars(ctx, p, L, { vertical: true, max: 1, labels: NAMES, color: function (i) { return i === last ? COL[i] : VZ.mix(C.panel, COL[i], 0.65); } });
+        var bw = L.w / 4, H = L.h - 36, b0 = L.y + L.h - 20;
+        for (var i = 0; i < 4; i++) { var y = b0 - st['p' + i] * H; VZ.line(ctx, L.x + i * bw + 4, y, L.x + (i + 1) * bw - 4, y, { color: C.green, width: 2, dash: [5, 4] }); }
+        VZ.text(ctx, last < 0 ? 'green: average payout' : 'pressed ' + NAMES[last] + ', got ' + VZ.fmt(lastR, 2) + '  (average so far ' + VZ.fmt(base, 2) + ')', L.x, L.y + L.h + 16, { size: 12, color: C.dim });
+        VZ.text(ctx, 'How the policy changed', R.x + 40, R.y - 12, { size: 13, weight: 600 });
+        var n0 = n - hist.length + 1, xs = hist.map(function (_, q) { return n0 + q; }), P = VZ.plot(ctx, R, { xmin: n0, xmax: Math.max(50, n), ymin: 0, ymax: 1, xlabel: 'presses (the last 400)', yticks: [0, 0.5, 1] });
+        for (i = 0; i < 4; i++) VZ.curve(ctx, P, xs, hist.map(function (h) { return h[i]; }), { color: COL[i], width: 2 });
+        VZ.legend(ctx, NAMES.map(function (m, q) { return { label: m, color: COL[q] }; }), P.x + P.w - 158, P.y + 14, { size: 12 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: reward model */
+  (function () {
+    var N = 10, q = VZ.range(N).map(function (i) { return -2 + 4 * i / (N - 1) + (i % 2 ? 0.13 : -0.13); }), sc, r, n, acc, pair;
+    function reset() { sc = q.map(function () { return 0; }); r = VZ.rng(31); n = 0; acc = 0; pair = null; }
+    reset();
+    function compare(st) {
+      var i = r.int(N), j = (i + 1 + r.int(N - 1)) % N, pi = VZ.sigmoid((q[i] - q[j]) / st.noise), w = r() < pi ? i : j, l = w === i ? j : i;
+      var g = 1 - VZ.sigmoid(sc[w] - sc[l]), lr = Math.max(0.03, 0.5 / (1 + n / 150)); sc[w] += lr * g; sc[l] -= lr * g; n++; pair = [w, l];
+    }
+    function order() { var ok = 0, t = 0; for (var i = 0; i < N; i++) for (var j = i + 1; j < N; j++) { t++; if ((q[i] - q[j]) * (sc[i] - sc[j]) > 0) ok++; } return ok / t; }
+    VZ.stage('#v-reward', {
+      height: function (w) { return w < 620 ? 400 : 380; }, animate: true,
+      controls: [
+        { type: 'slider', key: 'noise', label: 'Judge noise', min: 0.2, max: 4, step: 0.1, value: 1, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'button', label: 'One comparison', onClick: function (st) { compare(st); } }, { type: 'button', label: 'Reset', onClick: reset }],
+      onChange: function (k) { if (k === 'noise') reset(); },
+      tick: function (s, st) { if (n > 4000) return; acc += s.dt * (n < 20 ? 4 : 60); while (acc > 1) { compare(st); acc -= 1; } },
+      draw: function (ctx, s, st) {
+        var ym = Math.max(2.5, VZ.max(sc.map(Math.abs)) * 1.15), P = VZ.plot(ctx, { x: 6, y: 62, w: s.w - 14, h: s.h - 68 }, { xmin: -2.5, xmax: 2.5, ymin: -ym, ymax: ym, xlabel: 'hidden quality', ylabel: 'learned score' });
+        if (pair) VZ.line(ctx, P.X(q[pair[0]]), P.Y(sc[pair[0]]), P.X(q[pair[1]]), P.Y(sc[pair[1]]), { color: C.dim, width: 1.5, dash: [4, 4] });
+        q.forEach(function (v, i) { var c = pair && i === pair[0] ? C.green : pair && i === pair[1] ? C.rose : C.amber; VZ.circle(ctx, P.X(v), P.Y(sc[i]), 7, { fill: c }); });
+        VZ.text(ctx, n + ' comparisons.  Pairs in the right order: ' + Math.round(order() * 100) + '%', 14, 18, { size: 13, weight: 600 });
+        VZ.legend(ctx, [{ label: 'just won', color: C.green }, { label: 'just lost', color: C.rose }, { label: 'others', color: C.amber }], 14, 42);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: pipeline */
+  VZ.stage('#v-pipe', {
+    height: function (w) { return w < 620 ? 430 : 330; },
+    controls: [{ type: 'steps', key: 'step', captions: [
+      'Start from an instruction-tuned model (week 29). It already gives sensible replies.',
+      'Sample two replies for each of many prompts and let judges mark the better one.',
+      'Train a reward model on those pairs. From now on it stands in for the judges, and it is frozen after this step.',
+      'Freeze a copy of the starting model as the reference. Then loop: the policy writes a reply, the reward model scores it, drifting from the reference costs points, and the policy is updated.'] }],
+    draw: function (ctx, s, st) {
+      var nar = s.w < 620, k = VZ.prog(s.stepT, 0.5, 0), step = st.step, bw = nar ? (s.w - 48) / 2 : Math.min(200, (s.w - 160) / 3), bh = 54;
+      var pos = nar ? { sft: [14, 20], pairs: [34 + bw, 20], rm: [34 + bw, 130], pol: [14, 240], ref: [14, 130], upd: [34 + bw, 240] }
+        : { sft: [20, 30], pairs: [20 + bw + 60, 30], rm: [20 + 2 * (bw + 60), 30], ref: [20, 200], pol: [20 + bw + 60, 200], upd: [20 + 2 * (bw + 60), 200] };
+      function box(id, a, b, from, hot) { var p = pos[id]; if (step < from) { VZ.rrect(ctx, p[0], p[1], bw, bh, 9, { stroke: C.grid, width: 1.2, dash: [5, 5] }); VZ.text(ctx, a, p[0] + bw / 2, p[1] + bh / 2, { size: 12.5, align: 'center', color: C.faint }); return; } var al = step === from ? k : 1; VZ.rrect(ctx, p[0], p[1], bw, bh, 9, { fill: hot ? C.amber : C.panel, stroke: hot ? null : C.axis, width: 1.2, alpha: al }); VZ.text(ctx, a, p[0] + bw / 2, p[1] + 19, { size: 13, weight: 700, align: 'center', color: hot ? C.bg : C.ink, alpha: al }); VZ.text(ctx, b, p[0] + bw / 2, p[1] + 38, { size: 11.5, align: 'center', color: hot ? C.bg : C.dim, alpha: al }); }
+      function link(x1, y1, x2, y2, from, col, t, tx, ty, al) { if (step < from) return; var a = step === from ? k : 1; VZ.arrow(ctx, x1, y1, x2, y2, { color: col || C.dim, width: 2, alpha: a }); if (t) VZ.text(ctx, t, tx, ty, { size: 11.5, color: col || C.dim, align: al || 'center', alpha: a }); }
+      box('sft', 'Tuned model', 'from week 29', 0, false); box('pairs', 'Comparisons', 'prompt, chosen, rejected', 1, false); box('rm', 'Reward model', step === 2 ? 'learning from pairs' : 'frozen', 2, step === 2);
+      box('ref', 'Reference', 'frozen copy', 3, false); box('pol', 'Policy', 'being trained', 3, true); box('upd', 'Reward − β·KL', 'one number per reply', 3, false);
+      var P = pos;
+      if (nar) {
+        link(P.sft[0] + bw + 2, 47, P.pairs[0] - 2, 47, 1); link(P.pairs[0] + bw / 2, 20 + bh + 3, P.rm[0] + bw / 2, 130 - 3, 2);
+        link(P.sft[0] + bw / 2, 20 + bh + 3, P.ref[0] + bw / 2, 130 - 3, 3); link(P.ref[0] + bw / 2, 130 + bh + 3, P.pol[0] + bw / 2, 240 - 3, 3, C.dim, 'same start', P.ref[0] + bw / 2 + 8, 212, 'left');
+        link(P.pol[0] + bw + 2, 256, P.upd[0] - 2, 256, 3, C.blue); link(P.upd[0] - 2, 278, P.pol[0] + bw + 2, 278, 3, C.green); link(P.rm[0] + bw / 2, 130 + bh + 3, P.upd[0] + bw / 2, 240 - 3, 3, C.dim, 'score', P.rm[0] + bw / 2 + 8, 212, 'left');
+        if (step === 3) { VZ.legend(ctx, [{ label: 'replies', color: C.blue }, { label: 'update', color: C.green }], 14, 320); VZ.wrap(ctx, 'In memory at once: the policy, the reference, the reward model, and (in PPO) a value model for the baseline.', 14, 340, s.w - 28, { size: 12.5, color: C.dim, alpha: k }); }
+      } else {
+        link(P.sft[0] + bw + 4, 57, P.pairs[0] - 4, 57, 1, C.dim, 'sample', P.sft[0] + bw + 30, 42); link(P.pairs[0] + bw + 4, 57, P.rm[0] - 4, 57, 2, C.dim, 'train', P.pairs[0] + bw + 30, 42);
+        link(P.sft[0] + bw / 2, 30 + bh + 4, P.ref[0] + bw / 2, 196, 3, C.dim, 'copy', P.sft[0] + bw / 2 + 8, 142, 'left'); link(P.sft[0] + bw * 0.8, 30 + bh + 4, P.pol[0] + bw * 0.25, 196, 3, C.dim, 'copy', P.pairs[0] - 2, 118, 'left');
+        link(P.pol[0] + bw + 4, 214, P.upd[0] - 4, 214, 3, C.blue, 'replies', P.pol[0] + bw + 30, 201); link(P.upd[0] - 4, 240, P.pol[0] + bw + 4, 240, 3, C.green, 'update', P.pol[0] + bw + 30, 254);
+        link(P.rm[0] + bw / 2, 30 + bh + 4, P.upd[0] + bw / 2, 196, 3, C.dim, 'score', P.rm[0] + bw / 2 + 8, 142, 'left');
+        if (step === 3) { VZ.arc(ctx, P.ref[0] + bw / 2, 200 + bh + 4, P.upd[0] + bw / 2, 200 + bh + 4, { bend: -0.09, color: C.rose, width: 1.6, head: 8, dash: [5, 4], alpha: k }); VZ.text(ctx, 'distance from the reference', P.pol[0] + bw / 2, 200 + bh + 52, { size: 11.5, color: C.rose, align: 'center', alpha: k }); }
+      }
+    }
+  });
+
+  /* ---------------------------------------------------------------- figure 4: reward versus distance, solved exactly */
+  (function () {
+    var Ls = VZ.range(40).map(function (i) { return i + 1; }), g = Ls.map(function (l) { return Math.exp(-0.5 * Math.pow((l - 10) / 3.5, 2)); }), z = VZ.sum(g), ref = g.map(function (v) { return v / z; });
+    var proxy = Ls.map(function (l) { return 0.25 * l; }), truth = Ls.map(function (l) { var e = Math.max(l - 10, 0); return 0.25 * l - 0.009 * e * e - 0.0009 * e * e * e; });
+    function solve(b) { var p = VZ.softmax(ref.map(function (v, i) { return Math.log(v) + proxy[i] / b; })), kl = 0; p.forEach(function (v, i) { if (v > 1e-300) kl += v * (Math.log(v) - Math.log(ref[i])); }); return { p: p, kl: kl, r: VZ.dot(p, proxy), t: VZ.dot(p, truth), len: VZ.dot(p, Ls) }; }
+    var path = VZ.linspace(Math.log(0.18), Math.log(20), 90).map(function (e) { return solve(Math.exp(e)); });
+    VZ.stage('#v-hack', {
+      height: function (w) { return w < 620 ? 560 : 370; },
+      controls: [{ type: 'slider', key: 'lb', label: 'Penalty β', min: Math.log(0.18), max: Math.log(20), step: 0.01, value: Math.log(3), fmt: function (v) { return Math.exp(v).toFixed(2); } }],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, o = solve(Math.exp(st.lb)), L = nar ? { x: 4, y: 46, w: s.w - 8, h: 210 } : { x: 4, y: 46, w: s.w * 0.48, h: s.h - 52 }, R = nar ? { x: 4, y: 312, w: s.w - 8, h: s.h - 316 } : { x: s.w * 0.5, y: 46, w: s.w * 0.5 - 6, h: s.h - 52 };
+        VZ.text(ctx, 'How long are the replies?', L.x + 10, 16, { size: 13, weight: 600 }); VZ.legend(ctx, [{ label: 'reference', color: C.blue }, { label: 'policy', color: C.amber }], L.x + 10, 36);
+        var P = VZ.plot(ctx, L, { xmin: 0, xmax: 41, ymin: 0, ymax: Math.max(0.14, VZ.max(o.p) * 1.1), xlabel: 'words in the reply', ylabel: 'probability' }), bw = P.w / 41;
+        Ls.forEach(function (l, i) { VZ.rrect(ctx, P.X(l) - bw * 0.45, P.Y(ref[i]), bw * 0.9, P.Y(0) - P.Y(ref[i]), 1, { fill: VZ.alpha(C.blue, 0.45) }); VZ.rrect(ctx, P.X(l) - bw * 0.3, P.Y(o.p[i]), bw * 0.6, P.Y(0) - P.Y(o.p[i]), 1, { fill: C.amber }); });
+        var ty = R.y - 30; VZ.text(ctx, 'Average score against distance', R.x + 10, ty, { size: 13, weight: 600 }); VZ.legend(ctx, [{ label: 'reward model says', color: C.amber }, { label: 'true quality', color: C.green }], R.x + 10, ty + 20);
+        var Q = VZ.plot(ctx, R, { xmin: 0, xmax: 12, ymin: -3, ymax: 7, xlabel: 'distance from the reference (KL)', ylabel: 'average score' });
+        VZ.curve(ctx, Q, path.map(function (q) { return q.kl; }), path.map(function (q) { return q.r; }), { color: C.amber }); VZ.curve(ctx, Q, path.map(function (q) { return q.kl; }), path.map(function (q) { return q.t; }), { color: C.green });
+        VZ.line(ctx, Q.X(o.kl), Q.y, Q.X(o.kl), Q.y + Q.h, { color: C.dim, dash: [4, 4], width: 1.2 }); VZ.circle(ctx, Q.X(o.kl), Q.Y(o.r), 6, { fill: C.amber }); VZ.circle(ctx, Q.X(o.kl), Q.Y(o.t), 6, { fill: C.green });
+        VZ.label(ctx, 'average length ' + VZ.fmt(o.len, 1) + ' words', Q.x + Q.w - 8, Q.y + Q.h - 40, { align: 'right', size: 12, color: C.ink }); VZ.label(ctx, 'reward ' + VZ.fmt(o.r, 2) + ',  true ' + VZ.fmt(o.t, 2), Q.x + Q.w - 8, Q.y + Q.h - 15, { align: 'right', size: 12, color: o.t < 2.45 ? C.rose : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: DPO sandbox */
+  (function () {
+    var RW = -14, RL = -11;
+    VZ.stage('#v-dpo', {
+      height: function (w) { return w < 620 ? 610 : 390; },
+      controls: [
+        { type: 'slider', key: 'w', label: 'log π(chosen)', min: -24, max: -4, step: 0.5, value: -12, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'l', label: 'log π(rejected)', min: -24, max: -4, step: 0.5, value: -13, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'b', label: 'β', min: 0.05, max: 2, step: 0.05, value: 0.3, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'button', label: 'Model = reference', onClick: function (st) { st.w = RW; st.l = RL; } },
+        { type: 'button', label: 'One gradient push', onClick: function (st) { var g = st.b * VZ.sigmoid(-st.b * ((st.w - RW) - (st.l - RL))), h = Math.max(0.5, Math.round(g * 10 * 2) / 2); st.w = Math.min(-4, st.w + h); st.l = Math.max(-24, st.l - h); } }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, dw = st.w - RW, dl = st.l - RL, m = dw - dl, z = st.b * m, loss = Math.log(1 + Math.exp(-z)), push = st.b * VZ.sigmoid(-z), f = function (v) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1); };
+        var L = nar ? { x: 14, w: s.w - 28 } : { x: 14, w: s.w * 0.5 - 24 }, X = function (v) { return L.x + 8 + (v + 25) / 23 * (L.w - 16); };
+        VZ.text(ctx, 'Log-probability of each whole reply', L.x, 18, { size: 13, weight: 600 });
+        [['Chosen', RW, st.w, C.green, dw, 1], ['Rejected', RL, st.l, C.rose, dl, -1]].forEach(function (q, i) {
+          var y = 78 + i * 92; VZ.text(ctx, q[0], L.x, y - 30, { size: 13, weight: 600, color: q[3] }); VZ.text(ctx, 'change ' + f(q[4]), L.x + L.w, y - 30, { size: 12.5, align: 'right', mono: true, color: C.ink });
+          VZ.line(ctx, X(-25), y, X(-2), y, { color: C.axis, width: 2 }); VZ.circle(ctx, X(q[1]), y, 7, { stroke: C.blue, width: 2.5, fill: C.bg }); if (Math.abs(q[4]) > 0.4) VZ.line(ctx, X(q[1]) + (q[4] > 0 ? 8 : -8), y, X(q[2]), y, { color: q[3], width: 4, alpha: 0.6 });
+          VZ.circle(ctx, X(q[2]), y, 6.5, { fill: q[3] }); var len = push / 2 * (L.w * 0.35) * 2; len = Math.min(len, L.w * 0.35); if (len > 2) { var x0 = VZ.clamp(X(q[2]), L.x + (q[5] < 0 ? len : 0), L.x + L.w - (q[5] > 0 ? len : 0)); VZ.arrow(ctx, x0, y + 20, x0 + q[5] * len, y + 20, { color: C.amber, width: 3 }); }
+        });
+        VZ.legend(ctx, [{ label: 'reference', color: C.blue }, { label: 'gradient push', color: C.amber }], L.x, 214);
+        var y = 244, rows = [['margin', f(dw) + ' − (' + f(dl) + ') = ' + f(m)], ['β × margin', st.b.toFixed(2) + ' × ' + f(m) + ' = ' + (z >= 0 ? '+' : '−') + Math.abs(z).toFixed(2)], ['σ( … )', VZ.sigmoid(z).toFixed(3)], ['loss', loss.toFixed(3)], ['push on each', push.toFixed(3)]];
+        rows.forEach(function (q, i) { VZ.text(ctx, q[0], L.x, y + i * 23, { size: 12.5, color: C.dim }); VZ.text(ctx, q[1], L.x + L.w, y + i * 23, { size: 12.5, mono: true, align: 'right', weight: i === 3 ? 700 : 500, color: i === 3 ? C.rose : i === 4 ? C.amber : C.ink }); });
+        var B = nar ? { x: 4, y: 384, w: s.w - 8, h: s.h - 388 } : { x: s.w * 0.5 + 6, y: 30, w: s.w * 0.5 - 14, h: s.h - 40 };
+        VZ.text(ctx, 'Loss against margin, at this β', B.x + 44, B.y - 12, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, B, { xmin: -20, xmax: 20, ymin: 0, ymax: 4, xlabel: 'margin', ylabel: 'loss' });
+        VZ.fn(ctx, P, function (v) { return Math.log(1 + Math.exp(-st.b * v)); }, { color: C.rose }); VZ.line(ctx, P.x, P.Y(Math.log(2)), P.x + P.w, P.Y(Math.log(2)), { color: C.faint, dash: [4, 4], width: 1 }); VZ.text(ctx, 'log 2', P.x + P.w - 6, P.Y(Math.log(2)) - 9, { size: 11.5, color: C.dim, align: 'right' });
+        VZ.circle(ctx, P.X(VZ.clamp(m, -20, 20)), P.Y(Math.min(loss, 4)), 7, { fill: C.amber });
+        if (loss > 4 || Math.abs(m) > 20) VZ.label(ctx, 'off the chart: loss ' + loss.toFixed(1), P.x + P.w - 8, P.y + 16, { align: 'right', color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'In the bandit, all four probabilities are 0.25, the baseline is 0.6, and you press A and receive 0.4. What happens to A’s score and to the others?',
+      options: ['A rises and the others fall', 'All four fall', 'A falls and the others rise', 'Nothing, because the reward was positive'],
+      answer: 2, why: 'The reward was below the baseline, so \\(R - b = -0.2\\) and the usual push is reversed: A becomes less likely, and the other three become more likely. See “Just enough reinforcement learning”.' },
+    { q: 'You add 50 to every score a reward model gives. What changes in the loss \\(-\\log\\sigma(r_w - r_l)\\)?',
+      options: ['Nothing', 'It rises by 50', 'It falls toward zero', 'It becomes negative'],
+      answer: 0, why: 'The loss depends only on the difference, and the 50 cancels. So a single reward has no meaning by itself; only comparisons between replies do. See “A reward model from pairs”.' },
+    { q: 'During RLHF the average reward climbs steadily, while people prefer the outputs from an hour ago. What is going on, and what is the most direct remedy?',
+      options: ['The learning rate is too low; raise it', 'The reward model is broken and should output larger numbers', 'The judges are wrong, because the reward is still rising', 'Reward hacking: the policy has drifted to where the reward model is unreliable; strengthen the KL penalty or stop earlier'],
+      answer: 3, why: 'The reward is a stand-in, trusted only near the replies it was trained on. The independent signal, people, is what shows the split. See “Reward hacking”.' },
+    { q: 'The reference gives the chosen reply a log-probability of −30 and the rejected one −20. The model gives −27 and −21. With β = 0.5, what goes into the sigmoid?',
+      options: ['\\(0.5 \\times (-27 + 21) = -3\\)', '\\(0.5 \\times (3 - (-1)) = 2\\)', '\\(0.5 \\times (3 - 1) = 1\\)', '\\(3 - (-1) = 4\\)'],
+      answer: 1, why: 'The chosen reply changed by \\(-27 - (-30) = +3\\), and the rejected one by \\(-21 - (-20) = -1\\). The margin is 4, times β gives 2. The first option forgets the reference. See “DPO: skip the middle step”.' },
+    { q: 'After DPO your model wins every comparison on style, and one in ten replies is garbled. Which change would you try first?',
+      options: ['Lower β', 'Remove the reference model', 'Raise β (or train for fewer steps), and track a measure of fluency', 'Train longer until the loss is zero'],
+      answer: 2, why: 'Garbled text means the model has moved too far from the reference. A larger β is satisfied by a smaller margin and keeps the model closer. Lowering β or training longer pushes further out. See the table in “What it does to a real (tiny) model”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

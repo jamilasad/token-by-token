@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 42 · Interpretability I: looking inside · Token by Token</title>
+<meta name="description" content="Open a trained transformer and find out how it works: the residual stream, direct logit attribution, the logit lens, attention patterns, linear probes with controls, and activation patching.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r42">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Interpretability I: looking inside</h1>
+  <p class="lede">A trained model gives the right answer. How did it get there? This week you open a small transformer, read its internal state at every step, and then change that state on purpose to find out which parts of it matter.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 41 you learned to test a claim with an experiment. Now the thing under study is the model itself. <span class="term">Interpretability</span> is the attempt to explain a model's behavior by what happens inside it, in terms that a person can check. It is young, and most of its tools are easy to misread, so this week pairs every tool with what it cannot tell you.</p>
+  <p>You will use five tools on one model. The model is real: the figures on this page run the transformer you train in the lesson notebook, with its weights copied into the page. Every number you see comes out of its forward pass.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Describe a transformer as parts that read from and write to one shared stream of vectors.</li>
+    <li>Split a final logit into one exact contribution per part.</li>
+    <li>Apply the logit lens and say what the model would answer at each depth.</li>
+    <li>Explain why an attention pattern is a clue and not a proof, and run the test that settles it.</li>
+    <li>Train a linear probe together with a control task and report both.</li>
+    <li>Use activation patching to locate where a piece of information lives and when it moves.</li>
+  </ul>
+</section>
+
+<section id="subject">
+  <h2>A model small enough to have an answer</h2>
+  <p>Large models give interpretability researchers a problem: when a tool says something surprising, nobody knows the truth to compare it with. So we start with a task that can be solved in only a few ways. The input is four letter-digit pairs and then a question letter:</p>
+  <blockquote>c 4 a 7 f 1 h 9 a → 7</blockquote>
+  <p>The model must output the digit that followed the question letter. Letters and digits are random every time, so it has to look the answer up. It has two transformer blocks, one attention head in each, vectors of 32 numbers, and no layer normalization. It gets 2,000 out of 2,000 fresh sequences right.</p>
+  <p>A single attention step cannot do this. The last position can find the earlier “a”, but the answer is one place further right. Two steps can, in two ways:</p>
+  <ul>
+    <li><strong>Plan A, label the digits.</strong> In block 1 each digit looks one place left and writes down the letter it finds. In block 2 the last position looks for the digit labeled “a”.</li>
+    <li><strong>Plan B, find the spot.</strong> In block 1 the last position finds the earlier “a” and notes its position. In block 2 it looks one place to the right of that.</li>
+  </ul>
+  <p>Both plans score 100%. No test set can separate them. Pick the one you would bet on, and keep the bet in mind.</p>
+</section>
+
+<section id="stream">
+  <h2>The residual stream is a shared workspace</h2>
+  <p>In week 20 you added residual connections: each part computes something from its input and <em>adds</em> the result to that input. Follow one position through the network and you see one vector that is never replaced, only added to. That running vector is the <span class="term">residual stream</span>. Every attention layer and feed-forward layer reads the current vector, computes, and writes by adding. Parts have no other way to communicate. If block 2 uses something from block 1, it went through the stream.</p>
+  <p>Call the starting vector \(h_0\) (token plus position embedding) and let \(\Delta_1, \dots, \Delta_4\) be what the four parts write. The final state is a sum:</p>
+  <div class="math-block">\[ h_{\text{final}} = h_0 + \Delta_{\text{attn 1}} + \Delta_{\text{mlp 1}} + \Delta_{\text{attn 2}} + \Delta_{\text{mlp 2}} \]</div>
+  <p>The logits are the readout matrix \(W_U\) times this state, and a matrix times a sum is the sum of the products:</p>
+  <div class="math-block">\[ W_U h_{\text{final}} = W_U h_0 + W_U \Delta_{\text{attn 1}} + W_U \Delta_{\text{mlp 1}} + W_U \Delta_{\text{attn 2}} + W_U \Delta_{\text{mlp 2}} \]</div>
+  <p>So every part gets its own share of every logit. Reading off those shares is <span class="term">direct logit attribution</span>. Because softmax ignores a constant added to all logits, we track a margin: the logit of the right digit minus the average of the other nine.</p>
+
+  <figure class="viz" id="v-stream">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Who wrote the answer?</strong> The stream at the last position, from left to right. Each part reads it and adds to it. The bar under a part is its direct contribution to the margin of the right digit, computed from the trained model on the input shown. Step through the parts, then change the question or draw new digits.</figcaption>
+  </figure>
+
+  <p>Block 2 writes nearly everything, its attention layer first. Block 1's bars are close to zero. It would be easy to conclude that block 1 does nothing. Resist it. This tool measures only what a part adds <em>directly</em> to the final answer. A part that prepares something for a later part gets no credit. We will see how large that gap is.</p>
+  <p>Large models normalize the stream just before the readout. Then the split is exact only if you hold the normalization's scale fixed at the value it had in the real run, which is the usual practice.</p>
+</section>
+
+<section id="lens">
+  <h2>The logit lens</h2>
+  <p>The readout turns the final state into logits. Every earlier state is a vector of the same size, living in the same stream. So nothing stops you from applying the readout early. The <span class="term">logit lens</span> does that at every depth and asks: if the model had to answer now, what would it say?</p>
+
+  <figure class="viz" id="v-lens">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The answer appearing.</strong> Each row is the state of the last position after one part, passed through the final readout and a softmax. Columns are the ten possible digits. The digits that occur in the input are marked in blue. Move the slider to read one row, and draw new inputs to see which features of the picture are stable.</figcaption>
+  </figure>
+
+  <p>Draw several new inputs and watch the middle rows. Before block 2 the model often leans toward digits that appear in the input, without knowing which one is asked for. Over 2,000 sequences the lens gives those digits 34% of the probability at the start and 55% after block 1's attention. The top guess is right 11%, then 29%, then 100% of the time, and the jump comes exactly at block 2's attention.</p>
+  <p>The caution: the readout was trained for the last state only. An early state may hold the answer in a form that this particular matrix cannot read. A clear lens picture is informative. A blurry one may only mean that you looked through the wrong glass. In larger models, people sometimes train a small correction for each layer to reduce this problem.</p>
+</section>
+
+<section id="attention">
+  <h2>What attention patterns prove, and what they do not</h2>
+  <p>Attention weights are the most looked-at numbers in a transformer. Each row says where one position took its information from, in one head of one layer. For our model they look like a direct answer: in block 1, digits put 94% of their weight on the letter before them, and in block 2 the last position puts 98% on the right digit. That smells like Plan A.</p>
+  <p>But look at the last row of block 1. The question position spreads its attention over all four digits, 95% in total. A tempting story follows: block 1 gathers the candidates, block 2 picks one. The logit lens even agrees, since the candidates' digits became more likely. Is the story true? Ask what happens when that step is removed.</p>
+
+  <figure class="viz" id="v-attn">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Look, then remove.</strong> The two attention patterns of the trained model: rows are the positions doing the looking, columns are what they look at. Choose what to delete from block 1's attention output and watch the final probabilities. The outlined rows are the ones whose output is deleted.</figcaption>
+  </figure>
+
+  <p>Delete block 1's attention at the last position and the answer survives. Over 2,000 sequences accuracy stays at 100%. The gathering step is visible in two tools and makes no difference to the result. Now delete block 1's attention at the digits. Accuracy drops to 27%, about what you get by naming one of the four digits at random. The modest glance to the left was the essential step, although its direct attribution was near zero.</p>
+  <p>Removing a part's output to see what breaks is the ablation of week 41, applied inside a model. The rule that follows is worth memorizing: <strong>a pattern shows where information could have come from. Only an intervention shows whether it mattered.</strong></p>
+</section>
+
+<section id="probes">
+  <h2>Linear probes</h2>
+  <p>Plan A makes a precise prediction: after block 1, the state at each digit position contains the name of the letter before it. A <span class="term">linear probe</span> tests that. Collect states from many inputs, label each with the property you care about (here, which of 8 letters came before), and train a linear classifier to predict the label from the state. If it succeeds on held-out states, the property is there, in a form one matrix can read.</p>
+  <p>There is a trap. A probe is itself a trained model, and it may learn the task on its own. Suppose you give it <em>random</em> labels, fixed once for each letter-digit combination. The transformer has no reason to represent those, so whatever accuracy the probe reaches is the probe's own work. This is a <span class="term">control task</span>, and the gap between the real task and the control is called <span class="term">selectivity</span>.</p>
+
+  <figure class="viz" id="v-probe">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A probe and its control.</strong> Left: held-out accuracy of probes trained in the lesson notebook on the states at the digit positions (true numbers; chance is 0.125). Right: a sandbox with synthetic points in two dimensions, labeled as such, where you are the probe. Turn and shift the line to separate the colors, then try the ring, where no line can work.</figcaption>
+  </figure>
+
+  <p>At the start the probe is at chance: a digit's embedding knows nothing of its neighbor. After block 1's attention it is at 100%, and the control is far behind at 49%. That is good evidence for Plan A. Switch the chart to the larger probe, with a hidden layer, and the control climbs to 100% too. A probe that strong can learn any labeling of 80 combinations, so its success on the real task says little. Prefer the simplest probe that works.</p>
+  <p>The ring in the sandbox shows the opposite error. The two classes are perfectly distinct and a line still fails. A failed linear probe means “not readable by one matrix”, which is not “absent”.</p>
+  <p>And even a perfect, selective probe shows only that the information is <em>present</em>. The candidates in the last section were present too, and unused.</p>
+</section>
+
+<section id="patching">
+  <h2>Activation patching</h2>
+  <p>The strongest tool of the week combines comparison with intervention. <span class="term">Activation patching</span> needs two inputs that differ in one respect and have different answers: a <em>clean</em> one and a <em>corrupted</em> one.</p>
+  <ol>
+    <li>Run the clean input and save every state.</li>
+    <li>Run the corrupted input. The answer changes.</li>
+    <li>Run the corrupted input again. At one depth and one position, overwrite the state with the saved clean one, and let the rest of the network continue from there.</li>
+    <li>Measure how much of the clean answer comes back.</li>
+  </ol>
+  <p>Let \(g\) be the logit of the clean answer minus the logit of the corrupted answer. The score is</p>
+  <div class="math-block">\[ \text{recovery} = \frac{g_{\text{patched}} - g_{\text{corrupted}}}{g_{\text{clean}} - g_{\text{corrupted}}} \]</div>
+  <p>Zero means the patch did nothing. One means that this single state was enough to bring the clean answer back. Do it for every depth and position and you have a map.</p>
+
+  <figure class="viz" id="v-patch">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Tracking one piece of information.</strong> Each cell is the state of one position (column) after one part (row, top to bottom). Step through the clean run, the corrupted run, a single patch and the full sweep. Blue cells match the clean run and rose cells differ from it. Choose what to corrupt, then use the sliders or select a cell to move the patch.</figcaption>
+  </figure>
+
+  <p>Do these three in order, looking at the full sweep each time.</p>
+  <ul>
+    <li><strong>Question.</strong> Only the last token changes. The information sits in the last column all the way down.</li>
+    <li><strong>Digit.</strong> The changed digit matters at its own position until block 2's attention copies it to the last position. Information moves only in attention rows, because attention is the only part that connects positions.</li>
+    <li><strong>Letters.</strong> The letters of pairs 2 and 4 are swapped. At the start the difference lies on the two letters. After block 1's attention it lies one place to the right, on the two digits. After block 2's attention it is at the last position.</li>
+  </ul>
+  <p>The third map decides the bet. Plan B requires that after block 1 the <em>last</em> position carries what it found out about the letters. It carries nothing: recovery there is 0. The digits carry it. This model uses Plan A, and the practice notebook checks two more seeds.</p>
+  <p>Why does neither digit cell reach 1? Because the corruption touched two places, and a patch repairs one. In the first example the two cells recover 0.29 and 0.64, and averaged over 390 sequences in the notebook they recover about half each. Reading a patching map always includes asking what exactly was corrupted.</p>
+  <p>The code is short. A forward hook that returns a value replaces the output of the module it is attached to:</p>
+<pre><code class="language-python">def run_with_patch(model, x, point, position, clean_states):
+    def hook(module, inputs, output):
+        output = output.clone()
+        output[:, position] = clean_states[:, position]
+        return output                              # replaces the module's output
+    handle = model.points[point].register_forward_hook(hook)
+    try:
+        return model(x)[:, -1]
+    finally:
+        handle.remove()                            # or the next run is patched too</code></pre>
+</section>
+
+<section id="together">
+  <h2>Putting the evidence together</h2>
+  <p>No single tool explained this model. Here is what each contributed.</p>
+  <table>
+    <thead><tr><th>Tool</th><th>Question it answers</th><th>What it said here</th><th>What it cannot say</th></tr></thead>
+    <tbody>
+      <tr><td>Direct logit attribution</td><td>Which part wrote the answer?</td><td>Block 2</td><td>Who prepared the ground</td></tr>
+      <tr><td>Logit lens</td><td>When is the answer readable?</td><td>From block 2's attention on</td><td>How it got there</td></tr>
+      <tr><td>Attention patterns</td><td>Where could information come from?</td><td>Digits look left; the question looks at one digit</td><td>Whether that was used</td></tr>
+      <tr><td>Linear probe</td><td>Is a property present and easy to read?</td><td>The letter, at the digit, after block 1</td><td>Whether it is used</td></tr>
+      <tr><td>Activation patching</td><td>Which state carries the difference?</td><td>Letters, then digits, then the last position</td><td>How it is encoded</td></tr>
+    </tbody>
+  </table>
+  <p>With all five you can write a mechanism a stranger could test: <em>block 1 labels each digit with the letter to its left, and block 2 uses the question letter to find the digit with the matching label and copies it.</em> In a model with billions of parameters no one can yet write such a sentence for most behaviors. The tools are the same. The search space is what changes.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The residual stream is a layer.”</strong> It has no parameters. It is the running vector at each position that all layers add to.</li>
+    <li><strong>“A part with no direct attribution is unimportant.”</strong> Block 1's attention contributes almost nothing directly, and deleting it at the digits costs 73 points of accuracy. Its effect is indirect.</li>
+    <li><strong>“The probe found it, so the model uses it.”</strong> The probe shows presence. Use has to be shown by changing the state and watching the output.</li>
+    <li><strong>“Patching tells me what the state means.”</strong> It tells you where the difference between two particular inputs is carried. Another pair of inputs can give another map.</li>
+    <li><strong>“Setting an output to zero is a neutral way to remove it.”</strong> Zero may be a value the later layers have never met. Replacing the output with its average over many inputs (<span class="term">mean ablation</span>), or with its value on another input, is often fairer.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>State the competing mechanisms before you look, and find a measurement on which they disagree. Here it was one cell of one map. Interpretability results are often presented as pictures that fit a story. Your job as a reader is to ask which other story would have produced the same picture, and as an author to run the test that separates them.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Two of these tools are useful in products today. Probes on internal states are cheap extra classifiers: they add almost no latency to a model that is already running, and teams use them to flag unwanted content or uncertainty. Patching helps with debugging, by showing which part of a long prompt drove an answer. Neither replaces testing behavior. Do not offer an attention map to a customer as an explanation.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>All parts of a transformer read from and add to the residual stream, and the logits are a linear readout of its final state.</li>
+    <li>Direct logit attribution splits a logit exactly among the parts, but gives no credit for indirect effects.</li>
+    <li>The logit lens applies the readout early and shows when an answer becomes readable.</li>
+    <li>Attention patterns and probes show what is available. Ablation and patching show what is used.</li>
+    <li>A probe result needs a control task, and the simplest probe that works is the most informative.</li>
+    <li>Patching clean states into a corrupted run traces where one piece of information lives at each depth.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- the trained model from notebooks/r42/lesson, running in the page */
+  /* Weights stored as 16-bit integers, each tensor scaled by its largest absolute value. */
+  var WMETA = [["token.weight",[18,32],1.01575],["position.weight",[9,32],1.03279],["parts.0.q.weight",[32,32],0.519983],["parts.0.k.weight",[32,32],0.555808],["parts.0.v.weight",[32,32],0.479762],["parts.0.o.weight",[32,32],0.459836],["parts.1.0.weight",[64,32],0.440206],["parts.1.0.bias",[64],0.201387],["parts.1.2.weight",[32,64],0.354187],["parts.1.2.bias",[32],0.117208],["parts.2.q.weight",[32,32],0.609088],["parts.2.k.weight",[32,32],0.514855],["parts.2.v.weight",[32,32],0.532375],["parts.2.o.weight",[32,32],0.548603],["parts.3.0.weight",[64,32],0.340971],["parts.3.0.bias",[64],0.213354],["parts.3.2.weight",[32,64],0.317411],["parts.3.2.bias",[32],0.135404],["readout.weight",[10,32],0.341111]];
+  var WDATA = 'rXPb+Jrh0fOnBNMhSwTAwGoV5Rq1D5AM/tzvAQsdx/H5zvIEsgnLWWjDUQ/P3Rb8ffNAFQcJis9l1+7Q+R0E4S4pOtSRS7DWsrcaEuTlb9sY3d4Zti3gNnMm/38hpgO0NPJ/Tt5wcg7K+XkW6tFMH0LX0ArI53q4x+WbFCe5pSJzDdMfNVsoB00ClCC/6jrN3abnCSKUQAoFDrxcQWXd1lApzTCiFnX18NZHDMj5WOvkIncWSvlU2G7e9Bvy+s8R2OHwMTDO1BUE8x4vjgYZ0lns5NZLnk766+JCzCdW//oh6uw13/h3sCTlUe9VxL4XM+CfWqruUgRVOsjz3+3R2A/A4SIhqvMnLtudBPce4iZII6QCjgEuB20NgcKMOe8xZxf5v0T/5efAFLH6Bgoy75DztwucLf787NSiDxgqf63Trpf/zRCs10kT4cnQSFwsne5PF+3e7talKuU4CErgyYIeRC173jncuxxgK5ZXb9BBE32vCCnIDnPFvsZTJBIc1wRWI3uezBc2/OBKaNBClkpaHDhVLjkFENENpLvH5iMF3OwHdM+D/Q33WRPa3IPZxLXYHZuIQhRAAv/bMKJz95rY0www3LrKdN6xrPchEDGWFtckLyGoA0oGkynCxkneN9IDx7QGVya/0/wVUjFU2/wWOqzsEFkJ79/pGK4PDRCg/A76PyJbCgoCTDZN2l75ecd69eoAasqnDrgU1CRtIycPqkeTr20A3OsgTZQeAxGEvhr2/8eK8tXH5y8B5p0Rng4ezu/v6yJKC8s6Sd9+uggHyCT7aoXXe9Z9RofXBPSS9iXM8+weKEjneO90IIg7GOqn6zci+17qDuMaAelxC67nMv9F4Fs0AjHRA4cOVNC926rzjQODXuKnVw6pyh02/KV5LzHg0BFiBcEx+BWZbN8vOlMFclgJ1tciHrgWjQqR0D/5ShSQEKcibB2PKTBGWhhArgoYys2irU4kH+djAzAhtOuw5S8cERJ7N+Qn//YaGHvSErZNEmhM0BaGRgMf8U56IEMUs2Q1RV/oBj9IL/qwLPVCt+i+eBYA8v3iGTFxPSnz/9AGt69sbwKT/y1AtAbvPJsrxm+a27qbbNhqtsXjjSCVEe8VtMKG0n4e3U4GIW4rQNCpz3c1CAwnDCk9zAOB5RrvwSXgO1rc9j1OoRHEEtTAXkMLgPvg+5T0zkDMxR/jHrwIDMIGtwHlpaXmnBYb8BMIelMxDprb2D+ANLf7FOpCBcoOFTcZxzHM5i+fvDQIiuMJ6vhKRcHgATDnTieQIbmibAqO+aW1te54pRb5UAEVGe7dBjjCX+rnsLGaPCRheQNpHlVDwMe4uY/iwiz6xSEZscP3ARYu0wV34TRB5TWQ123gZUQqIInXhh5W7tbdcxFvOQt3StYvBcf9zLcxGHNqt+jjvM7iQTrP4QTqKV86B+7ywdg/5KvZBS0PBpkouP7qw5adJFrG4EcI+8gG8HYsd9ci/Qc+3WfwQzwS7ebYBAwN7PVvIFgP20TN/vY5A1f1VycA3/xgEcsDUNYUKGgX6wEiFlHtofWBLvINNf8L5ET+UuWKH+/bPRSj3Asl3AqvDDAZmOPt0sr4DQwDD/3ZPMbSAM0kSO9k6/9/3yqU21H65hKnHaPoJQMO8zKvVP9CCd4HRvVcqvI+28uII0VCotyBP6gRse/Z6SMkeAEG8/QG/9MvEQT7e0Ln9ncafQaMVCzYnKpZvdgF8g17HEkVDhJvFgP0UxFCGFHH7+ctGHfZ8zyJn3fw+A3hI+xC19ySA0bbEfaR/F4mneSwHfPG9B11FnAAKPAMwIcNttNY+QMRGW9e4J4528bzn0DKLfBsQ/8KWRQR7WIP2LaK1qgpqBBF31oXWBY+EyHpCi+nGtIb3pmT4toEevtt3spcrv2Q59D83cyaFkjFfvCs1rcY3q4GLiO94PjM3YtYtCFl5z7vyELC686jZSpkFKutLrp51K78f+hLIL3ovRqjxwz7pPI1Lp/WER535yQZYfX/B9T+XRSVGAvu3rDS0SXSg/zu6MDF2/xqG/EtGhmHX048Qx4uF0iCRhCXEH7DMkErBl78Tq5b/axg57isxCXWufrhyyvtZ/5v3+0GzwUPIgDGmOC1MOb7Bsj/lOgI4MR05TGrwUkl7FA8YPdwIbf6UvhRQh77MD1pDx0/hQ8F9YsVQ/QnA2AIwBJ6P7/6u6pZ75AH/c8xGMPt9QAV61VKMgIuGFbamgHbKJ3mwCx9MdD7mxz9IO317tK66JMQCvhr2RTLGb5V0D1HBQCX7k4f9zCk/SMr3uH05MoSx/FqBro2TEZCBnIvFRRk7vEfG0GfJigyvNibMzfiY8UE9FP65eDm4aSLTKyxC70wxjCC/mYEiOJ3J6vs3N7L97sQ9dpMsmvlnEeX65b2zR/Q/PufO/ai3lAEbiQGE05fO8qfz3co4UH8bUM+0+7O/mz+9L2uD40ZAYCtM1MOi0h2EPYxcjCWASnRByMPC1sLlxgvPBTdz/0MzvfWOdJjv74NgDph1I//Wt7O7JEOKd7sMqNIOQpqm5w8Z9OqESXQMKzAIYBHFjAQ2cgaYdhh15noUS/m8uD3jw9vIy79q+u81Uv2g9wcAUOlZbcfIMQqIkJIFDYHEeOgaJHxxRQ03S/6o0GuQBA8usewMMsqCUJQBC1EG+uCGu7uXfmv+cvS7QnaKuTv+sbIvOmbbAi/4OpQnwZe1rSx2WGVvnH64a5o1yf/m+/EbDX7SAeCpUPVPs5RzrscD9pQOBjTjA6yvx3UhLWf5sQjzeQmNAPYLqJW/pgIIyc+Kln39wN5Q3Mj2dau/noRpEppBFkovemlBQf/swnZxPXGAhcF6R47286u9h3q/q6H9VDFvwTQ4ATh59sdJakGLC8aSIrS+xg78KI768ojq0TH6Rqn4XEHuPm0Kgm5GPwrG9Er1wpM+AbustyB0UzfkheCQkkPJQHo5AnewfYEJNkCNZCn8K0g8ld5GwX8RNxC6X8jlx693+vVYB8jypj3wBt3KcoIIg8fOOnkLc2D9SI8+EIVHOwFAiHRwmn9FhHcUSOTFBcDMNQ5Kev5IuYTC96vwqzzJPsu9/cQfjInHs3ybst9C83c0AfA/PwMA/HJC3vd6MzEGGf+JBP6LWcFO/+nXU31VRZ+wAHBNhAGHxIJHByb+dcG0gEGP9Fqr9I9RBXw6jtF4W0BVxOlQv/HnNjZqlu9FiiPSY354hmYCS3XlE/59b/hP7zY4cIDqbcGbpjCiQJdvqPy1bAFqK/hNaemb6+pTxgtj9PIItPzyFBgv/IvM7DOW8Pf4RNImzHA+hYR+AhwO5Ii//VtHYYx0OZlu5XuzxzKDNcOJEz27F3+R829DuoIWwToUEz3yu0k9Fuhh+iv53/10jpE76IOJfTlD1UeGtjLzKXk8wdLXHoCpLdvD0zq/0w0+Kc1ggILyM3Fv6qf4p/chyzRHxwHevK3tqjVouNC8n1GeGCLnQOznX0hBqsBPMZ2FWwJdvb36ZkU4/3CN73bAACORJHZMBdyDOfvgPe7CIMPrRHi7D7m8NSWv0kS7t9NFsDwRRli/AP+kQoHxKDwpea61ezcI9qeE9nWXkM1CBRB0vls6BLlQinm5DH6xACPJ4bwQgww0IsiRuz5A3vWpfyx6r3qCBOYBB8LJTG9L9flN+V++P4DYcMNJlTkeP29Af4BXfq2E7wMjPlF9VHBPTcT/1rXjhsv0Y7SshgM2p0kxhM9+JDigTUV1FVCJvbq+Ic93joPS5jEP/ZP8dsMuQWkJNXq2ulzAVe5Yse4vtLhJPpV+CgHFO7R4tz0rOpzF0FQO/1SpJtLt7Zj9FDsFKdJHdRRKhUmJEcRRhIcHN3Zymgn7M8IHwXgAcPbe71l2SssxweM7MacUcUjHyJJFhhiLKgNpuDNRT3VJuDNyv33AzbCDQ7QROsU/QQYMyV2FHFY/eS0/24YaePF8rTkKUaJCv7uZsYa4v3dxSku/6L7+h1oFMGkrxr040/fL/ZhHcIAHA6lvSkS6PzQ/nAzzCdoLZsrDT2J7RAjU7QXDe1NJDVMErCqz64r2JgbVvGoDNI2/9kzoCltif90xoi94ToW7ivT9hyA9voBBdOJ4F3FdMpJ9kEPogyT64Qk0t/nzuX5Hvb3LzsqhAHHut0MVwvu6+jc4Pw53mgXPyOUFiQNlRZXEPFeKhCq4cLQRfeV48LTiOmwpc0DwvN7DlTfr84W4WUMwR3oH9gP3v8Pr7bISw3iOyAeadoB+fkwnAsCCyMt2kKeG/vWGSVdFf7s5MrtIZwHEfiXEqXv/78X5H/ojRia9P/mwrXvru4Y4BG5C1olr8jH7h1poyPax1G/GC9N8cQAGLOWCicaAvxiSJT8EQbiG+hCV53DScHgIlfbZq1Gag8Qz4X1zdH5F+rtRSksAby9c7NgBlLnXBMf4/7gWRqjSODX+QlrItY4bed2+WdGdN/hAfe6h/XezYXbBgbUBxzzeu34tW3d3xlzLBT7gBrODzsBnyGT7HPh28fo0z7wxDSq5SP6RBix9OUKITPsFVztURUTDhQTvQKiBd77EDJSDxzN6LAG/mgLyQHP93ctuBaX/QEizAf59LzwRgSk1PqwWBHJMggJS/XLA28LsKpTDPPCXwpkBmwePv6E5NXRuQrXGNMPcCqtt9zjyO7BwCcwVkBKpoAiYyViJ34Dx+snQVDWHgsVDhbzrArs3rUs2vCqNj/Mmy0M9JUviu5KEJgQidx2Bu///xhCNJhCiBDLFMwlkSyc2+75dt2a5e34hywlPnrA0yRbF60DtRU+QDYNcfaD9Nn13ACG4NEcTPJzxk4QvvtX/FUDcRD2z5j6lObJFdD2ePgI3VLtESIAAaAGdjTL2aD6/Ov88tj30KbIElTkNULtzjgsdMaVp0nRkP6dQz1TvD/hw+G+S8AKFxX6YPZItjLm0BHQ/V/A/F3uKRxU3AJ8FGnfruej1qFArOEo5P0dGetf1CG3pKjkxA4MrSBC5QnSBvYyBN4dHx/h6Pn2OGZSCNz4eMI/FOTz9tV4JkQZey+f0icBbgvvpXMU+OuEElH21xteSEwM5gk45m0TifN1Gt7pmSlGAO0WUfyAJ73DfCWFBoYQlungCcIF4iVPz7LB4ioBCkDTHRM06HsdOruUEXs2BtN95FbTJgli5r3svQmUBnDoABzdHD/1mO2fBeINyemuy9jjZ8tu8J7pFQVoTdXmCxE2KWiw6eZoBEEXdPNW3tcfKB+QN1gnJxMIDOINdv/7BVICXdEa5oQPPd9HAgfsHUDaFkvUbtn1Fdj4+it+4VkJkyC7p2ccaCQaJlURHt0hLjEIL/ImF6fgqQ3C48bz3vXhx0cE9/+cBLvc9PWDLNAQA+2M9W/4h/Z2GSVd7tgHHKo3XZ02C9wgrxYUHnfecDusBJ75sCAsI+kxCwzgFRMXr/jd58gRm+mJ8uoJYRhVE8EAouF9KEkwOoiSE2zqxPy+E0Q2oA8z5AcCr9X++pYYqBaF5Dka8MUGIe7LLAGz0LxcDDROLk8BT+6W7pH6HDIi8qLPbxDdAOPXVCTI5xP4uyP4vmY2uSssJV/3rew28HkcHeZ3IvjhvSerDEk28gLVMk/8DjRKI/7O+hQwBeEs+QlWCkMrBAby7ePmzRxo3LG+5WKKBwba/udIHidD7ckPDJfM/BD+ul75GPkM78zY4AlD/4/S0f9NSOfNI8yl3LYXoQpaM/cMttFuzfv5oijUGBg36BNaGkDjfwkcLYjNwgII1fsce9fC9XHulRP3+UkxWwWE3Ir6I/reyZAC2LQuCHLpWf846xEWvRs3AMYKtu3aszABjBuwD2EgDBtgKHITByh19A8NIiPO8rcDjPpJwVEOkxLi94D06Rx3EHMlEj+6C4fI0ORWRRoPUvK26QYPQNrBHhcqwxR9HIICaw7I5psxNO0jMIclvRGZ5EAWb8Ra+L3wVDuvwv8FjxYIFrT5qeTU5xwqophfIx3i6d9eBU9QtwpA2RMjeeNqDtDbSCVsx2sQYsa6QoWdmDRyysZ+DSey/9kMcBUmtFT2/3/XG1rwlOnM/g8aT1SRGqgQl/g3mevsrS5K77bkjOpiIobfJu19/2gIcB/NHjfaduHi+EjkAvHdEyHsECVyFob4utrJ/UHGOONbOO5WR/5D+GIcZ6Kr4BHdSz2LLHOSSFQcEs1rWAYNMIog/wRAEELLZxuo/bg05R+by8U/EiRZMWL/4t8B7WXOXwLyHbztitEGBGv50zOIKgP0y/IT9esVuhO4C5kQeSAT6/suxB6cFsq0x9hVCA0lcxsFIOgIZAGUE8YS0SFH2KnoVhaEMcX+KecgC3cIrRbJ7w7V6+bjASbwpwotIBfhpdVG7koTXgzzHVDZMe0v689KX+0JwxXSyTbJA6PiLNQi4+sviusZ/7rjDMvkzAXnO//O+en69Q9jDtQkXetOFP7k2+dDFbvoTwel5ioeADlvCiEIBAQiMCvXkeI90TMVOPqBPbbGCuf+E/v+Ed2SCTtMnCit9WNBThdALGUAO+8gAKsASR+Y1vQSMtGfIMU4kfL/BlMiUihZ/BfK2fqoGZwr/wjvs+L4rR28mLwLe/tWP9b7oudOCdffnRQCC8Amd/K+C1zyEyi40n0CbhXWK3nR2xnUFYwtrvN/yCfTntJdB3EyWeYd5BYE684rICHoagf47Rj/6xHCBH4xWu+FCRUSYy+iIX0O6NIN+n4bAxBTCfowi+lnEErqA/4gAYzn2DvEOITzsxG6EMChT+KJ3RIPiRbW75QzzAW0IBgNJSoXBXo8w9tCDwLvzM3h1lkTXOvh/9UGjeLcCKIMC/v7NVDeQOE/+YkhhAOdUeD+cQVGES3g1+L/vIocbRe08gfjQQep/JQNuejnCGcvavAbz6D2R/uzEL0SLMzh8975QALaprMA6O3A4Jn5fAzN69jdYgT7A0LX+fYP46rVQgmL6/QD/cbYGW0bFUYHATsYOdz+IE/Ik+g7/6nmxOqw2QMLvRvzK0fYSOFI8IrcJ/BwAiY2FflO37gGi+QEIqHuwC5cG8wAPuXjDvfZndxIANYfg8GeD9I3fS9jITguxdshyIFPoSBoJLs07P30thzSQ9aIx+1CUczq4xn0ikkYxmcPsNfWa73Vi+zxyQPq7/Wn1ooWYVWoKxHCDhxX6HzPVuuiTaoJtMys3A4KcZyT884zMy0rHQn5YAKE9B3sPursGAIDFjJb6v/r1geDzsUh8iXau1Az6QomD4b/TMWE8vHNfCpMFM/+dvKfD9TK1hfz9Qn7zwbg16b/zeje/fLl5ii6MOEQxR7CGTrGwPCI/aD9kfXK+hH3TBtr3Pk2/C/BLMTL3eKDCobftASFIYT0ce1jyIP6jRG04/cTV/GTCSvR6dqM7Ozxetw3GYwKYOWmDD02bNTf9O3r6/AROn79xPGoN3XkIOyd+CQwz+YIBlwOMeGnDFjepiYy4/AjnAN8L1XdB/4SA1f2WfayIDDmiOch/7AaNVVC2cEWGuB4+ZHoZTL/FYwFUxnc/8/wg/Pp6H0U0O2e8Wo6zPhQ3yvRf9jFEbHwnfeL/CENFfQLH2Y45dl6GsD4MS/X9y7mqxs9ICOyAv647DP25yM+bjr9cdaP06LOwgb1/1oJBuVNJrMIf+61zT8LhfEdL2Yl2iWR8m4lf+4u/dUkDPU00UnuSQddDn4OqeXJ/HYjKOZpA0EU/0sh+2/2VCZ/4isVawztH+xFmsaABhwQbA6555L8ECfYsgDSNUKLRH7Pk+6OFZgBd8J2QYLqNgkUiJ3YTdE1xqMXWDHBSWvUETENZMbUKdxGKVU34KazWqMNAz1r8KzpCtwrGdfoQR0xBV4Jx+Qd/1zlAy/CC3nVU/Q9s6EZTehb3KQKRNntJU3kBu+r3PoggM07KNreuzga4khqgtXD1zslyRq48H34TsoP6ND78Tk3Q3vJ5S7IQlvuxtnzxFsNRflLNOgd6AA4Ep7seCSB/78xqgTj8kkX7VSyMQY/txBaHi3mF2S3EBk6CBhdCWYAmwVg/WPrnfKL5sn8LDPI3+Thukou7I3H/jbHMnVAlRC9/o/v8PQY477+2BCc4YbZDjaaFkoTJlNT39wMRC7AzT3rNTE14YEo2E1WzPffpTws+vrA6/egRCvRaM0FRK/tZR7z0w7/UOS11lMyVhc4tKk/W+znAljr6CP0HJPePbU+pG5PyuLE7DMoReKzApfjUNm0/8b4oBEB6q9qBSV2DxL4uz+wqmXjVurhFNv+ud4z2PpPEhrO4CHoTCBuC/LI3MsUxUZFXgRQOYUToBtRvlvuvjgO5fQmM9bQ2rPMBAJRvZ/5YTkivJIDU/BJSUA7BBIUGxQRcjX8NsXtKCaixb0N4DIFuNzQRCyxLbULX/isO5gkrO5IBXsjdSJhV9/P0PYS3OLl8eWZAmcfDMgz+goHbsR21sUCbs4H4NgtHu8Y+4MoyQRN4eerTf/7xLDwPQfX4fVJXQOh5qP/S+Jfv4YSbRlsMiP6ydaQEfLxsCC24G0JuiBFKJXu1xzV3K3mthWPrzjzmRFeL2/dnNuO3uUEDRSb9pcn2PdDDJrB1iIDQ/UjxBUjAJsAvcJi+IK2wCMHFBM7CafTPtnwL8dXF7QH1Tik3sCyLUrLIUZDiC8azH+6arEr+BvQcTcRLI0gGt5iGPfAlfnJF3JTBNAHInwGvP3Frzv4o9dq5cnhrvNB0fTPyw5/A33cvCJZIUMA1ATYDB0NgNYA/GUiq9ZcHj04VcRg1ocdxyIL7p4SjQvJ/ygcRimc68DTLQ1s8v0GGRn1GizC+dwP/Vj+FOoW4pAzLA+AFD39IwkrQcgNq/P8+H7wE7VvArG+7uYY90nT+C/H6AoYfhX0AdYj/7TL5X/aNw3THRjNR0d0HorZg93K7mLmEDJtOjsO3RJ6oB36O/ygz3XvSvIQviL/tFyJPiHgrR324ZPCqP5KKccdIhzy4DIAp/Y88tISJRsuwKDxPOYwBuMh6eft8cQeLelOBJEFBiAeDKAMC/9oPQwtbAgSy1y8v+JjD/4kFvdZLRsqI/MRxi4sphxfra/NbI286f8c/hFfCHXuRwb0avHVJsGQ7CP1liPt9RPl7wvKze7hbwMCAWEz9xsV0bgRzwAyE5pGnfmFL33/l/aJHRkh9/s18Ya1adzeAAoELdCmzhLFkyZR8O8yaCiA2bf/DgVcSh0BIRMu1iUd2gA9F1wjUBuJMP8k0jsB3TzDycZY7P4yQd1q9w4c4QNc1BpHtPNsxScJXjLHMi4Bauv5/2oX8MlV8Z3h+h5ZGlwIOBF3FzQhuBIy+DD4DtBXzGvdfOok/XUz4u3bC5wU6QlDII+xswGSQ+PBINEk6Lv/NjP6QBT51wFa+m8hJrK4BwXhh95O8m0MAYDCOa0xhAEAFvcgv+n40h7byNiw9yLmm7HV9b8VJC6OQKslK96HIgG4XjCZHxvbXsPPAtbz2g55Nnns7/st+nUE0ROU7DEorKzdpCgL7+MJ2SRcsWYBJbzlARJe0UQGBwleEToN6PgBQ6UMYgvFIlPkhOPB6LS52uy9KYbuRPlOvl8czE+77zMTNKGiE7QuDxMjWM/zjwghN8EZQM4wKOg0/z4NtLIDJN/ZJym7XA4S9AkbhTnbGmfEJgMCu/EBsvVs6jb1GgXC7LBeYBB7BopUgsKH10rZyxxTQf9JA+a5Dp8ytCWlTaa2/iw75wQK2CWuKIo/cwBN3945U/RJ0Z5DUhkqAtPnQAWQIUz8HzBeDwX61whky9Qpbs08q3XRaDV1F48BQdxaBDHg+/1L6TTOH8zERkHeZRdj4+DKHORJHz0SMg1KFwAA2jww0NzT8/ei+CXcgtSI7Sw6qSO8vKH4+S1l/BLVCbjN4KwBHByCD5gZLhep93y4+0pzHekEzO+NrYa86p2n3wzYgiMZ1uk/vSCA4s7z/0Ux6z8fbg9dCPu1AvyXE4vPIdnC1z4R/0jv47IxXEJ6HWErgxyREXjGOQyhDKuUowQYG3zzGjWIH4/H0u8TBysxxekjCb7R7kdvXQQSGzXpFlkBX+Qe4Oc5YvRGN4U+sQm+Dxv/oi2L3AzzNedYRXIyqD/4JXPvw9U4wBrTntQG5XoP+DS63M8VQs5G3QH5EOQ9FRbUugM19W7q1vLJzDPdLd+/MPUV7/sHGBodMjO92kvt18nNuE7pBgkUWe37jdAbybsQU++wH4Ie5NtI7c7C8Nxq/X05J9wuQoYSdujLJF0YWqEkxscoqtjtENbicAmkB7XTzPZmPq/m+OVdFjgLMi4Q6/QP2Da0GerJlv2vD0sIDvEiulrp8fEVRCAYjQz377reLDB6ujc05i/0xNMIRuRnE+cX8PFmwEfllhoNAHg0SAt52Y8KAVVw964jljdyQvHMO9nspekUFx9r4zgIkh8q1oMVfQv89MUBDNxrGP0DRSLHJ178UwkC02Xm+VAEKrnoIChWF6/7Fhr++BEVvOrH1erVP95X/xrxVHBCG3P2T/8aklvmkNJaDdNIx8s33L8F3TQ17esejFTLBA7/FTDjyrnjVhLf7nnn3M5MT6YpOPjC1KLJH7W5DP/7Nro77j8npr2wugpdZ0UH8dHUJL4UGRTWiAB8HrsJ0hTNvUL1yT1g/uk6yfIdFW0U5gLu6lG50vAfMaAk8dsqFnzjE7saFsknkiVsAN0pY1gdJWf/eOe+NvjkUdKYNqcQFuSv2TKp2SjtRHLHbS4kDH89c9lYv1zPF0HFtkkwWu6m3zu21upZ88HNXEWDEoHwm9Xu2zwMX+M25WLG26wIE2uwgpTH+zycdr8fQrxKIk8O6k47PjOUElQNIwPa0R4dmRCfI2DaUAnx/QnlGeOhAWzv6QS+HfX/c851KTwrrfRRPr0zDtkS8Wn4yhRhCLTgokrJC/b9Pca02+NJERDu5D0up+tfwd5p3+R24UIXLiNi6cUNzraxJE7pDQsF7r0NVRu46APXjFxwDBObgwfZJmqn98cdydQOR8HX7u3jIBJgDX8gptdYyr7ExhSRtV099tQ35H4CcbkH9FwBSM2YIzYu6f0gOhgFkNytJa3iXsoF9vMVdtH2F2/Iwg5O5PTyVApX8w39xCl6+nelch9K0wT9VROuugUGELlW8J4xquLY7pQM2e7VGVCwBgHYFsbR3QDF/uBNkd0K0E8i2C5/QwxcNwXkTRUdYjGJ+M0NQBBb9JEs6Oi1JE++c98rFM7alwsIvUDUjt6y8UhDsBFUQBo3vwS17TUheuxapTXoUidhCwrzmQoTLZg/cfunTGTnz9C3KIQiHw652lMU8NozztwZ2hgTvbfnyA/JHXDe7OowJSsc6d+M5nEbkQPpBf3Yt7QbAbwiDbKfvSg7COXbA7HwPfwnCb399PgbK9QEu0jgBJIFXzVbzIcN0zeoL0ULjeqATqnjJAx9Gv4e3OxK/rk2Cl1zCYozbs8o5nPe5QO0E4wVhADzs2inAtxMCdAW4OdUz5MZxhC6KPcaT9VPHPsGweA2EngYNgHnOnz+C0+r54odwfl6JEc2BtDDSSNMgc7J7py6uglv8tP6HUgE66BOdiFn8wsh0T97FjQhwf9U2YU0oN2i42svslKrBEmCxC0CuUDyIs+ZGwtOuMCt1cL2VB/PugvR7vs25ry5hCQA4yfIEVXs2Bz9AzCi8KNMTLfx35IkuFRw4y3XJdQqA8oM8up+DwHoHPfDBom3EPTKF0/R5hlXI420kyIEMgDNOx6Q7DsESMMYa4E1ZPs193Jk8il16GomLiGDGIMpmiCgP2vGadiCDksTYipq+0Q2nPYnEHLrPh0WM6s9iyM3yhLzw+9FzoYdMRh59y0n0SE2M7wRxOXq7wMYTulI7svFAiz27QMBTPBMOGEqMSuOpFcUHUJoNYvnKPg/3NG3SskswcDcBhwdtymUOUADri80AELg2s8h9tda9/zrWs5P+WjUbAfiGLOwh9Pl8BZDm8fkHQwCRQAzBsULXPLNRSraQc8zQc4LmxBAOaMH6bj4t/oX8zV4G0zNb/fTR40OY+FDGf/Qt+LxyqAf7fYP6CXk3ynCPRwxDAZwXaPWbal4/gzVgDjGGHkcy8bGCH+4Gv+ovTnGRT5t2lPnU+fIxffvWvUbaJsr3TakDe5FINxPvR8WgJ6sP4ELEt5h6/QHdKoL+aESvxLy7iNZ20v+n+8unOQeIeQaOAdhEj0JXe1Hsrm7Tmkp1E5ESrG4Lnz6ddFMF9XX7eA45v0g6hvi5jgbC9fZ7lJFAkzBHETgKbecGYOvRrZs2mULINKEMFHyz9EYPV8kwhge/DwYVD6s6bHVmOLQDuXQULUt0+EACy3LHBQCXsap93PvL7vYCrgTXi5j0EBR1BVR0M049k1n2aPLPRBQweU58Q/Z5ELL+3Eq68PM4E4Svjcbbrn41vm53uIoFtLRvs+z9UvpRUVRAwIGEinz5UVgHsR+HO8AWw2oJxhFHCUJJMEB4ChaOcAYohmGy985T/wKwL7xjDsM44Pn6OykyNzyhCbs/RYGzhQ05JHBZBd/4zv+7h1GLHQOLx4HPn/zsBfz34sRidI8LhncWts1TiwaaR2pGRYSoPGzMoIk+QPP7bHoTtS1I9wA4wkcNVw6se7W+M0dw7zvKKqKrK1yu1zeAfKi/zM7kxmLFM/aRvuezGDPz+FzF6XSefs1IJ65dUfUsRQtSkO+CQgqlMezYClsR6qNJhlv4lDNVNUeR9uC+1rJ7gxHDEb8hyEK16P7u/T30TlWSjUu/x3bHNh3LpDVSA6N8CwEKiYeDW8lk+5g36LTGh488aEy8DjztAM1LxlLucUX+AVJ45MzS04BgMwWC/aZtffl9VcEn6MVRACiFSrvGlqPGzTSXAUqRTNG0tFZ2tExIezELmg+Jw1UDkZNrgDd1D7C0WwP2gislCQY5+UT2MLTCYPt7thG+PL5Z8Mc7qUjpPrtFrL9EgAf65L2uK4LN8YU0xbbF8z9JgqQ/6DCeObuDfsK5gp4J4QNoN8R+FkLTAZYOcMLbTj/EU4TyAYJQUTOqTFK5cYthGujytHZnAotQNv+ANUj7cLrPy+6NgEH/wGlPerNbvgtBlcsPBAqIh3gZtBIyhm1qCqz23EChfjpE83gAt6GBzn5Dvfc3fr1ZiiUEYW57/jbCJ7dMxgD6wA8p+rVMZ712uk35lHrcTFw4RcC/xC7K0P5VQ8K8x9Ezuhz3CzcJxiy/T4U6yWB74oKEu2rosc1sQjI7bPh2OhUKzUxcPsmEn3VsAySIqAJnTF3GF0HHRDRv6gT1i9T/uxbdRUxHXYeE0vODVPkZiePE+0uCvF0EuMP7i7UHeUY1/XvJow4ux5H2ervQbkl+4Uwe86iBd7cXcnvBQz6BOelzKALevl4/X/V4QdpDFLaMxZr/oXrqd2e/zrQpiK/Xw3EivVoJjTIWN3b9OsM/hE5Fqm90+FJP3vsefEB7ocIsPQc6Xnoj8JlziW+p8xbHppCKDTfGmn5+yAZ9TPYhCDNCjAkDBQt7O4PZx5f2+4aXQOsGYoFDx/yFNv/AzwY7CcZt+mv92XmsgEMs44zPdowIzfE3CNix3jneAp1Hu8ogOwgywr7KQGiR/sPHghLDGzYNgA7Kc8W+TvE8CMuMQvBDAju28m8Ayf8Nflu12Q7QvD1I+YfRSEayM0WdzL699XO376ULEQc0lOKx67PcMRl6TPzsSOX0dbSqxJv6I73KRZGHYvEef434uVI3dF6OhKg9cyWAPm7M+LBJj/2CdbH2X/G1ydVAKMnEwM/IFwJeCkY3KLoZDNaDrMvwB397DkKZg7aI0ixxwStwykXoiSM9N0X6R6/GjCjMhddD8j/y/zf6rgYXUkNQsYrqta0qHr10vudMEzCDATEFibQZv+hLUoP/fjs6eDFLBRHE/4C69CKFUM+dyo4G4nhpfTX/m0LEftIB30ESu0/5BoPP/hLC+0CWixuCVbGiUb+9MdEuePyQsL4MwoRHj4/lPgy+yc3bNJyEjozZMkmNBXQYyC86wfuHSMpz8YQY/wG977rosFR8hoFgv2AzpDewQer5xLsvceb/97jee17MhA0O+zCKda9meUeB4oqnAlJ9t/dOrT9DK/GNtadFHD9AhUn3SQSBEpJ7RAOAuuo42EmFdYt7tPNbPKStp39WNyvzH8QE82wCtvd7/WU7B/34f/PJzcPs0mp8yGzpPh9w8DmIN0y/YraFyTD7dfJ/T4VB5n7kBae7lctjdFjxGs4EklrJqUn29xdHDYCj8pqKUziTdnhCj7bptDt2BcjjhzX+l5KUSCgChX2P8RLyUboehe+EBLpOBYQ6QEjLN48GJzWyTJG2znnnTmO0Q4v3SxkImDeIQwTNHvHFi1Y32nsSggz3snq3eai+eTA9/6x8nFwcaJ1qTwjUPXf8O8DSStdEELT2vzH2XEkm8e/5F/w1LOyRl8KWC3n3nTTuCPF+5gD7NuyYvsZGyLV0Skob/DGBqM13Pb4O5wbktYfO8wePT/s9wUqAif81Hrt2wFW8swNBSJVF8kqzPaOBpgHI7l91kbVXfvW0jj41jLzyxsm5wMJUyIVSRW2I+3JFcPP8p8ACEL8NC0htedj3Z0q0N2275kB5TWjQik1QvTy9b3LWjT5IxfZOyjV/SW3Zv7m/ssQCgU/KJy7giwl/zgLqBBXHgAjHEXfASX9R9gOBQsYjO4NAeEGAydX6fT8VPDnCb/rXwN1GVwBgfGszCFGyd7B38cKH/E30uEV9xeu3gGAD0DF8VveatpRA+fqGts9Ia0K5SIAKeTwu1Mr25gCh+Jy5ywAs+bu1E8BlNnT6oPqt8xtITDiOgUkBZD+uPyXJ9MlhABSMuwAvQY8Os7WOD5RBE3gvepYKobC5/K/54LlEw3HFbLnCPJuzg1Dbs8z1qfYQD1HSR3TaQaC7HcxQPIm7nQ5+ifFCRAGfBkLDnnpCcSK8dX+wzz8EGIBlDVe6U7VhP4lV535Ju2j9AbVPu2O5UgI7MQ6E80CnyMFHepD+txvObkl4bMa0x/E7/BfBYsndR4CH8zUWBrOBSTeLgQNvvDsG8KlO0GrHSbjIcXV+NHdQ/7bx+pSBvUsTwrryPTFQy0mR7gYmhk/zZkbySU+JNXYp92gJjr4uBrD6NMNgwSvAFDOnCiiCCfGp+oqIl09giR202LRMckrv/E/WRS2zpkQUwmp4u38JRPg7W/gK71Qz4YVffkA4PNPDj9kJXb3re7GpL/UNQadsV3ofDaU3yLvifhd0bnPgO657PTLWSLWHBoOfuVQ9eAeiiY3v9YGvdNrF2LjCRxgB3vsCC//7OgRv+POApLwohAwKvo4pA6g7sMJwte/z9DpD7xDxFr1SQzdq/E0jCP0LD0ANPfmIDHPvg4xG2YxXQxHLR45eQRv/MsTPTqnynAjCuTjN84pw/sYGDjz+rhRCtE0GzhI7WBIcAJvW48qbdJkGYwFWi6o34wVquxe0Z7gdFteHF2wnw1y8/D+0c9r6j3WzTd1QIgqpO0ILZPq4M1zG1I1zs9TMtRA4Daa4irQNyPo//QGNddPLWYSEyGfAVfPSDnV4SvgQkHz7oES5vLq2kPnVjLdENkMMg/uzmPmtiz/1QDVR8wD6BwRFxJBI2wpyPm5ImgdjzSj2C74iQNv62gyY0dhtiLjpy+5y+H1uKKzBUL1k0Lp2FcQ/+9w6Y4aYCCZIkNAPex0HxXujO1lUT0qcgI2vmHuSxVTIvA4oDFj/UP/SPjKI0QbngyuC5T6kTd74P4KPAx4Es76uAW+3R/gZeG1IQnUBtebBiochtnZzsny8xDQ1fUo4grnGywegfEKKpHzfSm6+ikzGg8yKSoXkBL5Pc7uZB3s+AbhUPKLIN47rNk7/WcWCwp67Tf5nvQw654weP/KBzqy3xWgFsOrjSdh3LscMhLf/5j6WSrlEVn88wO/GE4/BN8KveHjW/qUs/sDQe4m9DkBTyH+4rXivuBJyF/6fML/B3wZaNOW4SrrMPj58XslFPaBEA0T6h73xYtFTuSeGd8/3xxcIozPrjqmIg/VAci+G/PU69NvH5sWTdnfH7wenTEp0OS0a9zEO5Hcjhj4HKv8gsv/K6IMgRZbFcMk49NJ33riKgRoC2MYMONcL6DyERgV8jHn2sXjKXwBb9BC8jcYVuzt0D737B5ow7v4SNLZFj0GI6eq/b0UORB9qbr8MRL/3Xz2tzHPGEBGTDu4vTkW2QlTxxcBez7/szES7PrOvAUAN/939R7YGzLx8ffUDifCWQUqHdREVkcLg8JAQgoJWzbdK3TleQ3NCkr+7OsPIKTWlCQTMBsKYhgyBjwQddT56RAMtyUn8GoiaRs4FDX1SidZuWk36vx/UIv9cS0515f62Lp+7c7pDhRiLskvNBRF75xaTRnbB/izG+2eAbrx5E6W7FoLsy+FFH9aUvtd7/4xTduAV7PhPMJz3ucDsygcLEi9Ce/wJ1so1A2wtpUp8BK2DCcShCaX+R8r8zXjN/HG1ykj3EwpD86yCgAJdOJjxNcorSk97cLWtQBcA+bT7soA7bQUBwXQJXAQb0p54VjbOw/QNZvyEw6K3eLrBR8H78fpQ/wCFvwY6vEw8EP5CAglC6fr5BktDhzur/+V5FP59921DN4DBvIF67HPFejs128G0evbBSP3hzON+JglvA0IEZrlvyHq1NARH9BpFjfKvuZbQrQoZhZdAqgZD+EgxtLglUZJ91odQO6QH6rZfduUC/AV/QUS8W4HUD36IR33dy7x57INifrcQ2UX5ANJy9XryyZT/STkugKSDjr3WQQGHcomH/nO/oQwCPIz0vLvt/A3HZM3m85s92fwt/YDFCzPLBeWtPT5BtTnM2/FmgW6Bs0ARNHvMmwPsxfoFsYM9CtaIF69JCd8PSchW0SN49P6seNY33ELxPuF/hjbx9IA5fUoKhftJs6S3AvJ0QXvijeoCQsDFb8OqGPnxfR/qFUkcNe2GQzq9ct2LB46IxstM+ujKQvj39YcsDE/GNYZ+iWeISwlQibhyWgSqAcRweAw0+WI+jchzA1bNIUHWQayG5nFJvF/ARH/DQJTAzct7ksgHuMOdB6rKTnEoaPHvjK/wgsV7Tg7nzWoAF8eOsXHHVsBKPt9B2cFKDVJ4Xju3OiFLfje7AZ1AFIV3RbA6V5K+Rr+BBX26dRvSTH4kztWCNfy9SlWu3VF0v/4FRYKWsOHNtvs+dKJFsGzueiPsNEo3++/GvQFyN8ACe4PUCLy/Xs569/MFEXXPyYY7rcVh8je+EHHhwu/+8IRpjWd8UgQY9Ic7oTx9vod6vUV6Abg1jWl5CG6v5AAHQ4T90b+VA25CIL0BP0TIjMVHfEMwdXH1Pbz3gkgGADf7u4f5sdLHbX9txqE2hom0/jG7fnY/vwV3SMJDiBIPvcfjA2Q4acVof7vPKgPlvQy/9AqHuD0epAI1C6jJWihnO0u1CPprFLUAfbMas9+Fa/wPc3gD8cAPRO7CS4drQGEKTL9y/kBHtvSAARCJC/fohSzAWXrS9OoMhTvMcq4Kd/hdg82LV35rCslNBusea6Q9H4FUMVlv0EGFPPM4lAMNexVAOjzFU07AggckfouIKHXayXS9LAGEjJHCTHei9Le9ePWJxro0/b4jCRJ5fC6og/19Dr1XSXjBdbONwJULtIeY/ufMxwXwd/ZLvkaB/8UDf7PG/TR08c/VLlYBXn38AAaAkAhl+WP/Tjy8RR6AvQC5TTb6UDbIeWERt/lyC62/w3ydw3qzgHgJBdhPbb+gfhsGgsA+QwjSHYMJd2n/f4CEPCxxX7mLh7PM/q0SA0p4KLvTz76pjy/HhEo1NjW0OFhCb8moxMX23JBYDum4NorN+Wg5Xf9Jyxu7ubwHuZ477zfSRSYICYG9jkKNoMnHh9J7qoBOtXKCj7rWtdaICUjgyxsG3/ehhCsGtvqiSrQLGXPMMAGKQ4N8tgd98YlHSsRPsnnCQ/iHjod6iUA5MHqHNqu9U4KThenupMYnfilEYC3XDfBSX75MgbAo7nZig+S20gaihlpzNPRfyxT/wHt9ORKGyECRenrFU7vvrm78cEDFkfKx7kE8t9G1a7OFu6S8iYAFOGH6J/nMvud5Dsu4dXR1/FETMEpGaYRxQu/SJYf7qze8FHhYurxFawVljX/2gMOvjMIPfzn3NXwTb3ZiRRx9rcz2+HYD5nhuirKyWj2nh2XD3EC7gdqIJa+Q+XRC1ob+N7i/azJAPfr88z/Kyqv/TMcZcbI0bH1IiAy7c7fZirtFnAM2erzD47ThwyptF/xcaJ7xiIUKib5cJb/IPVIO6cfKaDSy6TYQwou9dv9My7PAC4QJxlK30supvhRIdfF0eoQ+kwdp8HHMKAGygBU5K0iPRbBFE369DpmL+oKtdyI4go6H+XVwr/z8vq2yoEDpwsi41wpvxOm6hIS7PLQ4hkYhBbg/ibp8+D5/PkSSv+gIBsckSaZAjDQEvYVy5Xk/g2dFTHwyUJhPAnzk1ajFLrxQiawFCUVJUFU6K/qzEW1yQPmOiwkI48sCN49LePHfORHKRTVfOWqChoX4vsiDy8BHTfgB7P+C8sK20b0uil2wQ48Qzc0y+ggJQ4xChUt4/ecv3/SBeTFQbtBvxTUJI8D+v7Cykn3VfUbQAffI/ABHkdGvwaNEJraodVX/AchCCvMCUQM7ucjFnYg//chXVW0PCeEJgVbCeKT9xm1ZGPi41/tOPebQ4DKHYq7+THkAxSv323jq915OIG7bXrU9odKVezXywcy9MK3p5oKGxupppvgd1VgrRk7k82gqU3vzKDRImvfqlXQ7ZWV3M6WPDmqpSVsLGH5ZAOTXKHyz/ciBEoyGKNIpv9/HT/alhcQOwjL3JT8KUWyKLsm9fqFGWMonQcozmUB2s8qzBWxhxxxH8nhffxv5Ps6htsPDJvOius88tQmb/43AasbffarG0Mz+AOHt94XOQXr30Xgvsmu9EYgcfyQ4wMgGAyHtItF9gXlB33Z8PQg0fHS9doCzpMS+sx1/O69l+lvtD9NjzPw0dot2tRJxdbzRPfaMbsv9eNGNs4N2fhvQiH0hhyyEGoYJfoXWyQHVNq950YBIxL/518RmiJP3DUXrgTbHzUbjydLI/bfFAb0CgX+veuRDqPFp/2FLPg23vr4R8cIoskzINch7RBD8kEJHkjjKBcUdgATJkM9bAgzLIwlNi/YAck69gQ1674RRuDJw1QUbRQV4OZA/QLVGlA80BUlBiAdRACNGgcNkyFABhrsWRRv6GxOzv9CRJtTDAIxUZfuntA2Q130agl0NaT+7O5oOCz7ngxQECAVUDs5NxoipRzO8GIuKjGwFV77jPRkCH5sn+7DEkUZh+Z7G4EGKh9B85coIfwXzAEtgj6I2/MhPPdxDVnXAzqA9uLqN/PxF2n1ZyIlNOsTK9K7D8sN3AaQGv0cS0Ym+oHntBQC8YLs6dyO95T+xyq0RcwPKR/F/NEwVugvDyfDAgTB9sHExv2ZEK8aK+2j38L/KOsADpUoPhGSG7kAJgdEGxsqZCEP7vfiiwsFBDHTRPNf+s4VEyyt1JwYRr2fMbLLXPQe3SoSh/xU4IohfSTf7uXemOHA7sv47QbFKOwDzfHhxhcTXOjxzFP5ORy4/IIaWNmMDIooM9in9hLpcM0n0sAGRtTT+T/wjiHiy1D7aOnY6rImOvOM7jrQRee805jOLfpLAKK8ddT0GrExZftJAabqRtxnCSXeHijTA2cyKQW4yZdPTQsA1l8fIwVQ2ioQUCWm8hXMgOKq9fD6BQUOPzjG+MRpDNDw4+g0MVyrihHf4sMszefvACrlAwSPANkXXjHevh4MvA5AEkMDw/sTE2AyIjld0Hj20Rlxy3JF89/f+6o6A/byK14HDhst4aDTzw/GD0LV4iLs/+QC5jvSMjsjwPIq4w4ZIRjhK4UU9Ra3BoogFMDg5YYfLimuHIAx5ct633jQj/GjEbQftzOADH30BxkZ8xUmFQcy81n/rd1DEswHSBvEMsMWD8weGK8ZJP1s9wYmC+XM1kHUBuck/aciQw3vzglLhQ0j4QQWTPfL9NAIxB5OwlIxXxH0Dv4LZQ2M+wNG9idsMVnvBRMa8EvxYQE9KqARrsHt3a0K/AncGD4hkd7SHgs8Ecox43Twlv+3/mDWPv8EHoH6E81Q+jMBLy/H+kT9fg33yd/A1jfxCsv+UA/cPrngL+F/4VTerzY/xD/kpiRfMpboqEQB7cXaVf2zAzkTfCw9078WDBYc6aEocQutD/bx10HF7vQSVyLLCHYCmOV75Ysh4PqjDDsVNBQpxqn5AQA9GZACuDW18qPQZw6F7r8Rbl0m0cDe9sAAFa4t3Tct5B7GzhLy9y7nsNxkI5Xmng/m/MfV4hVvRuDWUwOm7n3bnhF1HPoVff1UMJAPaQRl0sEoxwMNGJ7uVR+N0IkPbSs18qwqZire6CMhiCtPFH47UxeKDIoSfflF2eIbRVHy3ZcWDQu1+E47ghe05UTtiBY17JFEzRKO2AVriVMZ6MIfRA374Cj608Pp4kPjxTJcAxRJVPIrAf8eJuodJur2nBRp3hXPqx0UVM0LAjNFAEUhYLvx+0c40LwfBp3rjRVF3gwaM/HfQKsc5vQWIQUFGx1qTWDs3idbDdUaJ+7UKv3VD/u0tX8CpNowIeX7biytPvn/qhyFQMIxLe55/GUVYSuxDXX3FOsLHq/jNwoh5VYtFQfCuBwyaDli+2ge8Q0nImICyhUK9P7Fnuid5mgGQuno7dP8cgO92Pjv4h6k7kggFxpWBIMGySlH844KBgfjKW4y9CLJHArdktamm2IlieR3wILljBBECife0g5GuofihmLT3jATFRCW/RrsPgCo3awWahkjVks3uTX7/EoLfbuWKuTndTtQIzE/Di0KFA7eOwrdxwL7+ei63FoG8wqOwSUnCdUVGW7gU8IK/msVIuTY3h0Alhr93arNG/J47x4sotjIA4QMQveY7GAK3+ab9Y4Huuk/+zshsOF+AEXftcy4GSoiWyuZ81guQ8AQ6dDzVsKcFp0Hy8Dd8fcEhQILHyYl7NZO/GYCJMOWIAQj1vQyPgzwQxbvw+EftLYLLm7BhBPr2Hk4zeI87Lj0weEZIlABVvaL3pHVOAf/8AkxVssxOAQipruw6QjWHzG5B87RRgCMJeVRpzZ08dkG6wlfI0IKsCcCKlJRKMl+4TniuyxP+ZzY2/i75pQxlDjiGNzufDXGKIj8yr7+3RfXoxrtKSsbmedo09fn6Och0QUPgNF8IvXm70/byns6pgifu/v5vtRBEsE8Cc18wZm1JAjz3lHURzVQD8oFvTcg5MXehgKvNzT0wgM9Vkgfh/JM4QH+yec+EWIOmR7OOUgGH+TI9YwqWuu9C18fh/4i+lcEQ/cr22Fx4Tny0pwtvOduAg74krSy0+rRbOUc+jnvTMZEznI5yuxfvwHe4gJOB9cgqP8VBmf0DjMs3QQyofW5/OUg4vKZ6RH+bOEm/Q0UtgXy+evbhasLynaT6hY77BQPdR13/hHqNxBRzjzcJvCK5izU5/cZC1zfYu5p+F7uUvS9GUbhYfE7D4S/Zcpl37zyFODOL+bXHv1VHn832c/o8ucUgvddGMbYRCDU+RIxJfSO7e3mGBEAGgOykQftxTu9R5Gh7hclAYBO4m71P9eA+ari6BKBBVEwqMZ674Xgf+oFAEa/LMIbqV8Vg7pwEGPslK14CxDQQA3Z9mvpv/nOFJMGEQl+Rp3tjA0RGCzvvQzQEqwBF/2W8XP66S6k2pMHt/IRAMP5HARZ5oHaDyt0sPW0dsnaFnguDCWE5szV2OoLBTD23sqdEHQR8BFNG8lDkdVHV7hG8RbRU9Gq7RNsGCjsrRlL1fe5XRYiAJMMMRYUwqIxNgTvAl7Yc8xI/bgjhuYLBnrhMeUFz4kintZtv44JejVd/Sw09sz09Li2Y9NO93gQD8yu+kUGfze5sfMH0eet41jESLVI1LrvRgAUMtbo6Qg101jJ1Ndn0/kmq9AW2ofZmf/G+I0cCd/aAHTDYMrUwCI2Liu3KTXq7BsXCAckakPy8u8Edc6UHRcYig2Y1mXrTDGEAngm3/Em9bZAMMUZ2QMIrQS59Jv2zwTh5gQDNCB6/7XKALam0s3QXumB4qfdUwUQ4eLiJgTrF6AktEwRLUoRxeBS81Yl1RJR/YD4n8SCCybw3MWUEazp+AkJ5js82eLhCb7ZEyLhBoXR6fZB8NT38vzTF9/sExtqr0PX78j23xwLQkNFIvoXXggzFjPLrBVb12nWegLFAfPrdRxz3jX5O8zsYAQep+Y87tW7Mwr76+LZvtYdPQQP6ON+CvMwDDzS+EHuPAGZAz79DtojIp4frN+U4MAFJRwh5kgJxA0bHmkIyRYAEuwoqxi28LAXdP/xDnj4S9opIoYFmjBY62/pZBR5vOkcrivmAlPl9DZM+3DkdeW8xqj/8BHn8HnxAQBc6CLWqQMOEq4a+/l19MUe1/1fC7D7xBcVFNcLQhabzvD8C9tD7/E+3ft5I1zTcg/lIl2sINRS6SP/TR+i9fnBHR86AirXccqh+03R48HsD/sb8M7BNmkLmf0iDVTVahO9nGv/A+kD++45qMsL467cqQ082fj98NdhARshyuF7BeAP06cT8cMiZ/DPvrQZES4QDFMPQPkR3FHN9wls+FEnFtmr/AbT8u57ypbfsLKKzjfUtZxJJnLYTf/z91zSaMuvzfrrqz144Oz3vxfxu0zaFNuE8ifigB8RwzclQPBVIqoANujxxfwIdiqUHPXGcACF5rzp1dC96kQtggt95sPDMA8uL7I9Bch1vrPpWAoS41rv8f0fIg3IMM/X6QzUw+k0DoHnRSUqA40Wk+8I87MoZNlz43WonBfb0gQLQ+/w5tzHpAbo8f0DwMpQ1twkaOde2MUEi9eq/EjozCeoEBY7f8OL5XYUleNKIj0TSPgs6h8aOvNj7mfX7d3dzJf//ECB9P/QuQZkIvs7iAln93UAWhQ6NrsJY9y24kr89ztuHi0ViAgHE4r2jgCqGfkO91YXATw94MtxB5fzuvrEV10HoAwXBdrGR/5fEZEK6egEKOEJwroTH8zp2jR3EFwuqzyoKiMI8xqj8N4Qf9Oux7znuN/1/QXFziPF+YQAExCTx4U9+vkTEX8O7sa0CZrskgatJV/1Ten3F5X3Ox28F4nPVPbqIecXzyOdINHU3OUqNJL8aOpCv5r71eI98SUUBcnc+JkWhQ9nEQcbIBXVCUbfZOPqM9foYhsfAbgWE//HKwb4MuSZDusluDMy7B/UOxJPBsP0Vgbo00L1R+K+52OiFvYB6o4kQ79D/tC9ZdbgJJHcZylNAcrVGca90pEOFxc+CUvVAQnLE1EXCxwZ/MP4ofVfvtfaKNJl2DXXxEaT5skMaCPYAivspRZ+yAoFbeBMERLPptjH47zAzi3LJI4Sn/qwGPm1cRt49k8c7edG+074shK+2qz7bzoHG76/Iy6IDof47UvQD64hSNVb9/i5syhfrqkNjdyaw7QGARz/2V/0teZbJUIGCdWJ+8bw8/MBKTOpPhWD/McndBT1/KS8sOUU/FvbFb+CCUkTJcF57B+0osgMCB06Ngo4Q1Dsksb68NMmag2UAjLspDAmEh8NoejyMPsnyR9WLX0bkPdxG6j5b/a1Pz0ANNJFHusIV79NHRz6MdrExzLuPwW+IOXDEAWpzLgGVvQLMkcBblSt/O3ZzyFeHm4UfxPWEB3N+L5OyOETpeWzMSbikOWO4j7htip9F9rQbNPnA873/b+IUCQQ2+9FLGHKJg0r/XoobRMvADnRW0aPypfjHyNI8eAEntt52rLl1BMOMp/g8hzIFUzDXhrx584XPQUB+LXpZ/tv5gAXbP6e2ZAnCNhKEF7xzinm4oMEZPMk/CXz7P4fB/YNHOXyDWIOtxKpDxv7V+UeEYHnHf3iBMnaWsyV7v7NQQBHHl7rwwOaGgjkbNzS//XbF8PwEozIV+bTEWraNDohs9O7RDoDFgME9wuZEXYgPeGeMljGWMk4BWTi2dVzCqfHlrlPECftuQRjHjQc7wqY4mixEwbj6vTDKcvG7n4QkdLpztLagdOg80gXfREsCMgfBvXb79DRtcUb8QUMIRrtxY8KvxXCFTrw8yMr+Q0QpuUk7ObTLtd5xf8HjROJHHPTzPx+560U6kxs7wgYtNtZA+XZJCsh43su/DMY6hzhoBPV33LuoefLs4AgCuMoqvgJEP8rQfcUPBTF8f74+heo7wAoezKG/b4WwuGIAgXyI/MozfoVtvsC1xDgswiR2UQWIAmxDFnqLbxa73jOeNTt8UXlL0t4eXq8qhimL4RMMYVF41DE72TqXLm8o7VSwNQbjSXrsUoah+JRYHrGWsNQDkgGTU3/f7zufis/BQgTkglu32EbBxjF5sr6DiGvB0wNDAuaEFXUqgac9EblWfPG/Ib2xwO93B/7bek57O0gdNK6DnHs3f8iB4DrCvhtyigJbhx6COvorOgyH2TGPTHlB3L6kSMjyfryeSzX1Ifvjug1xZ3/utbP9eQuGSffzs8irNy2An0pgvvK9ASx6PeR+Y78jPh6sywzxuhC57IVS76E9Vm6sOkI6eEb1+52FdHIKcst1iDajKugMsAErOtqG0v+lff44KXj7ijOQIXFf/4E0yT3EwNJEgT3zPz02psXdUD5DtvUpvPL+2ULmN1766saTzCu3DgGaOKhLsvitdYSChoLDA+nL6P789kBKmAiUhNYw9DgKBbOxxXgZe+3sTjmNBzuDwYV1SBsPNIY2xVIJXjPpTN8AoMpMcX23yorDeH8+GYdLkiBsf1FFci48RYO5NId+rXYuBSsAvwbQPQEZvzT0uNYBM08xmC+MyDzkUPj2WgVbxZL1ULRvvdC6gIIFQCIKUIqCr8dA4XuKQBasezZOjmNBPgSAj2T9ikLczUBgKQTH8ZvzXX+fEEjwHz+pvJg9tkTpAE1INntzNY6ENsQLjKCRLXXLAUr4Tcirccz1vTvRQSxHr5W5SDBEs8787dE4sDcD+dRJj0n0+6gHs70jOgtJqnCJeWd95jgQ/b511UcO+qRGfAKrNClHcvwfSs0/rjayOxo4FEP4zV6Ax8UItE++hgeic+Uz2PbVPzVFD3h8Q+h3hD9qP+/GCv/YO3HN/T81wyWFIAOEyKmDFSzHgToNtrtCToHK7nWk//Z1f4ovwARCyjcChZv43UVydeFBrsMnurWwOv1jvycBqP5CiCZIB4XBQTnCDolmRRD+n7nQRBR0U/4Q+8r4F7TeffqAiXXrtdk+rUVnPdd5+LV2/l/6T00KMUvBkI7ZR+e6cnqwBVn55kg5gv43ycS0vMByUblfPQH2AkPYMdN8lk7hBqZG584QRae6ArkBOdQBOwDyCFWD/4XLwwnSY8ap+07DdzCEhG7udsnZfOT7YkKbe4fGWENveiDEswCmMKXOgPiw/i/CAW+YuKA8OL3Hi9B/x/iGvpE9hL5CfauzwsUbeJm3FgT6d7S4okfcLgDCIBe+PNsKUtNr+LRGXzuYfAH4872LvO993gsEC23K7MvF7sY7c3gcylUOZW5xg+YHrMcwwC91z7XCR/X7REIsBX/RqH7Q+N4G1PrO+kP9wbsLjoP663guN+vIZ42jDUqDX/1iy8E25MfJSUo/AABGRaX7mquPjdl8MTPLxwrvIU+OVTQ8ZvpWN1N+L0utSfBMH7Q2PZ91Hnq8Pxb8Eb1DjE9wYoyq/lJUs7jm9gS/mErWw096b8k39/AKpET2ibG5UTprxVtA/YHVRK81VK+Le1eBaztAOym1orYQ+c7wjLj7w2by8M+7/b397o49NjiEGAAgRnaw1cKWeai70nth/T0Q7XsOuxSOFX9QydxGo/5g+eW/JgXW/uJ9XUtlvbx4rbwJygx7tPgXym1AdQjvtoE1Y3QMfDwDtkqNgY97qwdGRqk8CHeEtNB0dPvSEacHhcacCe6CREkExnhI7gQt/2O3yg8Xes2E/oA8gR9EyIjBxyHCGkMLN7c3skB2v4VKfj4Ai8qPnEwp/jY91fIRtizw4wQmQAJEAP21N8L4dgNfNCh25ryuRThBYQA3Qmy9y8QRQPIJawvnAahyrL2b/rEtAgUiikLEVcyZwHBTf/cE7KKB5z+LzZR7rf+KeZFEh4WtuqxCc841sGcALAEbwUwLW73tAYoHoYDa/nhFO/ImRwz5icBKPLa2F4HvAXwC8QI4+7XFwsInyPnI/IlN/YvIHHqKPwp5o4mURGXCzzi1sYJ2CgUtSLszgHuZQL+FdkYvQnZH8Uk4Ou1/trsLPEH6h/hV/++4j4hButFCic5iOt9AMfHdRaSDOPZ3erJBEYbBNz767wFVALoy47RtyjsHzARKiH/L0wCliH0R5Xmt9fQAJ2xYyc2Fh7sDAt1BprvvgZf63RDx+to2bUhBPkq5j8E79vYNzkikP467E39uTND1a0EG/I90EEmHSvG46UY2N6zEkUBDgGkEIYWEv3w4XIxkcjB8woCU9bZERb4Zf2k8DYCmrcYCDzxHdeV6fFKZyQv39hPgf2f0T3IK69+PYHvquIK1IwKhQpCAM/+v+PI1JbLVccXJF8aAxEX5k3emN695CKq/erXAZQD5gEOMigjSNS2En+vVe9Xl3jVfSA6B+zWR+ZeBXJCVQNo7E7fxwZY2mTuUi2J/2sTlfjx33hVGPCBP8/+jtQKATfrUrZ318YjyANUNCIYPzdV8Fzyye59PHpA3Dud/yD2SdGj/6TsAC4X5gjsYfY4C9/RyBBYJmv1ozZ4ANIj4th19wLhcM9m8p3qtBonD6sqsiR7vSwpHy+z210GDBGtH+Irtxh6MYj3qBJRCrfe+Qw25OpEfU0aJd3p7CAvxPPjl+pt+H8H+jKFOg1KcNbP+UKpBdTK0rESLPt0CqvpcP+BCNz0CAneUE7p1sXY+eTqEfy/wgjJKRH4KugNgxZu+pziGRmA4j/6kMxB/Qv6v/znLZYkRx+c+KIKwwfjFsHmt9uFL5gYKf2jJbIO0BsvGMoaKegFxnX1fzQy8Q8dBAjWFvM3ddmi7P/fKAkfAPU91TiUFZgKlf4gMVLd6xTM/1gjaRqKGKzuNxhh7OQLSykbEZUnDj17Ca7yge6b89sOo/ld6U63tOcpNfgRyvc7I3E/YwA0994hCiziIOIefyFUGT3tP/fNKRElByO+6/AHlvPSIBYY7PtcDmTeTDb5LfsUEOV/6Y72myRv0t0Vr+w59Ag2aSiu+D4E1zXEATsljzLqAmDCO7wfRzAAlisyGFXwhzlyKnHB3L/a6ekD2iWK7uX1Tfrc4An5cQ3e62TzogWXLgUwgdRML/3vcevFPPNAzvgCClHldCGR14DZkOT2MgEfkh249Wz7riSzBejzWUe7023QPfkpKaEoQx3P5uIXbRt499ADDdXlQWDoUh4nBVLrWv0nF6UokkNLAIMOEtxpJJ34AfhTHZvOStGIGpHaOEhcCNoDNrx8653r8M5QBE8LHvhd0FjndMGorrPvvxKfChQl7A4/7F+rLgR0EKrj9OzMCcUvex5eDzT90c8LFzMcwzk0QnIUNP5FAr7Jpyo29Fkh0xq+tEbzVpdDMVgzptlSPYg3Wv0TA4cr1QweEQji/cM2IDDTY1sLMEa3Jg9iKhg8aQbc/xIeV8UsHtv22+nlRc3/tOvNJh34dyKoMGbpwSD3VY7wazFkLOPuMfd5/gfVWB4i049H8QVqqeAIKyyeIYPobyz43owIaxPJHjzUakr/IRTHkPHDsv8G5zfHKHYX4FZxwQn2UyWJ5/b9quULQoz4pPlXAAP8LSBRKyDDUgyM4yM++/NbE/8U5xsuPDHv5dRI8cY64CLb8YUgAfEFChzu4v8SL2QooyMP4eQS3PTi8iEWhUbC22oEVNggBB8b5gtX1drrdNCRN5sJ/9SwMQcgCyckyTzWBAGCJ+sS1fPuMpMhAtvK+vwH/9c2ySsgNP3TDzHP1ud9AMLiSzqWLeou8fmCEMnmnB2Qy1YkgC8M/ABRivJ/1PDtgf8ELxEYscrHG9LGwe9bD10pvRMnIX7zLgyEwRn/py2aFKPZPxSgIbPMPOYOAZq9D/K+Ov0LSObkxC/iXPTPDi/3/u0k7H3P1yp18b4UN8I2Bu/3Nvvw0trsQNSNC3QjOwhC10DcydJCCbreByTSFR70ZQ+/+3IRmTG3BYtH6hsS/NoCcvL28gIjjwAo6jH/c9s6IhbABUM/5TIuGtUfDwJE3vsU9JXKeVVBJuDKIDIPGGD4PPx7He/5zRx0C1Yxi8HWGvvZNDkmwigIOuXi/MnFTfBnucJJOBulBDQC8O0bCMT2seHdLOIrat3H74IsMOEc1c7f0A2UOXEDHQAa/S3S0dsEIGg1AdqF3tv/fdZhBUnqHfg5CRgMw9oH/yzoVS68vibHycHEPJAxQvNx7AdBlxBMCuoMx+eGTOghg9Gjulsh5O6HCSPIHVZB5h/xe//2MMEd6tdd8aLsFv0QMOP/diLZ4TDjl+jB5BUFpB1s5u0BTy6d45sxi/uuH/4T4uM6EGf7P7uwKUr5mdoe/Yc5Bvfn1r0RWSFBJl/nMf6v1i4GeyhfJ14mbwvWzmXgUTfk7q0c+MjQ0ogN1gnnzoERwdh++CAtcd4+9sb/lNVyvov76g0SKJVTYuJD4+rS8is8+p33wAfI16kteBXt3iIZJ+57yHItCvEG8CsAWNLR7wDuxfNbCd3ZuR6kGFnjpsLV2qDkNOHW33LefylXB5H/iOAxC43DvAkiDLQPqhu4+X0R8xsj0t0LVfhfOXND0yip/kDeQx1TA8Qxm82t5fEn2yT3Ey3rLdPd7EhKR+n88DIR4SHN1fTvn+pAJHviIvtG6Br/Mx78xvE36OEPRDvujysl5OcWNxP9+3bvDhIPMVQn0+6nIXZLzAND2L39IOtOA+obCiyU8MIbh/9L1uHaa+TZ2JsQXxQpBJoJGQbJFTj/pD6SFbsGhNIIIsXc0OcE1IwAvPtoyaw6H/V40akyTdCZ40uvrFET+5Ldy0Xy8tsPLfe4E5kR9xAQ+rc1N+q/EebzYidBAzpR8tPgH53iPASW97EXfeNjM14q3vkKNInzsee09uDhAkupAiDcojvr41sv9EHgCVlc7hIADh0n+fzo4WwYzd7sLoHMUAGH/RbnQgVAHo1GGz9v5one2vGA6qsaMBWqLSgasw8NHikab+rr6Ewudfdu1R/yfO7qFyvjv/J3Hj/PlyPhPePnFuF86aGhUvF6K99eydSQEmjy+RdO8JsC+emRNajD3XoW4o3j5zv0xPY03vpjDeT1jvYGEjfmjhHA8ODS27Pt1f7yXe6zydH8PDWnK9bCbyUuKysC4flk4IsYbO6cv0oaP8MnF2rZPMq4ORLytPYpAwb0Ft3nKPYhobDqtaHectCWxTcHPBOr26LVERIJCnTuc7qPFZlRqirjDigQaxFytHoSaehBAqol9er5CiiL6gf/f4EO7vPuCBBL7RMKWKLvDVHKtGQxbiwpEA0hqAAr6HQF6PYnEB1IHDW2BZc4HtHjaVAazctPEfmn09EA+xjGnyRGCePVhxOLEEA5CiVyHDrjkwfY16G/5tMHBan8xOgyybQ1qBbttrrKticXILQF+ABRIPkxKv32DDAwryIHBP08HgPhBHz0sgWFKWQVxvbSU2HVuyYM+YNgGQhoBMsfoiXoCQXaRFtY6p0MW9E/sjEWvcRF4L0Y7gn03Sb8/vtin+nzUem21j/qtuorM1sDSdpZ//8TUVMgVaYV3+9uAODrXwE3BEokqOrQB/MerPmlK0TVBLncDTTBJSs06czjxqPvAvH/8/D+4CUm9y9vEYbq9OhkBaglMgO+DFE2IjVxKr8KgSF3A530fMTo5/3Ld+xcISLzzJXfLqnEhBsw9gskiT3FDC/mPupuYkFAn6wy28YRQvEYDOQMQhJT6TAlfPdkCSvwSezcM+KgV+rCCsHkAzF3K9UfXNCf79beD1M3J11DBeIc+goWJypG0wz/URV65Sfpj+gV+DkNzDVoW03PlTac/LfJ70NCFaj92P0WAKfWnuxw1z4LDvHp/RkisBUZ/1/wgAC/oSoWME0gEaU3/B9pBL/DewYQPbQrri1M5x3LW+VeQmEJvS/jxybFtLxpG3j0NseFwMgMevQl/gz9wy2cGw4IaUNx3VPUThUS16AWqd3Vy2QtYCYWv1UD7ShERIIC1xwI0EPGV/F9M2roAkWj/GjzerT5GPo6dTkMADQep9+U+R81WTtl7NkHxdQxEUESwvUJ0mMl8+FpzSAduiNRF+vtGRRu/fj9if4I4oUDAyRvDUwpcsGbMsW6nueoOYwbo+CQHAMcYA2J0NDdBsccAIYTdO1fA6Y15vmtWgX23Ag0/QYd9CiaDsITjrnt5lHhvCNA2P8FKghoKQwVidcZQQzkrEM+2UzEmCKOItojyvFwD1n5BOtu2aXHfw73U28PjB1ful8iOSP+IdbPvycI/CrrDdN9OKBAPcJuJtvdLRhl/y9GpOVj6iTM9doGNAMaAUyYOUjKKbE1MePwQgqgA7TOAvT6yMbYOytGN7bm1l8qEMW/GthnJTcsWMtaLuoO4+jIGaY/ByCv3l8Sf/FaPIIS8c+8GXz3rei5WoXkgwiTPJAXAhs57HP7Fa2JzwwKaRGPId76EDsVxkvwFwK3Rz4aSB1TFYUzuRxrF0Lp6R5HIYIqITxhASSgC1elO2cQfSShvuXRzROd9hW/Jvf3/RHy2bGk+lHtdyVU6rK4PMkl2cevv85FyHgt98V3QEgs5emA+o/hV9Id4NvlXPeh5ZwQ3y4crZwFdgL+1VHi4SWTHJUCDTZiCwng0/hQAVnzSe4vFWjcUOaLOITlKwPNyCcpmgGSvM+5Xzk8xxUYTRGO6/hMmPQo9WUytTf/FQENWMYvKh449tqhIxcZFtsp5i3i+ihPLOsAM0HDOj5GchBnEd7qQgjbwD68wtPdwJMH8DeQAjSs3SMpRKcSeM7PLOk4IeR/2b89/Ppd2UE3drzH9R/lA+u1Jnvfvcv55FNJuQOExTMa/VcP4pbdiSLLD/LBzfySDsslHw/BDEnXSSzNykEwLfMR5fLIa+ChwCUHnylzqLH+kyVAzVIRRtBzGkys1/iRBDABr/ya1+cEyQ8o/NzO3FM/uKDm1Tiv0i0KMTBv7wwF5N490O3jDQ310avFR4jRo94hvQZn13HxZPxwJ5T/r9340F7n08TEHIj5EBXsGGlPzzC14Wg1rUNk1PDUtw2fI/neQB/u9azW+900XmohzMwT/Dz+BM9hSFI3vegu8UEeQwan8dX5Pvhg724bMfmk0NX0gAlA5TXKlPz/E60ItcaX96zGGcmqWSc0lhzJURcaS/MlwbnpaquVBGHphi+b57C9+zyx8fgSnQE+wy3euRxE8EX2PjevIPYSHbk85uf71wliHjoC7jJ9BiUxhfCHDB/2dtEu/2j/ECA77UIyfBhXSGBDmzTZzxonUK+NHiEuReqDBdfQiLzi8woRLc8qCOzsPhJCEu3sb0+V4i0dkj+TJMQBREcw/z/K/R8XP0Imte9V4OEhqke6AYbW9/7FBJTJBONx/rkDeECb7y63IRLNMdXy0//q/hwJ7LZvuILXoiMaLuwVWirBuDIe/P2I2LQEqONu/AcnIRIr5pHv5062vDbuLifyKycrlhH+1GjacTiA3z2lxRX5Af3TCB2mB1NDVecDOT4AoSam524u3R5RQ28McOk0CuD0QczlvDXShyzbALwqALLCMZNWl+WQu8jxCwvIzaDK/ul/4zSykq+/8UsBSr2A94wIw6CwIArjDxSWFIGnAYBh7Ks5t2HR8PwLODxPAVIJ7isNKPvzAxNZ1vr/PPPWMlUcggZdB93tKQNBOeXQlcuM7xu5xxHKMggSer7d+NnoeQzSEiBChimjwhf5zctG9PDSh+JC4pzYRyt1wG7cOCYr14MqZQCo5iAKoK3r1MnKbtsHDk8ksOKYKz0KQzZM5NgUHtZe6GAZmejkGHACuAQLDmBB+L4w3M7/eFVmwLc/yGXXHKM2lf3BDBwxcyHN1v/uuytq/krPmimRTYbjCT7yu6zmaQLjJFo0FPzkM4YGEfZZ9+INysvW0WsLvP4ONKHTWUso4/4n0O94syzjv+TzFkc48wurA5PlkRP9CKYdYKhJza2v3RmgOVYGYiWhAYgBEkkeDMapQ/ReF+kmgDUoHPNTRRBr2nvW7dyG1XXOaR+wzh/21AcJ9yAC++ci5eQdcg8WENIlABtHNeLZEQkO4z4zDgbqC6+/bUPDKMTm1DqQDK0+3822v9NaQu9DFtjv+EDXuz3I2cIX4TLnT+mq894adORVBcYfB9nICz/9bBZTFHBQ2RLXFXy3Z+h+EqIxogCjB8PgPPn6FO07G/hlxJY7sO1u6+zRBAtcAwfv+DHI/qPfQ2U/A2zO8BtZSh3eLECg6XoWKArKJzPIiR2CON8gxREHtU/0Mv/jSAneKRi9Gej6b/X/PyvsXhpZNujP/LSo7g3DLRi46tezAMo4N7EGxvb8rLUWPBj/5RAaOSw6MR3+HiQv7RnaZhvk7vnQFh2mIDILqvo8FhjwpM2j6lQPoT6S6Cja0FHiCJEg6MMP6fzvSdrACBEF50ITEnc3KAQiFMn2l+hUvKC11vi3RogrmhUi9zwnSPnP/2D1jSaS2FhGfDjbC2M6qxNP6wHJz91j8OUTuf7I92YpqOW6xhy7yRCW4YjT/8npp7U1aPiy8C8isMb204n5scjJI/Qb+e2t5nIiFxIFCkc7phKvSj3o5/Eg2DHY5w0zKOIPXL/+6iQ4hzIJ94wjRxQk3kwSVCMJGgD3uhVR5+bPgudpDvAO9eRPJS5h6h9N/nnZWQOt3KsdifZKvkWY8cUoFx/aL6+dLzfKfDcf57ut5s1/s3XNpcr3Htu7r9yDDxDt4L9d4/zduRXnBYT1IQwwQTJTcO3wDMbqRsXMI/kaQB9yK0EhQyjaMTlHpR9CS+4SnEMg7cArdjysMQsrHMHXMNr+ze9S9j3+rcAN/lo3nvmn78ITDS1X1qECcA1uD7fvB0snz91A0h5Us2Pq2/OHFPYXMR5f/x8amC6MJK4LPwJdO2jo1bzk5FQOD+LAvIjGP+rkMSwes0IN5tYqosBNMvUeZEuCIujkyfFF3pUSJ/9E+4jmCz87JY3TPv0W99W6cszb8bLUoPHMryEJxUgvGXj8MhzL3ss8DhW9FmYQsSfCBtsXHjAwGMgPZejq8QE8HMJW/S8fO97XufjAHuBT2sAOjrKkEL3fgTwn2K0H0CLp7oz1twD+HOs0kdTcOWIwWdjt40v7R70VCZvhQdiN/NnRve6pI0rk4OZQ9/XKdsy5IHLhSLvy9lA0KSaRJZ/w1+hhNnYghgkS2JHtxiHPFnrjR+/gCL7/5tXONgwSdAMZHoYTze12Nugb0dOxKnMHTJ779FdKaidMrqbjA9OW3G4rgBTU627+xP7hlzcelQq7JSy8supJJcUPp8fQqSwE9jWY8ohDmSAUveT+2TTi/zPgo/n169fvguihtiJCdx1tyIz12QTfToMfYCwY7OfWCR6wJQz23QkhAn7OPxa+Ab8HvhetFVoDoy+17x7zyfShE3/x6ksAynvLWdnsF20UYv1T3TclvtOKIDe63yq0zvz/xOUMQ68w0vh70GEchyprDczm0RbdEewj+uzPEJP6wPGB+sIXit54N3fxaBr8KbgfLeZS6CL0zkUO4hHmSuRZBD7gf71Y1Y++JQZIsjXd0ukD85MYeyYxCy/49FfpETrSQSohOasHExEJ0r/e8AfB4j3rkPEJOW77X/0e9OUBRNzEGqvO/vhNH+jn7ysZ3RW1OSPCIV77fytn89QfbfjTDPSszwC27dkiDx6cy5Hm8UM53wQKtOcu/BnnHCr+BEa/hgqWOCJAhwe86e8TKdhd+wAl1h/wJy7p3v4BKEnTrxvNQ+viETvV8cEVsyh+8w+4OyOvw2Y3iw188/sVkVUYLiIoPLWhuxMjQw0IwcEdkQqf06n0vK4cy98jiiOgDCT3RUmhMczp4OIE8Icu8NYg0bYHE7OwBpvkCd4jJqe9VOlREGUgYTLL3p0uYeaBPmvChhm2r3o6uSvPIBsqrDSW9bQg5P6QJmTQ0jxrriUE9+b8HmzGJtr03x7nrtBxQGM4tOL/viP4FAm4HAEDh+Vn8GjE5/FE6YApYSqfCaxIv/h3KGQMeO0mLQcQrPDDs/lE1ukz9GvhKD4vR5qzENhx9ZvDpfIN0fASwzqfG7Pb0T5A1s44egu6zAvgGvooAD3ItCdxDPPiWA+XulEv/Q8KN4K1Pgxj7rD8GETBuDezhSQhurgNXsg1ynMFBPCs6alBbO6d/Xv6NPxyJXlDNeYRBTMlb/ruD40HL+ktNBUE/PviHLwMhS3O/oukWRrXBNPf5gI4BgD92SRzzC225U65C0Ly1U2DDVK7cNC39le956uj5pHkqQpT9BXHcAAGLLwFfdsW6MoZCNLryrUd5iH8G3zXJidb+YD98htXB3vKKAVzO28ZMy1M9z/UDjOK/lD9shAfxl/ZthmivWu8OqmiOLT8YBcVHuWcZNJRxGjpNNKiNmBNj2ArMXsBFxQ8Fpu9dM8r7O854u6JEsQrJQIL1BogKhRo5Ma8OyepKIcQjOjn5W64JwMG3v/WxyMTOTolzQ+67pfpTUAV/C0JDNvyrsHcoRR5Az7rsMYGTY1PAYBL6kJMWiDDGoa3NAj11CgNg9FbqI0Gyfekok33ldEU+e7h0eif019VVANc+DTM/hN8N6vkRggf/v3Kles1wewT5+Db4fMw0Bh1/uHmwfbH7fz4iA4I4+rLZuBK8slM4+aF8GwHszj2E+7/K70QHrHMwAgxB8LvbyHt5nUd5AkFI6fe8lPAOLnW4Q7D/Og50u4844voNQP+Uq0kVVjXBUTHqwFgxeb+sBp37fsNTPLEB8oBWuuE7RfN3SiT3nLR2vcHHm/fIfN01wYnJ1DRBvQtzjNw40brtrYazTLnsklQ++e8s/oN/cfubgUk0W7zS9cZ8+O/fg22E9cOHjCiQyLSYhIBSezbYMpfDb8MRu2e8yAsRdNH+2PSpfs1HWO5FPgn9Wz82Spw+1or5v9MTNXz0tAZ5Wz7N8hkP6PuQT58/LXvr+EXGkDfSkDGSgz09CY7I4nvZr/Czk7hjQcAHM8KHtYZLCkmC97LJrLpRA18+LjlZ+mVXUAYAAQS+/gg15Iq9ZgJ8O3XGeboFcOoQl9HzyiFEHDFj+7qCvnU9zVrQ6+eTPp485Mgj9XkDDOgsUavBOrym+6f8wMCXOu28+wRZTVoBdS2NxpwOhDEc1S4MRPYhi63t6jMX0N7LCnWT8aH+74yIkVzA3f/wA4hLhznD6pTO0gOoeBv3tQ51yGO16c4Bah3KFXGeqrQMdAMzg7s1E/kaCF0uCIDFe+mKzTiOtnRK5EokQyxC2HDFv5F1/f8Yi4nymDuczmtJZzVkyDkOMkLai7cQdgolhz+9rWeXhuRu3NRsejJ81cQkiBarVnWL/ts08oRoR8M3nDC6POVzUg9viOTMe4sJTnyzyUt1N1IEdxVERyW2coa1dx3qjgVptM7UnfrrjEQ5qo2Owv6xXNP/OGL/S/fhdYmASYg88snK57lwAa5+7slIPb4/37drx1YSL7ps/AJynXXkB9XF54lhfih6kkgDfb4LNcn9O+L4tRIKdJzM8j8Iw9hvgFSCiIs37vVj18JMKUknvLL4OxixQeScwg2Cy7VRcm/vCaLoaU0TP2E+/MjC1YL2GlQsPRerz8khBuq/SL8n0pDHmXU6bqa+yIfOs7tAfT2q92w/QQDS/keL1cuSAk/U/8lywHNxWoSASzFLmrPRyS7EmYk4+NTYzD4RzXfCI7c2yUgrNre4xsJAqPdxOzwLLUiPuhU6ifCVRPHp6DVShOOpf3KxA+xbGkN0PuusQ2/bcGA1vDXKd/uCFsdsggyya8BRyqU6yjRrSBBCWM2KeA/N0owEcruGzDJ3DS1uXcBFile6IO7eiQAJVoTa0t6EDBG2vaWtS5JcKDRGWkAwdndwubpO8/lIubJcPBJURQzVBcpCPnunyuex/zgkjTJOAjSaACDDeENTddRRRxB7Sue3F4/OOjGERTH6iHRRKjZBU9KFSgMj7nVLV7FaSITzMPYLQ1jCgDCGhJc25XRN+uSLxDBx+OsGT/ARwG75BADJwTcLwcPAE7n1KUYfeNb8vQEGy1F3abrjdvZ8OoQXPsfQlC5aa29XiQKndL+DUfKILVpHtvpWij9EOITFsFoBKbSP/OpW+WoNd9v+UXUtEEiJgjzEhk9t1n8VNUTDnAUwTZD9GfAi7YMFJgOceqX8PC+v/TVPrvqNuwm/jUOTPcH7DYipTmE63nB+MzeGa3jgCTg4cz8/MZwK10t2yOO+cdJgQfJW8+fUO4P2arS6NRuyyItyCHOM4kAdD8GzXQkI+IDtwGAQjC5+A/R1CeTJGDeYLqC06j+ilXOK1rNOQcY5sUh/UUYBQ7bQOXjdVW4ThAM3vTusyPfSin23VdYuY33qzXuPL+gcNStvWgRO/2uURoOJ9pQ22LdNfM2/XS4gFUkHDqSycmVPC//rL966bTSASix8dw8IwU6v8gADe5ly+TDVe5lIAES4wgA0oPdbMXAOnC95wzgBNcYFQaEti3nUc0dPYTNRcC24IbFdPpV6R7cy+eUK/HAFPrpTqE2eghCHR3PU8RR0XzkBCKZDcfh7p426RoHPAj9MH/YnfrvD4M42w84UbFFOysX/xwxq+X4/BPeDtRH+vy3gCxkwl3OavdpOYqZi//k8ZXIzGR7NnTxSeyqFqkJSegvLr8ChQsddvUuBO30DH38fq1mEl8A3AyR7NvMBCzHKOy/qSWPaGcARkqu21c60AWE/Pgp0eVwIlPKOhpA2x4BQvRNQLwYcyMJ93wasUoJFz/cfxoNvhgBIzQkChzWngcp5GRVQEQW9lghBf3C4hC+BfqdAznXmlFCp4co/Tpn2nHrVADJ15gqvdisDj2VXcc4DbbntLh+M6QMS9ZQrrK23h5xGbobaOXRKTgJt/ppAbQOfz7J1BtCoqvEL8A+lMIY3EMcZe7Q2LHgb+ITJ7uYqBt1tQ1D7vT5+Y/UJ+/G9o6fQBsxGFm/HUKgG3clSxYkuAirzAvlVg5kgNSAuwYZBPFyI+sYoOp44RVIw/ZZD/LTleSUETAOa1byVir+Otl/Cba4hB1FDTHVcRfa8QLg9+IWyO4NbgMptmlQZ/xXIxzhax5d7zbeX5M6OJ24ps/BLLbohCqTLWqHQKKalfjqsvbT7NW0d0rO4vAd3x03Hewmf9z4JKctIeYKO4wto+7INn/8Nf3sG1FS3tpd9R7dcqv5JobrfgS2Nyo5vPZ6PHzMXVHRRBab7AsMGHsdBznCXjDcSAzW7BERnvMqLoXvbB2jzo/Mc8yMDcAOV0GFJ90owdf9/DPBs9fsX8jnuMe32aYB48ykE9inDjE95e/C2PyN6Q43sDPYuSUCrhHUmKY3tRB62sJD5/uxORUIX85O2+ELoEyYGXTmRz5JAG3usvtKOmX/MuB88pczJGZ6HOQkjjMuN8m58UqH51bZqdtq+twho7lBVD7Q6kFs3yCzYNvE2VvhPb0iwL/1DzpEGPQi4uEHEegVg+fW3t/V48vZHBrKne7c0sbLo+oitxUuhfHJwm09KjG37mv5Tz5AGNcBs/LdMJJA0Ubit2/jmv6CCbdPfEJ7xOIjNvtMH/nJZjf4DOK7sk5cLT3ZDu18sakUmyjM6/7BVeffTvUFexNRJ4WjC/0QxZINaEr5yqUYT7qVva7X4xwQQqc1s/GiGY8iTwVhyFD3aKB1DxT4hdaREfYdGvHC1+zhXCLM5KkMrPx2vmmxHu8B04gmkoWQFZXl3ASU3MAg2y6Ozww39MI3FT26qi7prNbiI7Z4SNQDDgj+D70DuSqlPPTM2u7AwdawJhGOFG0YV1/60iEiu+URxUnk2fxZpuD17Mp820r9xBD3BOq5Of7B5z8PBdjeBBrCgE/o3kP5CcTxKeYZ+QyXTHYDItpXw8X9bc4jDK3cE/2LBPFIn+ZF27uqq6+W0vc2QRqM758Dr70L+Nr85CJxSkDfWQ9m61AVuj5mSfIiJ7RoCxASxAyH2FIunOvODNTdhPRszqUDBuVW8kkMgQs0JTwiWLTeDj8YUuhVJ5EuRA2xUnNM58tB3wLW3yWz4nsHjeIqsOj/mOlIBI3/KQv35a4C6PzHCSUx5rUBDJguWfs+L+zs2NhBt8b/gj9B3sgBHT5+77eqf1QwFVoPEvx30kgFviPw9Vw7o8/24Jkxyt3jOoniiMPJCWYJq/thvxUaGNkm9jIH0Rn48WMGQDzOvzkGWyMn8FgVKNeD/oIP8PRCnr8RtLXDVIJJYiwzY3FDXNj3T133NM8zxvLvswZ7/bfZcgEwB5DowASo8p8fJhwU/+XpLxLyusJM5Nqm//jL6L14jpvjS8Qn3VfS5irGwtQszdDD3M+5ENpD/cFaMkuQBWxmA/CDWYK/YBuM7a8qCekEN3Q6ycE97nPBhAnFGELfsd4SGq0ZhSmJK1ALYSPurY0S/R9YGKUGne+bIgUjMf2UDFMDZcy7vC/tTSyR7vf0HhOXCDgZLUfGH7Anjh0RpG3KOuIK5zU6qUQ6IYZk1r5HS8ym0MF8+so/Fcpu2ZHOWBzFS+NMLAhmKBQVCbk51W0cVNcT5nhAzhQqzUD3d8yOUGja2FqPB30JtxiZ6+r2Vu8g0wv0iDgZ/MHpz6YA/O/KK+IdO6I5VVU94rDHIxh/6Hbd5SiB3SxKXA9WCiwVhgmwumMWBDO13PA1zBCk6mMgM9f8/p0oNwsJ3UcI/hgkFdrCiNxO7m7Z53QDyt0k+frPITH0rObJC/fdD8d27dIYxh6STRHTc+Yu0gAqJinsxjUBqRLikTYid43IvCD39za1p3IlS+bdITcY8OcaLUj9+l/+uULzgfmg4ZPWQQkczI8JLKnCuHb7dxFSsZYjFChKWtDsmTmh1S00ihcAyia4QePqJto2jyvlQmHzss1fD+e1ONy/x/vCbtevzf/riuArFJHcyO0EzO3vH/3y4rDc5sdQmEw26uY6GREBz/oYH4k41iMeZLL3ABAUBAW3oxS1FqgPGiQ885LSWxOQ97Ek4zle7IwBMrJP7zXsREW9AE3usCeeFUs3WlhuOKISdeQUIk30K0T9I5QI9f7d6U8r99onGmsSPilY4y08Ox2DyffKtghqNaNvrRajai5HgvurGLYbQTGI1ef5edJHvlwwkCO1IpriA0bC602/h7g235fMVTT270XMgStTi78WBc3wSvnQ2uM7CZv/s+GJKXEgg+OYiMsjhfQXN+xpWOS1vULl28kg+3C6jCfmtewjMx9M91P5a7vqS7X1IjKG9Q0dRQhG8ZkyRtWe+RTTMDUeGP0Mes/6pTHyTLXt6NvfLgnaFyrN4cOUei4P1SHf8a/c7vV0bMS3HCvd1pPyny039LLpSSqYG0H1B0JU3aK7y8gE8L+nUjrDta7DBE2t767RHEI1tEAVse2I2f4ZuSr580RHLzTWHlW7HCOk9CbDSlh77g/eDwRZwsPth7fy+D4om8afE0kZDVnU6dxF3Nbgl7bmk+5nG75bPhSRQdgAPwhz47K65SsAsKHxhRu+KPmmpQLNNbzV1gYmvMwJ0usx5ozi0itHImrk3uOx/aEV1MEP/92caNkuK5/2JyD7GHcdRtH/7W5QaArL2S87ONITul79SvWRCTLxmEIU+C3yMBc+2hlKu+781IHrsDy1CZcJVdrjEdwa/Bg3ttXek/QExL1rBDRm5IoDwFWTNPIrRfwIAxL1ar09EXIhe8erQupp5BBCJbTZQjjb8k3dKE1n9gr0a85DQBrh/PDLansUsUUOJhRLWxA91/dEzdJuNAV47/8dz5MoBvu9R6kRNSFkBBXxLTxS9VgfHelP81z90QlAHi8uBQZELS1gIumEHUC5R3Uy1MgrTvbJWnT1M+LSpGq4XcL1ud0JDgLfRYwFLwFIHl0WAblfuKYEG/6cFW6r4fgf57hFWBQLCKc1Nt27+uMvDdRRzfb8OSkAPE3iL/y+F0LVaBt+Y1TpD/WuKCnhMKBM3nblT9Rg98gD/jSaVwsDjiI8yZ4q4lnMxhbHk+7hRton4956C8TtCB2X/aHZ5S0Eq+0I8RRK++vgXBO+LczkdCTkXJnm8vT/2vnUghsuuBnG4wnk+sk9bMsN0TviMR1d8R5xc/ArAFIcfOyipHjUWLoWDhfLRwIJ9NMjQSVJ2ab5S6eI992/ohK9qC4Yi/ZcMvwn9iir0wDoI7yJ/hxJgj1G8tcIaBRALeUERviArtAQUSYiLaTpdfMz3jZA1iDZpgz+7CpjE1tHuAvGxXoiutqKSPza2eAH9+wB4P+3QVgvqCE/Lw9j2rpMMeVTmj5vAJDc51dzHO/tKyn8AAbpSBwAQPkfG9b2wWrM3cxqTogJTy5G233+J8muUkdUDdJn/L/uyR5TLp7xgVN53aXMxbAVBEoL9XpLLEQyle8YHA/lrSiuyIDhUg+9H6QJQTAwIuQDxQCysd/+Srr6HTwNOhCBz/z1ffNwGQK/FwbnVH8C3tkAIvAlRDU8/WIW57nRE8v3/Q4TGPu7odXmxggBmf98MKrgUicy/b7uDxudM4vSOBerM38DYju+BqgZLO+v1e8OBhzgrE7kJiDe0UIVlCkD5NToouOSNc8ye5DMubwhAYChBgIE+UhvxXT/81KJQ6OHzOgKSBjTLFMhPF92KvBbIbHCbKBNEjxuNDnzUZliaKX2Re5uJuCBsQLg6mLj1qcE8sxR2GPpB/vBNdQsbMREX5MD58QzyWsS6iuVzr6FN0+3RI8B0AW7gr84+yvjJqUVSEvhDs6tDGCs2rvHtOIUzPDEUAmgE2j+RPukJegv2eQq03vfBugH0csa0FZ9FIQstTLbnJ88BCQT5ovkLSVf6GtEWk4ILkP3awZMCsweOqiNEZrvcKl9AZrDc+6jZ8TsTvh/x/rVOtr5GwYY8R28CaQf+Od+3kHfNEEC8gytbdUFC2X19R5JQDfvcgcEKYAazSlmFK0prRAxwfTv1wELIGLYJiyxLeexwPrMF3LOxajL9vLkb/Wps/IAnbiAVMzyey5s5TAHliltxbv/P+4EOj/pQE4eOhUc+8f9A+jpQK5/0MsstPu5AwHWpcUAzwAMBgA6xnYk0+rTHU75ZyaC2JsRtPUM2n8Dnt+4BFMbBCCOCIsPQ95o4nngUg+NWHXZ4NZ27+jjW9/jAM3jYQAoEV4BqFNDNJbu1xGuHxr7kw7gD+M7axx+DPUWDCKu6ToyyStI314FIfaI1p0AsyG+28wu/Ntp+aMKO+mB5+vWJT7iCVTjOBFuGJDBGBzT2AcGj/UvGFT6rhgZDBjANS8lAr3XoNwD/VT0ADtz5g41SDTO3xPWfSNk4zbY19SbDZoALsxwLuYEJv1hGwgAHQczBpUBvOrZwZtN4hXcJNG/zSw/OKMe39x8HQk8ytsYTncm6NG29SckZfQt0FOkIPjK8GkJ0biHE6nojSog6lTx5MqmAr3r5vqdFyI5xvFRHeX7bc4Z6qsXTQ/IKum38e613FgRc+wx0go2cuddFjgHFFwDMULWuDz1GTIozdrIEegKjQ48KiHU2Oml5Akaqyqy3x4ukPnrxnvxmg/UwGvfQTXlQTT34ySkJKjipv7cOfoUpxsqFYTzVRWNuHAFfhMy2KA7Tvyr2NUIRr1y89IJmgeXWPwB9kXpMvjxpxMk1aXpHFdkGoT46u5+CXoU9rA7Bxndj/68AHvxxTv01MIy/NQ25OfbKO0+w6AHNgnv6ZXifyASJlkWE/16/qDEiTBj/TgNt/vQQhPQvRJW+yn8iOPSwZUHmTfDB3lEyiFqMuDrhMJ91KkZsevPOx02Pi4O65Lo4RkrC2croCKPwDb4gwyhIPNJ1tT4MZFlKecvErrxppXIxf8Rg+etHd6/WjuJ89K2WOzfJ6oXoRXh/igXoD7K5vvb5Od858DfZA/V6Wbkx/MPOgpJxAoBNHSzdg6KGhfyyf/EQzjkcwqzN+Hb2Pl0HBHpzNPH4X8uOvQTE5saxwzGTCIOuvOKAqrzGQ6TDq461dqLE/vuBclASnMKk7dtGz8XvuVyJe4UBDWX9FH55umAEP7gQPIQ2SLtLURp1XDeGOf63HXzzezqzBXq9+FFBZsesxRZ7r0jVBiMEKYUzyBpUgX6QBZe8PLoMfZlQCRIIv8V2L8CrucXDQzabw4g4ugvDf9bCXsPaCBzF049psQG5LzEDcqMzWYYWDjY1abwTf407APpW/SVHignZf3NGfrUpN8iDFnZywnM9ngjc/XRNlfPsAK93w7PvwZxo6HQC+Kn1zTq1r8r/934Dx9MOTIOfSF+Cs773fYx3q/91ySv2wMBxdZhDvztOPB2GvDAfBmzzI0uATxi+cAAWOEvGgzjxg6GM57z0OZ/3K8anxDl/PgKPgC15r8isverzroHFg9p3Sn0WPyGEBsQqtF832ANxs+5D+4GKL1WAWowAh6+6BYeLRo7AofXpQ5Z8GS5btyF0KhDUeMZ3C/9LdfsCqoGNSvOCXbWdbZNxDYD9SMdOP3yzjHs4RPv5/EF7g7kHuVX5vrd4BqhY34Lk/6PzGPWddwv5NwJIzPtRSkoSNZ60WLhxRsAvwzV4u0g4UXWfziZ5IXmoR9lvas4EdIA/dX8L/SI06/sygE4MZwFeGRa5ukHBudBRZc+AS4B84TTjRfnG+v+WxQx7xkiMRHSv+U+Og5wK242NfU3xou9+BdSE1IAKBG36woLvO4B9dHCveYq2nEi+tZYDY7dFLp/y83k6xaaBhks4xwOAsINGgR9zSwBm/hHMWgUDdBv8e3uGEevAtEiPh/e47P8YSl71OQYk98j3iYYD9lf7tEVK0qR7PPog/5b6sBWPTGr/qFL7fO3+pDbO9XXGzAZn9p9zvZiMMxMHJIgphAp6/fdcRet0szjcs03BWry1BkN2ookpybvFjYNaRR+4eQC3CCp0d8uVlDNM+MhjBfu1kIE9NmxC/ml0uOV6LQIdte3NCHuruiK91YtHiM//kEhnwRuu+L8rQl6AWXYePc9FyjKjg0Q63s1//cUwmT2TfRaNWtLCfH56bXNTwEYKjXnc8F7AF49AYD368U3QNjdNOXNGyxTAcT+3AI3CwAKRO8N/8UdnzH8B20OcTTwwPYwNfU09r4GLu0sAAxJcsqfsTsGkR0p5VH+HxTGBdfdCgde6fENec6k93/5yDRc4TcWpBYw8ZDWP/FVxrMfzrgCIdbctAu67pDETQoy+gAlzFJ7+y3RDCVk4B0AMA2t07nt2jAk7nQOat7UPcEFigoANEbyRsnOyE4Co+bOIdY8vQ8p/h0K2TCJ5Y0yH+e0E/I4RuViOsIjh+wt5SPhnRU88ZovVQVE/PUiWd7+8sovGTFdHLsY4KVz0EjE/0drBWBLkCUewu013OXJFXz5gNsfBMQz8y3lAh0W69Zc18DZNRs38IAeSEhDy8sWSQCFI2z+uNjWGeDL4d/q/fjoOCPj7ZvxMxrCDBPQJhKm3N38hjZ5SNvPEhE4KzkE59Q2EtDB69ZWEN3RZ+QxGAUd9d5q/wUiQ6kiLQXksQ+jxy8rtw/hCiTucewVNs0MTfGL7vHJAd9B9NElt9smz9vw1P7y9mbuQay3otcyOcZd90MiruqqsG+vKwP24gMFjNuvHKsX0iac398kjBc7FAHOIblg7xmohOPhEAUavBQaAP/rgegpAlEAsAHw8ADYhBE+HxvoNyZD6+FbOfM0McXueCqxwI/iuvHl2bYsy90Lxf4Zz+STFtgsF9q4EF8phwTqSiUBkT8z4/3nmAzrn3QnMsAbJ6cW58fOKGT7ngjPBG3hrecJzPpFuO/XN2DxPu1HNXkdAPiJL0lNI6i1/LP83apBCU0zdg71GPDngfR18A++Ycd15DDm6/nR9dAYWuRlDiXX8vSzIkawjEKvEd4HI/i2GREzfAYt/5lPlgU/A9bjwtZnUvffmgcE7Jgjj+2MES8EiN4QGH4KhQBkwPzyVy9NOFr9HiJt0vMYqzKI77vFFSS/x+kwqeyB8Tzi2TpP48sSGDk65jgMU/0Az535USriFeTsHxex22gslkX6z9j1Jgis8z48zcPgLWDqyu34HiQ0JOHv2pJOGeBPEfEle+TO3ND5lRNv3RoY9vhX4/DWXP1ZbHPIZTS+QkD+PfK2HQ7jXCINDT/thCapHIvhVgGV1n/EXep8xse/ygvn4X0V/0Vm6HK1VvmMDerZ0cn5DVYUc/4pNeQqQxhJ9iLNsDpF8mryQEfC7AcbZE3F9IH6/e9oGY8dEt8RsgdYPzZdIPMuGRRhGTQr4UvN1owm/xQy+oYnfhTe6d4xyzfFLl/RUAmSDEDEAOTxNSceKmluLDcIzvtR8UXrMvkXABT/EAIyLQfuBdNV/GjkwRBp9x/aj+7t7epSnzupxTwBdwpQCHXb0s3f8Kk1oxfQ34IBAD1t1zTaUMBFHr/o+Qlg5LbpeAm3y+r+j7ez0YPR7Puvx1/Uyf/rHMM39C/I+u3pmf3OQS/Ufhls4uHblbVzCeP6LiWkywMfpjoANuTEwibL7ucT9Db63MQaMOEEF2zVfP+r3M3Eeh6dCDX5wSpvQVgLOswqzf4rwdyFHEf8n4U38tQe3Q6a3wn0qSBbSHgoGBdx+MzZnvUu4CvD8Q2VH1QXJ/fP024wnAcm9eXqOfD0nD8FtCgsHAIjkS6M0gcr8O8QuFkUfcveMbIUwgcX1znmOiULCMhXIe8Cux38Wx38Jn9bGPovW261jMoRPus/HNy2AA/jSfAJQ0uzAh6/7si6SMBvFOTn5flnMyfP3yOQ7/AY6x1bBaEYNbrUBRXMzAKM44s3EPzgMZhpygd01/Pf9xAzEU8BREyO3gQSj+dQ4yPs8/MB+zgVc20b2snlYO8gO0QRSUSMJ08ddeyX0b6gr9TB6OgK/Cv1DoUkuyOxG94RrAPszDX8SAsvDwDSHTj1INnkWerEz+gFwC5h3ccrMd5gFCrw09HsBEDJ/CIC+mD0dOdyEScc/BJK0W0MUgHuQnIxKQ31zLIt3uuY+dD8USV736ES2Ve9/bAHdCYC5wPZk0Q9RZntf95S/Ayzyfr6JLrzFAx3HEzTuAF4FVXa8Ole87Llji5D7TUDPc0fQJ5F+Oq/+/8ivbxzFV2zcwJ+JY8HiO8oFD0Kf3PX4r/lM8NTXl/7OtxyB4zlXRHJucLpab9q7wwc6AfEPvb7wCk03MkwI2KTBkv2afcYyecWPgn4OBz/2BE++SxJ8fgFx3nR/iVSJLLzXhOHIlfQlQFU2kkiWe5PDC8CmO3f4y3cz+exBIr2ORQeCF/IotyT1uc7e9kZ+5++Ksf7zozI/fBA2B3cmv7SNaXXNic02OQI7kNQ37/u2eCJwgv/3b0FCqf91bwV5MsYRgcyK+JDweg9IibpdeqmEAXeZ/rWydgbAvc0N3bYT/gVF5XEvOiO1eNDQx2Rw/H5twgKzEcqfD0lGyQ3QkE2A4j6ouIn+1Ausc2MFLsuG1QT59Me1TJwJ2dMKb1gIuPyf/Q68E7JAzUzAGStIw/K91/vMUfj1X0pDP//DTIrPEGYLJr7gcJT/v/LcwnWt4PfUN8v/bL75wXt0aUVXdsnVum6293IHR4SQNpw4/u1bPWnAFbe2JaqJzIvnBAiJQ0zohunDxYHgfewsOb7LRjg2rIXHRpRAqL/nMRkAgckzRj/ua8Zy/nLzx0gdhFvCFEnQw0t0OSyoAqPKhbmFzfSBWbgLy9S8pvmZ/1BL5c92RQfBg3wVs1oB1nZyOGSKHQzPb9yI6HX6NeR0obN0RPnRd8hf+Bw0H0i0AeQK8/4ZdO1Gtk0ONzWTN0pgfYMz+DPqidL3bYbGRhx1LDwUx9f5a8pfwag3+orTg4+CNIjWNdv/D3fQNXTCuoThe2aLD74HAVv3tbvKTLSJ0Y55L3QMHoLdfyd4GcZbRyJ6LnfoObXIOIFUQyEHgIi+vQcElG7gBjnJXSXXAUUxZIKjycANLFLuxsv5k1SWd6uHXgocM3JOugIi/w8p4QL+QIKENHLnveWSZEAgdwY7Fwsb1E91z80zeGmBL4i89FKAP/3pO6jvJw0Wwxa1u4NUgbdvytKfd35C0vdZuQq2BnMdCth/pXoPuJQILUKuNL1DDThcL+C1VYivdP2+20eNxy96SjZbQYiNhnVufFoC94WXe1mDqXL9CE95N/m9fEvOnP4RSFGEo6+ePhF5yDx4QjUOD7PyjvC+4X5+dQoBzLgHNjKpfgerL9HQwsqPTIm2kAPGNaL6FZxDSTEyGQPOzZNKkl0VrxagIsj2Q9IkBz446/aPpRu2hM1YJrKvfoeJSX9s0gBTH3eAYD/H1FO0fEO4E0YS6DicN0QzFApNV0wPuyY380CjWu08pBNGdueQTDi8PbRa3TBE6+r8BybWJrf8lYEKReMBrMUUUrgdWbfW/SprwEckyeFLODS/38yuL8xq0LNE/E7ANQiVBMZCLi9T8zpe7jVYjvwyzrF6ugVWCedKsnHCDyCEzQv6KqeCF7Vrc0WUwfhLpZ3w/LTPGS913pX7iytt2/FywrQP2XXesBSRFzwzfRB8LFOb9FDCVTuPtv3VEsYjUJav2jmVMpSFyS3MynM5egwFumu0W6wmNPhHUNEVl1yx5vaFVseMlM9nUS95BrySwgFnKz8EVKJBBniE+gQzAEEUsIjTXCbqsXBl2G7eDbZBX7UBrTN3MJgYBX3JjKxweFdMi4GJEI1vEWhgcU14QBR3O9Yww8EKTOPmirlgNhgqpPclP2X0u5Q6RdE2hbeIxMwLK8QdfBi8ybB/6en5DmuJ1J3uc0V5hx067ABcapA9v453VowSD3Wa6oG2WfDyFqO4IM8yrFaNREaeUYaO422L0Nz+6ZEQzgvzCMoyAe/KXu0fyZH2vgHMrvG+Mq/3+LU9B/tp2IdnoE/c4VG3hPDSLuOCHfnpMR5LaA3qhbx40gjGeQvEQqSgp/cItYjvys52EPqYqgwzUMUUOEpVydjT2Ft9trSlOi+84SmLx9OAvII609tFo8Aj0NZwhPJ0tICPBYl90RHEMeyZlOzIw4pzi4gEwswFuY5tgEBUKyGT5KwpvaAO0RAiF5/WFIKDVpWA0i+Ox8iHT46aRVFs+cZLTKTTCTy4goCQuLN1+lINPWkbeuN4XPjObUaJHLzGbjC8ZkQBvRLz+rpiFxwpHyiqUb9wufb0L0hDfr0';
+  var D = 32, N = 9, PARTS = ['start', 'attn 1', 'mlp 1', 'attn 2', 'mlp 2'], TOK = 'abcdefgh0123456789'.split('');
+  var M = (function () {
+    var bin = atob(WDATA), w = {}, off = 0;
+    WMETA.forEach(function (m) {
+      var size = m[1].reduce(function (a, b) { return a * b; }, 1), a = new Float32Array(size);
+      for (var i = 0; i < size; i++, off += 2) { var v = bin.charCodeAt(off) | (bin.charCodeAt(off + 1) << 8); if (v > 32767) v -= 65536; a[i] = v / 32767 * m[2]; }
+      w[m[0]] = { a: a, r: m[1][0], c: m[1][1] || 1 };
+    });
+    return w;
+  })();
+  function mul(name, x) { /* matrix of shape (out, in) times vector */
+    var W = M[name], y = new Float32Array(W.r); for (var i = 0; i < W.r; i++) { var s = 0, o = i * W.c; for (var j = 0; j < W.c; j++) s += W.a[o + j] * x[j]; y[i] = s; } return y;
+  }
+  function attn(p, H) {
+    var q = H.map(function (h) { return mul(p + '.q.weight', h); }), k = H.map(function (h) { return mul(p + '.k.weight', h); }), v = H.map(function (h) { return mul(p + '.v.weight', h); }), pat = [];
+    var out = H.map(function (_, i) {
+      var sc = []; for (var j = 0; j <= i; j++) { var s = 0; for (var d = 0; d < D; d++) s += q[i][d] * k[j][d]; sc.push(s / Math.sqrt(D)); }
+      var a = VZ.softmax(sc), z = new Float32Array(D); for (j = 0; j <= i; j++) for (d = 0; d < D; d++) z[d] += a[j] * v[j][d];
+      while (a.length < N) a.push(0); pat.push(a); return mul(p + '.o.weight', z);
+    });
+    return { out: out, pat: pat };
+  }
+  function mlp(p, H) {
+    return H.map(function (h) { var u = mul(p + '.0.weight', h), b = M[p + '.0.bias'].a; for (var i = 0; i < u.length; i++) u[i] = Math.max(0, u[i] + b[i]); var y = mul(p + '.2.weight', u), c = M[p + '.2.bias'].a; for (i = 0; i < y.length; i++) y[i] += c[i]; return y; });
+  }
+  function plus(a, b) { var o = new Float32Array(a.length); for (var i = 0; i < a.length; i++) o[i] = a[i] + b[i]; return o; }
+  /* opts.zero = {part, positions}: delete what a part writes; opts.patch = {point, pos, vec}: overwrite one state */
+  function run(tokens, opts) {
+    opts = opts || {}; var E = M['token.weight'].a, P = M['position.weight'].a, states = [], pats = [];
+    var H = tokens.map(function (t, i) { return plus(E.subarray(t * D, t * D + D), P.subarray(i * D, i * D + D)); });
+    for (var l = 0; l <= 4; l++) {
+      if (l > 0) {
+        var name = 'parts.' + (l - 1), w;
+        if (l % 2) { var r = attn(name, H); w = r.out; pats.push(r.pat); } else w = mlp(name, H);
+        if (opts.zero && opts.zero.part === l) opts.zero.positions.forEach(function (p) { w[p] = new Float32Array(D); });
+        H = H.map(function (h, i) { return plus(h, w[i]); });
+      }
+      if (opts.patch && opts.patch.point === l) { H = H.slice(); H[opts.patch.pos] = opts.patch.vec; }
+      states.push(H);
+    }
+    return { states: states, pats: pats, logits: Array.from(mul('readout.weight', H[N - 1])) };
+  }
+  function shuffled(r, n) { var a = VZ.range(n); for (var i = n - 1; i > 0; i--) { var j = r.int(i + 1), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  /* seed 0 is the lesson's example, c 4 a 7 f 1 h 9; other seeds draw four different letters and four different digits */
+  function pairs(seed) { if (!seed) return [2, 12, 0, 15, 5, 9, 7, 17]; var r = VZ.rng(seed * 77 + 5), l = shuffled(r, 8), d = shuffled(r, 10), o = []; for (var i = 0; i < 4; i++) o.push(l[i], 8 + d[i]); return o; }
+  function ask(seed, q) { var p = pairs(seed); return p.concat([p[2 * q]]); }
+  var QOPT = [[0, 'pair 1'], [1, 'pair 2'], [2, 'pair 3'], [3, 'pair 4']];
+  function inputRow(ctx, x, q, y, w, o) { /* the nine tokens, with the asked pair highlighted */
+    o = o || {}; var size = w < 420 ? 12 : 14, cw = Math.min(46, (w - 28) / 10.2), x0 = 14;
+    x.forEach(function (t, i) {
+      var xx = x0 + i * cw + (i === 8 ? cw * 0.6 : 0), hot = i === 2 * q || i === 2 * q + 1 || i === 8;
+      VZ.rrect(ctx, xx, y, cw - 4, 28, 6, { fill: i === 8 ? VZ.mix(C.panel, C.amber, 0.45) : C.panel, stroke: hot ? (i === 2 * q + 1 ? C.green : C.amber) : null, width: 2 });
+      VZ.text(ctx, TOK[t], xx + (cw - 4) / 2, y + 14.5, { size: size, mono: true, weight: 600, align: 'center' });
+    });
+    return x0 + 9.6 * cw + 4;
+  }
+
+  /* ---------------------------------------------------------------- figure 1: residual stream and direct logit attribution */
+  (function () {
+    var SHORT = ['embed', 'attn 1', 'mlp 1', 'attn 2', 'mlp 2'];
+    function calc(st) {
+      st.x = ask(st.seed, st.q); st.ans = st.x[2 * st.q + 1] - 8; var r = run(st.x), prev = null;
+      st.contrib = r.states.map(function (H) { var h = H[8], w = prev ? h.map(function (v, i) { return v - prev[i]; }) : h, l = Array.from(mul('readout.weight', w)); prev = h; return l[st.ans] - (VZ.sum(l) - l[st.ans]) / 9; });
+      st.norms = r.states.map(function (H) { return VZ.norm(Array.from(H[8])); });
+      st.pred = VZ.argmax(r.logits);
+    }
+    VZ.stage('#v-stream', {
+      height: function (w) { return w < 620 ? 430 : 420; },
+      state: { seed: 0, step: 0, q: 1 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The stream at the last position starts as the embedding of the question letter plus the embedding of the position.',
+          'Block 1 attention reads the stream and adds its output. Its direct contribution to the right digit is small.',
+          'Block 1’s feed-forward layer reads the updated stream and adds. Still little direct effect on the answer.',
+          'Block 2 attention writes the right digit into the stream. Its bar is by far the largest so far.',
+          'Block 2’s feed-forward layer adds more on the same side. The readout then turns the final state into logits.',
+          'The five contributions add up exactly to the margin of the real output, because the readout is linear.'] },
+        { type: 'seg', key: 'q', label: 'Ask about', options: QOPT },
+        { type: 'button', label: 'New pairs', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: calc, onChange: function (k, v, st) { if (k === 'q') calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, k = VZ.prog(s.stepT, 0.6); inputRow(ctx, st.x, st.q, 12, s.w);
+        VZ.text(ctx, 'right answer: ' + st.ans, narrow ? 14 : s.w - 16, narrow ? 56 : 26, { size: 13, weight: 600, color: C.green, align: narrow ? 'left' : 'right' });
+        var x0 = narrow ? 8 : 24, cw = (s.w - x0 * 2) / 5, ys = 158, top = 78, base = 330, hmax = 98;
+        /* stream */
+        VZ.arrow(ctx, x0, ys, s.w - x0, ys, { color: C.axis, width: 8, head: 16 });
+        var upto = Math.min(st.step, 4), front = x0 + cw * (upto + (st.step > 4 ? 1 : 0.35 + 0.6 * k));
+        VZ.line(ctx, x0, ys, Math.min(front, s.w - x0 - 14), ys, { color: C.blue, width: 5 });
+        VZ.text(ctx, 'residual stream at the last position', x0 + 2, ys + 22, { size: 11.5, color: C.dim });
+        SHORT.forEach(function (n, i) {
+          var cx = x0 + cw * (i + 0.5), on = i <= upto, cur = i === st.step, bw = Math.min(cw - 10, 104);
+          VZ.rrect(ctx, cx - bw / 2, top, bw, 36, 7, { fill: cur ? VZ.mix(C.panel, C.amber, 0.35) : C.panel, stroke: cur ? C.amber : C.axis, width: cur ? 2 : 1, alpha: on ? 1 : 0.55 });
+          VZ.text(ctx, n, cx, top + 18, { size: narrow ? 12 : 13.5, weight: 600, align: 'center', color: on ? C.ink : C.faint });
+          if (i > 0) VZ.arrow(ctx, cx - bw * 0.28, ys - 5, cx - bw * 0.28, top + 38, { color: on ? C.blue : C.axis, width: 1.8, head: 7 });
+          VZ.arrow(ctx, cx + (i ? bw * 0.28 : 0), top + 38, cx + (i ? bw * 0.28 : 0), ys - 5, { color: on ? C.green : C.axis, width: 1.8, head: 7 });
+          var shown = i < upto || st.step > 4 ? 1 : i === upto ? k : 0, v = st.contrib[i], mx = Math.max(6, VZ.max(st.contrib)), h = Math.abs(v) / mx * hmax * shown;
+          VZ.rrect(ctx, cx - bw * 0.32, v >= 0 ? base - h : base, bw * 0.64, Math.max(shown ? 1.5 : 0, h), 3, { fill: v >= 0 ? C.green : C.rose });
+          if (shown > 0.5) VZ.text(ctx, (v >= 0 ? '+' : '−') + VZ.fmt(Math.abs(v), 2), cx, v >= 0 ? base - h - 10 : base + h + 11, { size: 12, mono: true, align: 'center', color: C.ink });
+        });
+        VZ.line(ctx, x0, base, s.w - x0, base, { color: C.axis });
+        if (!narrow) { VZ.text(ctx, 'read', x0 + cw * 1.5 - 60, ys - 22, { size: 11, color: C.blue, align: 'center' }); VZ.text(ctx, 'write', x0 + cw * 1.5 + 60, ys - 22, { size: 11, color: C.green, align: 'center' }); }
+        VZ.text(ctx, 'direct contribution to the margin of the right digit', x0 + 2, 200, { size: 11.5, color: C.dim });
+        var run_ = VZ.sum(st.contrib.slice(0, upto + 1));
+        VZ.text(ctx, 'sum so far: ' + (run_ >= 0 ? '+' : '−') + VZ.fmt(Math.abs(run_), 2), 16, s.h - 48, { size: 15, weight: 700, color: C.amber });
+        VZ.text(ctx, st.step > 4 ? 'the model’s output: ' + st.pred + (st.pred === st.ans ? ', correct' : ', wrong') : 'length of the stream vector: ' + VZ.fmt(st.norms[upto], 1), 16, s.h - 22, { size: 13, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: logit lens */
+  (function () {
+    var map = null;
+    function calc(st) { st.x = ask(st.seed, st.q); st.ans = st.x[2 * st.q + 1] - 8; st.L = run(st.x).states.map(function (H) { return VZ.softmax(Array.from(mul('readout.weight', H[8]))); }); }
+    VZ.stage('#v-lens', {
+      height: function (w) { return w < 620 ? 380 : 390; },
+      state: { seed: 0, q: 1 },
+      controls: [
+        { type: 'slider', key: 'row', label: 'State after', min: 0, max: 4, step: 1, value: 1, fmt: function (v) { return PARTS[v]; } },
+        { type: 'seg', key: 'q', label: 'Ask about', options: QOPT },
+        { type: 'button', label: 'New pairs', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: calc, onChange: function (k, v, st) { if (k === 'q') calc(st); },
+      onPointer: function (type, p, s, st) { if (type !== 'down' || !map) return; var c = map.cellAt(p); if (c) st.row = c.r; },
+      draw: function (ctx, s, st) {
+        inputRow(ctx, st.x, st.q, 12, s.w);
+        var box = { x: 10, y: 58, w: Math.min(s.w - 20, 760), h: s.h - 150 }, inIn = VZ.range(4).map(function (i) { return st.x[2 * i + 1] - 8; });
+        map = VZ.heatmap(ctx, st.L, box, { color: C.amber, min: 0, max: 1, rowLabels: PARTS, labelW: 58, hiRow: st.row, colLabels: VZ.range(10).map(String) });
+        inIn.forEach(function (d) { var r = map.rect(0, d); VZ.rrect(ctx, r.x + 4, box.y - 1, r.w - 8, 21, 5, { stroke: C.blue, width: 1.8 }); });
+        var p = st.L[st.row], order = VZ.range(10).sort(function (a, b) { return p[b] - p[a]; }).slice(0, 3), mass = VZ.sum(inIn.map(function (d) { return p[d]; }));
+        var y = s.h - 66;
+        VZ.text(ctx, 'After “' + PARTS[st.row] + '” the lens says ' + order.map(function (d) { return d + ' (' + VZ.fmt(p[d], 2) + ')'; }).join(', '), 14, y, { size: s.w < 420 ? 11.5 : 14, weight: 600, color: C.ink });
+        VZ.text(ctx, 'digits in the input hold ' + Math.round(mass * 100) + '% of the probability', 14, y + 22, { size: 12, color: C.blue });
+        VZ.text(ctx, order[0] === st.ans ? 'top guess is right' : 'top guess is wrong, the answer is ' + st.ans, 14, y + 44, { size: 12, color: order[0] === st.ans ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: attention patterns and an ablation */
+  (function () {
+    var POS = { none: [], last: [8], digits: [1, 3, 5, 7] };
+    function calc(st) { st.x = ask(st.seed, st.q); st.ans = st.x[2 * st.q + 1] - 8; st.r = run(st.x, POS[st.cut].length ? { zero: { part: 1, positions: POS[st.cut] } } : null); st.p = VZ.softmax(st.r.logits); }
+    VZ.stage('#v-attn', {
+      height: function (w) { return w < 620 ? 790 : 440; },
+      state: { seed: 0, q: 1, cut: 'none' },
+      controls: [
+        { type: 'seg', key: 'cut', label: 'Delete block 1 attention at', options: [['none', 'nowhere'], ['last', 'the last position'], ['digits', 'the digits']] },
+        { type: 'seg', key: 'q', label: 'Ask about', options: QOPT },
+        { type: 'button', label: 'New pairs', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: calc, onChange: function (k, v, st) { calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, lab = st.x.map(function (t, i) { return i === 8 ? TOK[t] + '?' : TOK[t]; }), side = narrow ? Math.min(s.w - 24, 262) : Math.min(290, s.w * 0.335), tight = !narrow && s.w - 2 * side - 56 < 210;   // tight: the output line needs two rows
+        var boxes = narrow ? [{ x: 8, y: 30, w: side, h: side }, { x: 8, y: 330, w: side, h: side }] : [{ x: 8, y: 40, w: side, h: side }, { x: 20 + side, y: 40, w: side, h: side }];
+        boxes.forEach(function (b, i) {
+          VZ.text(ctx, 'Block ' + (i + 1) + ' attention', b.x + 30, b.y - 14, { size: 13, weight: 600 });
+          var m = VZ.heatmap(ctx, st.r.pats[i], b, { color: C.amber, min: 0, max: 1, rowLabels: lab, colLabels: lab, labelW: 28, values: false, gap: 1.5 });
+          if (i === 0) POS[st.cut].forEach(function (p) { var r = m.rect(p, 0); VZ.rrect(ctx, r.x, r.y, m.w, m.ch, 4, { stroke: C.rose, width: 2.5 }); });
+        });
+        var bx = narrow ? { x: 10, y: 640, w: s.w - 20, h: 108 } : { x: 2 * side + 44, y: tight ? 80 : 62, w: s.w - 2 * side - 56, h: tight ? 232 : 250 };
+        VZ.text(ctx, 'Final probabilities', bx.x, narrow ? bx.y - 26 : 26, { size: 13, weight: 600 });
+        VZ.bars(ctx, st.p, bx, { vertical: narrow, max: 1, labels: VZ.range(10).map(String), labelW: 22, color: function (i) { return i === st.ans ? C.green : C.rose; } });
+        var top = VZ.argmax(st.p), msg = 'Output: ' + top + (top === st.ans ? ', correct' : '. The right answer is ' + st.ans);
+        var mo = { size: 13, weight: 600, lh: 17, color: top === st.ans ? C.green : C.rose };
+        if (tight) VZ.wrap(ctx, msg, bx.x, 41, bx.w, mo); else VZ.text(ctx, msg, bx.x, narrow ? s.h - 18 : bx.y - 14, mo);
+        if (!narrow) VZ.wrap(ctx, 'Rows look, columns are looked at. Block 1: each digit looks at the letter on its left. Block 2: the question letter (last row) looks at one digit.' + (st.cut === 'digits' ? ' With the labels gone, block 2 no longer knows which digit to pick.' : ''), 12, side + 62, side * 2, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: probe accuracy and a two-dimensional probe */
+  (function () {
+    /* numbers printed by notebooks/r42/lesson: [letter linear, letter MLP, control linear, control MLP] */
+    var T = [[0.12, 0.12, 0.3, 0.3], [1.0, 1.0, 0.49, 1.0], [1.0, 1.0, 0.58, 1.0], [1.0, 1.0, 0.43, 0.97], [1.0, 1.0, 0.45, 0.93]];
+    var SETS = {};
+    ['blobs', 'overlap', 'ring'].forEach(function (k, si) {
+      var r = VZ.rng(90 + si), pts = [];
+      for (var i = 0; i < 120; i++) {
+        var c = i % 2; if (k === 'ring') { var a = r() * 6.283, rad = c ? 1.75 + 0.18 * r.normal() : 0.55 * Math.abs(r.normal()); pts.push([rad * Math.cos(a), rad * Math.sin(a), c]); }
+        else { var sp = k === 'blobs' ? 0.4 : 0.85; pts.push([(c ? 0.8 : -0.8) + sp * r.normal(), (c ? 0.7 : -0.7) + sp * r.normal(), c]); }
+      } SETS[k] = pts;
+    });
+    VZ.stage('#v-probe', {
+      height: function (w) { return w < 620 ? 640 : 390; },
+      state: {},
+      controls: [
+        { type: 'seg', key: 'size', label: 'Probe', options: [[0, 'linear'], [1, 'with a hidden layer']] },
+        { type: 'slider', key: 'ang', label: 'Turn your line', min: 0, max: 360, step: 5, value: 150, fmt: function (v) { return v + '°'; } },
+        { type: 'slider', key: 'off', label: 'Shift it', min: -2, max: 2, step: 0.1, value: 0.6, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'select', key: 'set', label: 'Synthetic points', options: [['blobs', 'Two groups'], ['overlap', 'Overlapping groups'], ['ring', 'A ring']] }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, L = narrow ? { x: 4, y: 54, w: s.w - 8, h: 230 } : { x: 6, y: 54, w: s.w * 0.52, h: s.h - 60 }, R = narrow ? { x: 14, y: 324, w: s.w - 28, h: s.h - 366 } : { x: s.w * 0.52 + 26, y: 54, w: s.w * 0.48 - 40, h: s.h - 100 };
+        VZ.text(ctx, 'Can a probe read the previous letter?', L.x + 12, 16, { size: 13, weight: 600 });
+        VZ.legend(ctx, [{ label: 'previous letter', color: C.green }, { label: 'random labels (control)', color: C.rose }], L.x + 12, 38, { size: 11.5 });
+        var P = VZ.plot(ctx, L, { xmin: -0.3, xmax: 4.3, ymin: 0, ymax: 1.08, xticks: [0, 1, 2, 3, 4], yticks: [0, 0.25, 0.5, 0.75, 1], xfmt: function (v) { return PARTS[v]; }, xlabel: 'state at the digit, after', ylabel: 'held-out accuracy' });
+        var xs = [0, 1, 2, 3, 4], a = T.map(function (r) { return r[st.size]; }), b = T.map(function (r) { return r[2 + st.size]; });
+        VZ.line(ctx, P.x, P.Y(0.125), P.x + P.w, P.Y(0.125), { color: C.faint, dash: [5, 5] }); VZ.text(ctx, 'chance', P.x + P.w - 6, P.Y(0.125) + 11, { size: 11, color: C.dim, align: 'right' });
+        VZ.curve(ctx, P, xs, a, { color: C.green, width: 3 }); VZ.dots(ctx, P, xs, a, { color: C.green, r: 5 }); VZ.curve(ctx, P, xs, b, { color: C.rose, width: 3 }); VZ.dots(ctx, P, xs, b, { color: C.rose, r: 4 });
+        VZ.label(ctx, 'selectivity after attn 1: ' + VZ.fmt(a[1] - b[1], 2), P.x + P.w - 8, P.Y(0.26), { align: 'right', size: 12, color: C.amber });
+        VZ.text(ctx, 'You are the probe (synthetic points)', R.x, R.y - 18, { size: 13, weight: 600 });
+        var sd = Math.min(R.w / 5.6, R.h / 5), cx = R.x + R.w / 2, cy = R.y + R.h / 2, th = st.ang * Math.PI / 180, nx = Math.cos(th), ny = Math.sin(th), ok = 0;
+        ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
+        VZ.rrect(ctx, R.x, R.y, R.w, R.h, 8, { fill: C.panel });
+        /* the side of the line that is called class 1 */
+        var ex = cx + nx * st.off * sd, ey = cy - ny * st.off * sd, tx = -ny, ty = -nx, F = 900;
+        VZ.poly(ctx, [[ex + tx * F, ey + ty * F], [ex - tx * F, ey - ty * F], [ex - tx * F + nx * F, ey - ty * F - ny * F], [ex + tx * F + nx * F, ey + ty * F - ny * F]], { fill: VZ.alpha(C.blue, 0.13) });
+        SETS[st.set].forEach(function (p) { var g = (p[0] * nx + p[1] * ny > st.off) === (p[2] === 1); if (g) ok++; VZ.circle(ctx, cx + p[0] * sd, cy - p[1] * sd, 4, { fill: p[2] ? C.blue : C.orange, stroke: g ? null : C.white, width: 1.5 }); });
+        VZ.line(ctx, ex + tx * F, ey + ty * F, ex - tx * F, ey - ty * F, { color: C.amber, width: 3 });
+        ctx.restore();
+        VZ.text(ctx, 'your accuracy ' + Math.round(ok / 120 * 100) + '%', R.x, R.y + R.h + 20, { size: 15, weight: 700, color: ok > 108 ? C.green : C.amber });
+        VZ.text(ctx, 'white rim = mistake', R.x + R.w, R.y + R.h + 20, { size: 11.5, color: C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: activation patching */
+  (function () {
+    var map = null;
+    function dist(a, b) { var s = 0; for (var i = 0; i < D; i++) s += (a[i] - b[i]) * (a[i] - b[i]); return Math.sqrt(s); }
+    function calc(st) {
+      var p = pairs(st.seed), x = p.concat([p[2]]), c = x.slice();
+      if (st.kind === 'digit') { var nd = 8 + (x[3] - 8 + 1 + st.seed % 3) % 10; while (x.indexOf(nd) >= 0) nd = 8 + (nd - 7) % 10; c[3] = nd; }
+      if (st.kind === 'letters') { c[2] = x[6]; c[6] = x[2]; }
+      if (st.kind === 'question') c[8] = x[6];
+      st.x = x; st.c = c; st.clean = run(x); st.cor = run(c); st.a = VZ.argmax(st.clean.logits); st.b = VZ.argmax(st.cor.logits);
+      var g = function (l) { return l[st.a] - l[st.b]; }, top = g(st.clean.logits), bot = g(st.cor.logits); st.rec = function (l) { return (g(l) - bot) / (top - bot); };
+      st.grid = PARTS.map(function (_, l) { return VZ.range(N).map(function (t) { return dist(st.clean.states[l][t], st.cor.states[l][t]) < 1e-6 ? 0 : st.rec(run(c, { patch: { point: l, pos: t, vec: st.clean.states[l][t] } }).logits); }); });
+      one(st);
+    }
+    function one(st) { st.pat = run(st.c, { patch: { point: st.pl, pos: st.pt - 1, vec: st.clean.states[st.pl][st.pt - 1] } }); }
+    VZ.stage('#v-patch', {
+      height: function (w) { return w < 620 ? 570 : 440; },
+      state: { seed: 0, step: 0, kind: 'letters', pl: 1, pt: 4 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Clean run. Every state is saved. The model gives the clean answer.',
+          'Corrupted run. The rose cells are the states that now differ from the clean run, and the answer changes.',
+          'Corrupted run again, with one state overwritten by the saved clean one (outlined). Watch which later cells turn blue again and how far the answer comes back.',
+          'The full sweep: one patched run for every cell. Each number is the share of the clean answer that this patch alone restores.'] },
+        { type: 'seg', key: 'kind', label: 'Corrupt the', options: [['letters', 'letters'], ['digit', 'digit'], ['question', 'question']] },
+        { type: 'slider', key: 'pl', label: 'Patch after', min: 0, max: 4, step: 1, value: 1, fmt: function (v) { return PARTS[v]; } },
+        { type: 'slider', key: 'pt', label: 'Patch position', min: 1, max: 9, step: 1, value: 4 },
+        { type: 'button', label: 'New pairs', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: calc, onChange: function (k, v, st) { if (k === 'kind') calc(st); else if (k === 'pl' || k === 'pt') one(st); },
+      onPointer: function (type, p, s, st) { if (type !== 'down' || !map) return; var c = map.cellAt(p); if (c) { st.pl = c.r; st.pt = c.c + 1; one(st); } },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, gw = narrow ? s.w - 16 : s.w * 0.64, lw = 56, cw = (gw - lw) / 9, k = VZ.prog(s.stepT, 0.6);
+        var showCor = st.step > 0, rows = [['clean', st.x], ['corrupted', st.c]];
+        rows.forEach(function (r, i) {
+          if (i && !showCor) return; var y = 12 + i * 30;
+          VZ.text(ctx, narrow ? (i ? 'corr.' : 'clean') : r[0], 8 + lw - 10, y + 12, { size: 11.5, color: i ? C.rose : C.blue, align: 'right' });
+          r[1].forEach(function (t, j) { var ch = i && st.c[j] !== st.x[j]; VZ.rrect(ctx, 8 + lw + j * cw + 2, y, cw - 4, 25, 5, { fill: ch ? VZ.mix(C.panel, C.rose, 0.5) : C.panel }); VZ.text(ctx, TOK[t] + (j === 8 ? '?' : ''), 8 + lw + j * cw + cw / 2, y + 13, { size: 13, mono: true, weight: 600, align: 'center' }); });
+        });
+        var box = { x: 8, y: 80, w: gw, h: narrow ? 230 : s.h - 132 }, res = st.step === 0 ? st.clean : st.step === 1 ? st.cor : st.pat;
+        if (st.step === 3) map = VZ.heatmap(ctx, st.grid, box, { color: C.amber, min: 0, max: 1, rowLabels: PARTS, labelW: lw, hi: { r: st.pl, c: st.pt - 1 }, fmt: function (v) { return Math.abs(v) < 0.005 ? '0' : VZ.fmt(v, 2); } });
+        else {
+          var V = PARTS.map(function (_, l) { return VZ.range(N).map(function (t) { var d0 = dist(st.clean.states[l][t], st.cor.states[l][t]); if (d0 < 1e-6) return -1; return VZ.clamp(dist(st.clean.states[l][t], res.states[l][t]) / d0, 0, 1); }); });
+          map = VZ.heatmap(ctx, V, box, { rowLabels: PARTS, labelW: lw, values: false, alpha: function () { return 0; } });
+          V.forEach(function (row, l) { row.forEach(function (v, t) { var r = map.rect(l, t), same = VZ.mix(C.panel, C.blue, 0.5), f = v < 0 || st.step === 0 ? same : VZ.mix(same, VZ.mix(same, C.rose, v), Math.max(k, 0.01)); VZ.rrect(ctx, r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3, 5, { fill: f }); }); });
+          if (st.step === 2) { var q = map.rect(st.pl, st.pt - 1); VZ.rrect(ctx, q.x, q.y, q.w, q.h, 6, { stroke: C.amber, width: 3 }); }
+        }
+        var bot = box.y + box.h + 20;
+        if (st.step === 3) VZ.text(ctx, 'color and number: recovery from patching that one cell', 12, bot, { size: 11.5, color: C.dim });
+        else VZ.legend(ctx, [{ label: 'matches the clean run', color: VZ.mix(C.panel, C.blue, 0.5) }, { label: 'differs from it', color: VZ.mix(VZ.mix(C.panel, C.blue, 0.5), C.rose, 1) }], 12, bot, { size: 11.5 });
+        var R = narrow ? { x: 14, y: 388, w: s.w - 28, h: 120 } : { x: gw + 34, y: 84, w: s.w - gw - 48, h: s.h - 176 }, p = VZ.softmax(res.logits);
+        VZ.text(ctx, ['Clean run', 'Corrupted run', 'Patched run', 'Patched run, selected cell'][st.step], R.x, R.y - (narrow ? 30 : 60), { size: 13.5, weight: 700, color: C.ink });
+        VZ.legend(ctx, [{ label: 'clean ' + st.a, color: C.blue }, { label: 'corrupted ' + st.b, color: C.rose }], R.x, R.y - (narrow ? 10 : 36), { size: 11.5 });
+        VZ.bars(ctx, p, R, { vertical: narrow, max: 1, labels: VZ.range(10).map(String), labelW: 22, color: function (i) { return i === st.a ? C.blue : i === st.b ? C.rose : C.faint; } });
+        var rec = st.step === 0 ? 1 : st.step === 1 ? 0 : st.rec(st.pat.logits);
+        VZ.text(ctx, 'recovery ' + VZ.fmt(Math.abs(rec) < 0.005 ? 0 : rec, 2), R.x, s.h - (narrow ? 28 : 62), { size: 17, weight: 700, color: C.amber });
+        if (st.step > 1 && !narrow) VZ.text(ctx, 'clean state after ' + PARTS[st.pl] + ', position ' + st.pt, R.x, s.h - 40, { size: 11.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A part of the network has a direct logit attribution of almost zero for the right answer. What may you conclude?',
+      options: ['It can be deleted without changing the output', 'It was not trained', 'It writes little into the answer directly, but it may still prepare something that a later part needs', 'It reduces the probability of the right answer'],
+      answer: 2, why: 'Attribution counts only the direct path from a part to the readout. Block 1’s attention had a tiny share, and deleting it at the digits dropped accuracy to 27%. See “What attention patterns prove, and what they do not”.' },
+    { q: 'Why can the logit lens be applied to intermediate states at all?',
+      options: ['Every state in the residual stream has the same size and the final state is a sum that includes them, so the readout matrix can act on any of them', 'Every layer has its own trained readout', 'Because attention weights sum to 1', 'Because the model was trained to answer correctly at every layer'],
+      answer: 0, why: 'All parts add to one stream of fixed size. The readout was trained only for the last state, which is why an unclear lens picture is weak evidence. See “The logit lens”.' },
+    { q: 'A probe reads a property from layer 5 with 99% accuracy. The same probe reaches 97% on random labels fixed per input type. How should you read this?',
+      options: ['The property is strongly represented at layer 5', 'The model uses the property at layer 5', 'Layer 5 represents the random labels as well', 'The probe is strong enough to learn almost any labeling, so the result says little about layer 5'],
+      answer: 3, why: 'Selectivity is only 2 points. The accuracy is mostly the probe’s own work. Use a simpler probe or a harder control. See “Linear probes”.' },
+    { q: 'In a patching map, the information you corrupted sits at position 3 up to some row and at position 8 from the next row on. Which kind of part is responsible for that row?',
+      options: ['A feed-forward layer', 'An attention layer, because only attention moves information between positions', 'The readout', 'The position embedding'],
+      answer: 1, why: 'Feed-forward layers act on each position separately. Any jump from one column to another happens in an attention row. See “Activation patching”.' },
+    { q: 'Plans A and B both give perfect accuracy. Which observation decided between them?',
+      options: ['The training loss', 'The readout’s largest weight', 'After block 1, clean letter information restored the answer when patched at the digits and not at the last position', 'The logit lens became sharp at block 2'],
+      answer: 2, why: 'Both plans predict a sharp answer at block 2. They disagree about where the letter information is after block 1, and patching measures that. See “Activation patching”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

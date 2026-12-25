@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 9 · Multilayer perceptrons · Token by Token</title>
+<meta name="description" content="Stack neurons into layers: why a nonlinearity is essential, how hinges build any curve, the full training loop with a hand-derived backward pass, and how to spot overfitting.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w09">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Multilayer perceptrons</h1>
+  <p class="lede">One neuron can only draw a straight line. This week you connect neurons into layers, find out why a small bend between the layers makes all the difference, and write the training loop that every later model in this course will use.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 7 you trained one neuron: a weighted sum of the inputs, plus a bias, passed through a sigmoid. In week 8 you built an engine that finds the derivative of any chain of calculations by walking backwards through it. Now you have both parts needed for a real neural network. This week uses NumPy only, so nothing is hidden. In week 10 you will rebuild the same network in PyTorch.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Compute the output of a small network by hand, layer by layer, and state the shape of every matrix in it.</li>
+    <li>Show that a stack of layers without a nonlinearity is the same as one layer.</li>
+    <li>Compare ReLU, tanh and GELU and say what their derivatives do to learning.</li>
+    <li>Build a curve out of hinges, and explain what universal approximation does and does not promise.</li>
+    <li>Write the training loop with a hand-derived backward pass, and check it numerically.</li>
+    <li>Use held-out data to notice overfitting and decide when to stop.</li>
+  </ul>
+</section>
+
+<section id="layer">
+  <h2>From one neuron to a layer</h2>
+  <p>Here is a problem that defeats a single neuron. There are four points, and the label is 1 when exactly one of the two inputs is 1. This rule is called XOR, short for “exclusive or”.</p>
+  <table>
+    <thead><tr><th>\(x_1\)</th><th>\(x_2\)</th><th>label</th><th>\(h_1\)</th><th>\(h_2\)</th><th>\(h_1 + h_2\)</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+      <tr><td>1</td><td>0</td><td>1</td><td>1</td><td>0</td><td>1</td></tr>
+      <tr><td>0</td><td>1</td><td>1</td><td>0</td><td>1</td><td>1</td></tr>
+      <tr><td>1</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+    </tbody>
+  </table>
+  <p>A neuron splits the plane with one straight line. Put the four points on paper and try: no line has both 1s on one side and both 0s on the other. The last three columns show a way out. Compute two intermediate numbers first:</p>
+  <div class="math-block">\[ h_1 = \max(0,\; x_1 - x_2), \qquad h_2 = \max(0,\; x_2 - x_1) \]</div>
+  <p>Then add them. The sum is exactly the label. Each intermediate number is made by a neuron: a weighted sum (weights 1 and −1) followed by “replace negatives by zero”. Neurons whose output is neither the input nor the final answer are called <span class="term">hidden units</span>, and a row of them working side by side on the same inputs is a <span class="term">hidden layer</span>. A network made of such layers, one after another, is a <span class="term">multilayer perceptron</span>, or MLP.</p>
+  <p>What did the hidden layer do? It moved the points. In the figure, slide from the input space to the hidden space and watch the plane fold along its diagonal.</p>
+
+  <figure class="viz" id="v-fold">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A hidden layer folds the plane.</strong> Each point and each grid line of the input square is moved from its place \((x_1, x_2)\) to its place \((h_1, h_2)\) after the hidden layer above. Drag the slider to make the move. Then switch the bend off to see what the same weights do without “replace negatives by zero”. The positions halfway along the slider are only an animation; the two ends are the real computation.</figcaption>
+  </figure>
+
+  <p>At the right end of the slider, (0, 0) and (1, 1) land on the same spot, and one dashed line now separates the two classes. The final neuron only ever draws a line. The hidden layer’s job is to rearrange the data until a line is enough. Now switch the bend off. The points end up in one straight row with a 1, then the 0s, then the other 1. No single cut can separate that.</p>
+
+  <h3>Writing a layer as a matrix product</h3>
+  <p>Put the examples in the rows of a matrix \(X\), as in week 3. With \(N\) examples, \(d\) inputs, \(H\) hidden units and \(K\) outputs, the whole network is three lines:</p>
+  <div class="math-block">\[ Z = X W_1 + b_1, \qquad A = f(Z), \qquad \hat{Y} = A W_2 + b_2 \]</div>
+  <table>
+    <thead><tr><th>Quantity</th><th>Shape</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>\(X\)</td><td>\(N \times d\)</td><td>one example per row</td></tr>
+      <tr><td>\(W_1\)</td><td>\(d \times H\)</td><td>one column of weights per hidden unit</td></tr>
+      <tr><td>\(b_1\)</td><td>\(H\)</td><td>one bias per hidden unit, added to every row by broadcasting</td></tr>
+      <tr><td>\(Z\), \(A\)</td><td>\(N \times H\)</td><td>hidden values before and after the bend</td></tr>
+      <tr><td>\(W_2\), \(b_2\)</td><td>\(H \times K\), \(K\)</td><td>the output layer</td></tr>
+      <tr><td>\(\hat{Y}\)</td><td>\(N \times K\)</td><td>one prediction per row</td></tr>
+    </tbody>
+  </table>
+  <p>The function \(f\), applied to every number separately, is the <span class="term">activation function</span>. The numbers in \(Z\) are called pre-activations and the numbers in \(A\) activations.</p>
+</section>
+
+<section id="nonlinear">
+  <h2>Why the bend is essential</h2>
+  <p>Suppose you leave the activation out and stack two layers. Multiply it through:</p>
+  <div class="math-block">\[ (X W_1 + b_1) W_2 + b_2 \;=\; X \underbrace{(W_1 W_2)}_{\text{one matrix}} \;+\; \underbrace{(b_1 W_2 + b_2)}_{\text{one bias}} \]</div>
+  <p>The product of two matrices is a matrix. So two layers do exactly what one layer with weights \(W_1 W_2\) could do. Take one input and one output: “multiply by 3, add 1, then multiply by 2, add 5” is “multiply by 6, add 7”. The same argument swallows a third layer, and a hundredth. Depth buys nothing, and you are back to one straight line.</p>
+  <p>Put any function that is not a straight line between the layers and the collapse is blocked, because \(f(X W_1 + b_1)\, W_2\) can no longer be multiplied out. Such a function is called a <span class="term">nonlinearity</span>. It can be very plain. These are the three you will meet most:</p>
+  <ul>
+    <li><span class="term">ReLU</span> (rectified linear unit): \(\operatorname{relu}(x) = \max(0, x)\). It keeps positives and replaces negatives by zero. This is the bend you used for XOR. Its derivative is 1 on the right and 0 on the left. At exactly 0 there is a corner with no derivative, and software picks a value there, usually 0.</li>
+    <li><span class="term">tanh</span>: an S-shaped curve from −1 to 1. Its derivative is \(1 - \tanh^2(x)\), which is 1 at the center and shrinks towards 0 on both sides.</li>
+    <li><span class="term">GELU</span> (Gaussian error linear unit): \(x\,\Phi(x)\), where \(\Phi(x)\) is the area under the bell curve of week 5 to the left of \(x\). It behaves like ReLU far from zero but is smooth in between. Its derivative is \(\Phi(x) + x\,\varphi(x)\), where \(\varphi\) is the height of the bell curve. Many transformer models use GELU or a close relative.</li>
+  </ul>
+
+  <figure class="viz" id="v-act">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Activation functions and their derivatives.</strong> The green curve is the function and the rose curve is its derivative, which is also the slope of the short amber tangent line. Move the input with the slider, or drag on the board. The bars show what happens to a gradient of size 1 that arrives from the layer above and passes back through this activation.</figcaption>
+  </figure>
+
+  <p>Push the input to −3 for each choice. For ReLU the derivative is exactly 0: the unit outputs nothing and passes no gradient back. If that happens for every example in the data, the unit can never change again and is called a <span class="term">dead unit</span>. Now push tanh to +3. The output is nearly 1 and the derivative is about 0.01. The unit is <span class="term">saturated</span>: a hundredth of the gradient gets through. Keep these two failures in mind. Week 11 is about avoiding them in networks with many layers.</p>
+</section>
+
+<section id="approx">
+  <h2>Building any curve out of hinges</h2>
+  <p>With one input, a ReLU unit \(\max(0,\, w x + b)\) is flat on one side and a straight ramp on the other. Call it a hinge. The bend sits where \(w x + b = 0\), at \(x = -b/w\). The output layer multiplies each hinge by a weight and adds them up. A sum of hinges is a line that changes slope at each bend.</p>
+  <p>Three hinges are enough to make a bump. Take bends at 0, 1 and 2, with output weights 1, −2 and 1:</p>
+  <div class="math-block">\[ \operatorname{bump}(x) = \operatorname{relu}(x) - 2\operatorname{relu}(x - 1) + \operatorname{relu}(x - 2) \]</div>
+  <p>At \(x = 0.5\) this is \(0.5\). At \(x = 1\) it is \(1\). At \(x = 1.5\) it is \(1.5 - 1 = 0.5\). At \(x = 3\) it is \(3 - 4 + 1 = 0\), and it stays 0 from then on. So we have a triangle that is zero everywhere else. Place many narrow triangles side by side, choose the height of each one, and you can trace any continuous curve as closely as you like.</p>
+  <p>That is the idea behind the <span class="term">universal approximation</span> theorem: on a bounded range, a network with one hidden layer and a suitable nonlinearity can come as close as you want to any continuous function, if it has enough hidden units. Early proofs date from 1989. Be careful about what it leaves out. It does not say how many units you need, it does not say that gradient descent will find the right weights, and it says nothing about inputs you never trained on.</p>
+
+  <figure class="viz" id="v-fit">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A network learning a curve.</strong> A one-hidden-layer ReLU network is trained in this page to pass through the blue points. The upper plot shows its output. The lower plot shows every hidden unit’s own contribution, one amber hinge each; added together with the bias, they give the green line. The bends start spread evenly over the range, and training moves them. Change the number of hidden units, or restart from other random weights.</figcaption>
+  </figure>
+
+  <p>Try 1, 2, 4 and 12 units. With one unit you get one bend, and no amount of training helps: the network does not have the <span class="term">capacity</span>, meaning the range of functions it is able to represent. With 12 the curve is followed closely. Then press “New random start” a few times at 4 units. Some starts end at a clearly worse fit than others. The good solution exists every time; gradient descent does not always reach it.</p>
+</section>
+
+<section id="loop">
+  <h2>The training loop</h2>
+  <p>Training repeats four operations. You will write them hundreds of times in this course, so learn them as a rhythm:</p>
+  <ol>
+    <li><strong>Forward.</strong> Push the inputs through the network to get predictions.</li>
+    <li><strong>Loss.</strong> Compare predictions with targets and get one number.</li>
+    <li><strong>Backward.</strong> Find the derivative of the loss with respect to every weight.</li>
+    <li><strong>Update.</strong> Move every weight a small step against its derivative.</li>
+  </ol>
+  <p>Follow one complete round with real numbers. The network has two inputs, two hidden ReLU units and one output. The input is (1, 2), the target is 1, and the loss is the squared error.</p>
+
+  <figure class="viz" id="v-step">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One round of training, number by number.</strong> Press Next to walk through forward, loss, backward and update for a single example. Blue numbers are values flowing forward, amber numbers are weights, and rose numbers are derivatives of the loss flowing backward. The second hidden unit is switched off by ReLU for this input, so watch what gradient its weights receive.</figcaption>
+  </figure>
+
+  <h3>The backward pass in matrix form</h3>
+  <p>Write \(dW\) for “the derivative of the loss with respect to each entry of \(W\)”. It always has the same shape as \(W\). Your week 8 engine worked on single numbers. Here we do the same for whole matrices, starting at the loss and moving left.</p>
+  <p><strong>Output.</strong> Let the loss be the mean squared error over \(N\) examples with one output each, \(L = \frac{1}{N}\sum_n (\hat{y}_n - t_n)^2\). Then \(d\hat{Y} = \frac{2}{N}(\hat{Y} - T)\).</p>
+  <p><strong>Output weights.</strong> The weight \(W_2[j,k]\) touches the loss through \(\hat{Y}[n,k] = \sum_j A[n,j]\,W_2[j,k] + b_2[k]\), once for every example \(n\). The local derivative is \(A[n,j]\). The chain rule says to multiply and then add over all the paths:</p>
+  <div class="math-block">\[ dW_2[j,k] = \sum_n A[n,j]\; d\hat{Y}[n,k] \quad\Longrightarrow\quad dW_2 = A^{\top} d\hat{Y} \]</div>
+  <p>The bias \(b_2\) is added to every row, so its derivative is the sum of the rows of \(d\hat{Y}\).</p>
+  <p><strong>Hidden activations.</strong> \(A[n,j]\) feeds every output \(k\) through \(W_2[j,k]\), so we add over \(k\): \(dA = d\hat{Y}\, W_2^{\top}\).</p>
+  <p><strong>Through the bend.</strong> The activation acts on each number separately, so the chain rule is a plain entry-by-entry product: \(dZ = dA \odot f'(Z)\), where \(\odot\) means “multiply matching entries”.</p>
+  <p><strong>First layer.</strong> The same argument as for the output weights gives \(dW_1 = X^{\top} dZ\), and \(db_1\) is the sum of the rows of \(dZ\).</p>
+  <p>Shapes are a good check: \(X^{\top}\) is \(d \times N\) and \(dZ\) is \(N \times H\), so \(dW_1\) is \(d \times H\), as it must be. In code:</p>
+<pre><code class="language-python">for step in range(2000):
+    # forward
+    Z = X @ W1 + b1                    # (N, H)
+    A = np.maximum(0, Z)
+    Y = A @ W2 + b2                    # (N, 1)
+    # loss
+    loss = np.mean((Y - T) ** 2)
+    # backward
+    dY = 2 * (Y - T) / len(X)
+    dW2, db2 = A.T @ dY, dY.sum(axis=0)
+    dZ = (dY @ W2.T) * (Z &gt; 0)         # ReLU passes the gradient only where Z &gt; 0
+    dW1, db1 = X.T @ dZ, dZ.sum(axis=0)
+    # update
+    for p, g in [(W1, dW1), (b1, db1), (W2, dW2), (b2, db2)]:
+        p -= lr * g</code></pre>
+  <p>Hand-written gradients are easy to get wrong, and a wrong gradient often still trains, only badly. So always do a <span class="term">gradient check</span>: nudge one weight by a tiny \(\epsilon\) up and down, measure the change in the loss, and compare \(\frac{L(w+\epsilon) - L(w-\epsilon)}{2\epsilon}\) with your formula. The notebook does this for every weight.</p>
+
+  <h3>Classification with a small network</h3>
+  <p>For two classes, treat the output as a score, turn it into a probability with the sigmoid and use cross-entropy, as in week 7. Only the first line of the backward pass changes: \(d\hat{Y} = (P - T)/N\). In the sandbox below, all of this runs live in your browser.</p>
+
+  <figure class="viz" id="v-class">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Classification sandbox.</strong> A small MLP is trained on 160 points in two classes. The background shows its current prediction for every place on the plane: blue for one class, amber for the other, dark where it is undecided. On the right are the loss and the share of points classified correctly. Choose a data set, the activation, the number of layers and the number of hidden units per layer. The optimizer is Adam, the variant of gradient descent from week 6 that adapts the step size of each weight.</figcaption>
+  </figure>
+
+  <p>Three things to try. First, set the activation to “none” on any data set, with as many layers and units as you like: the boundary stays a straight line, as the algebra promised. Second, on the circles, compare 2 units with 4: two straight cuts cannot close a loop around the middle. Third, compare ReLU with tanh on the spiral. ReLU boundaries are made of straight pieces with corners. Tanh boundaries can curve.</p>
+</section>
+
+<section id="overfit">
+  <h2>Overfitting and validation</h2>
+  <p>A low loss on the training data is not the goal. The goal is good predictions on data the network has not seen. Those can come apart. Real measurements contain <span class="term">noise</span>, random variation that carries no lesson. A network with enough capacity can bend itself through every noisy point, memorizing the accidents along with the pattern. That is <span class="term">overfitting</span>. The opposite, a model too limited to follow even the pattern, is <span class="term">underfitting</span>.</p>
+  <p>You cannot see overfitting in the training loss, because that keeps improving. So hold some data back. The <span class="term">training set</span> is used to compute gradients. The <span class="term">validation set</span> is never used for gradients, only for measuring. When the training loss falls and the validation loss rises, the network has moved on from learning the pattern to memorizing.</p>
+
+  <figure class="viz" id="v-over">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Training loss against validation loss.</strong> Tanh networks of nine sizes are each trained for 2,000 steps on the same 14 noisy points and measured on 60 other points from the same source. Choose the number of hidden units, then slide through training time and watch the fitted curve. The lower right plot compares the final losses of all nine sizes. Everything is computed in this page when it loads.</figcaption>
+  </figure>
+
+  <p>Pick 12 units and drag the training slider from left to right. Early on the curve is smooth and close to the dashed truth. Later it swerves to hit individual points: training loss near zero, validation loss climbing. Now pick 1 unit. One S-shaped piece cannot turn back at the ends, so its training loss is the highest of the nine, and more training does not cure it. That is underfitting.</p>
+  <p>What can you do about overfitting?</p>
+  <ul>
+    <li><strong>Get more data.</strong> This is the most reliable cure. With more points, passing through all of them forces the curve closer to the truth.</li>
+    <li><strong>Stop early.</strong> Keep the weights from the step where the validation loss was lowest. This is called <span class="term">early stopping</span>.</li>
+    <li><strong>Limit the capacity.</strong> Use fewer units, or discourage large weights. Week 11 adds two such tools, weight decay and dropout.</li>
+  </ul>
+  <p>One caution. If you try fifty settings and keep the one with the best validation loss, you have tuned to the validation set, and its loss is now a little too flattering. Careful work keeps a third part, the <span class="term">test set</span>, and looks at it once, at the end.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“More layers always make a network more expressive.”</strong> Only with a nonlinearity between them. Without one, a hundred layers equal one layer.</li>
+    <li><strong>“The output layer needs an activation too.”</strong> For regression it has none, because the answer may be any number. For classification the sigmoid or softmax is there to make probabilities, not to add bends.</li>
+    <li><strong>“ReLU is linear, since it is made of straight lines.”</strong> Each half is straight, but the whole is not: \(\operatorname{relu}(-1) + \operatorname{relu}(1) = 1\), while \(\operatorname{relu}(-1 + 1) = 0\). One corner is all it takes.</li>
+    <li><strong>“Universal approximation means a network can learn anything.”</strong> It says good weights exist. Finding them, and having enough data to pin them down, are separate problems.</li>
+    <li><strong>“The backward pass updates the weights.”</strong> It only computes derivatives. The update is a separate step, and you could compute gradients all day without changing anything.</li>
+    <li><strong>“Validation loss above training loss means something is wrong.”</strong> A small gap is normal. The warning sign is validation loss that stops falling and turns upward while training loss keeps going down.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The picture of validation loss falling and then rising with size is not the whole story. Researchers have found cases where, as a network grows far past the size needed to memorize its data, validation loss comes down again. This is called double descent. Why very large networks so often generalize well is still an active question. A useful habit follows from it: plot both losses against size, and do not assume the shape.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The split matters more than the network. If near-copies of the same record land in both training and validation data, the validation loss looks wonderful and the product fails on its first real users. Split by customer, by document or by date, in the way the model will actually meet new data. You will need the same discipline in week 27, where the thing being evaluated is a language model.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A hidden layer rearranges the data so that the final layer’s straight cut is enough.</li>
+    <li>Without a nonlinearity, any stack of layers collapses into one linear layer.</li>
+    <li>A ReLU network adds up hinges, and enough hinges can follow any continuous curve on a bounded range.</li>
+    <li>Training repeats forward, loss, backward, update.</li>
+    <li>In matrix form the backward pass uses \(A^{\top} d\hat{Y}\) for weights, \(d\hat{Y}\,W^{\top}\) for activations, and an entry-by-entry product for the bend.</li>
+    <li>Falling training loss with rising validation loss is overfitting, and only held-out data can reveal it.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* A small multilayer perceptron with backpropagation and the Adam optimizer, shared by the figures on this page. */
+  var ACT = {
+    none: { name: 'none', f: function (x) { return x; }, d: function () { return 1; } },
+    relu: { name: 'ReLU', f: function (x) { return x > 0 ? x : 0; }, d: function (x) { return x > 0 ? 1 : 0; } },
+    tanh: { name: 'tanh', f: function (x) { return Math.tanh(x); }, d: function (x, a) { return 1 - a * a; } },
+    gelu: { name: 'GELU', f: function (x) { return x * cdf(x); }, d: function (x) { return cdf(x) + x * (cdf(x + 0.005) - cdf(x - 0.005)) * 100; } }
+  };
+  /* area under the bell curve to the left of x: added up once in small slices, then looked up */
+  var CDF = (function () { var t = new Float64Array(1602), s = 0; for (var i = 0; i < 1602; i++) { t[i] = s; var x = -8 + i * 0.01 + 0.005; s += Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI) * 0.01; } return t; })();
+  function cdf(x) { if (x <= -8) return 0; if (x >= 8) return 1; var u = (x + 8) * 100, i = Math.floor(u); return CDF[i] + (CDF[i + 1] - CDF[i]) * (u - i); }
+  function Net(sizes, act, r) {
+    this.sizes = sizes; this.act = ACT[act]; this.t = 0; this.W = []; this.B = []; this.z = []; this.a = [];
+    this.gW = []; this.gB = []; this.mW = []; this.vW = []; this.mB = []; this.vB = [];
+    for (var l = 0; l < sizes.length - 1; l++) {
+      var n = sizes[l], m = sizes[l + 1], w = new Float64Array(n * m), k = Math.sqrt((act === 'tanh' || act === 'none' ? 1 : 2) / n);
+      for (var i = 0; i < w.length; i++) w[i] = r.normal() * k;
+      this.W.push(w); this.B.push(new Float64Array(m));
+      ['gW', 'mW', 'vW'].forEach(function (q) { this[q].push(new Float64Array(n * m)); }, this);
+      ['gB', 'mB', 'vB'].forEach(function (q) { this[q].push(new Float64Array(m)); }, this);
+    }
+    sizes.forEach(function (n) { this.z.push(new Float64Array(n)); this.a.push(new Float64Array(n)); }, this);
+  }
+  /* x is an array of inputs; the network has one output, which is returned */
+  Net.prototype.forward = function (x) {
+    var L = this.sizes.length, a0 = this.a[0]; for (var i = 0; i < x.length; i++) a0[i] = x[i];
+    for (var l = 1; l < L; l++) {
+      var n = this.sizes[l - 1], m = this.sizes[l], p = this.a[l - 1], w = this.W[l - 1], b = this.B[l - 1], z = this.z[l], a = this.a[l];
+      for (var j = 0; j < m; j++) { var s = b[j]; for (i = 0; i < n; i++) s += p[i] * w[i * m + j]; z[j] = s; a[j] = l < L - 1 ? this.act.f(s) : s; }
+    }
+    return this.z[L - 1][0];
+  };
+  /* g = derivative of the loss with respect to the output just computed; adds to the stored gradients */
+  Net.prototype.backward = function (g) {
+    var L = this.sizes.length, d = [g];
+    for (var l = L - 1; l > 0; l--) {
+      var n = this.sizes[l - 1], m = this.sizes[l], p = this.a[l - 1], w = this.W[l - 1], gw = this.gW[l - 1], gb = this.gB[l - 1], pd = [];
+      for (var j = 0; j < m; j++) gb[j] += d[j];
+      for (var i = 0; i < n; i++) {
+        var s = 0; for (j = 0; j < m; j++) { gw[i * m + j] += p[i] * d[j]; s += w[i * m + j] * d[j]; }
+        pd.push(l > 1 ? s * this.act.d(this.z[l - 1][i], this.a[l - 1][i]) : 0);
+      }
+      d = pd;
+    }
+  };
+  Net.prototype.step = function (lr) {
+    var t = ++this.t, c1 = 1 - Math.pow(0.9, t), c2 = 1 - Math.pow(0.999, t);
+    function up(w, g, m, v) { for (var i = 0; i < w.length; i++) { m[i] = 0.9 * m[i] + 0.1 * g[i]; v[i] = 0.999 * v[i] + 0.001 * g[i] * g[i]; w[i] -= lr * m[i] / c1 / (Math.sqrt(v[i] / c2) + 1e-8); g[i] = 0; } }
+    for (var l = 0; l < this.W.length; l++) { up(this.W[l], this.gW[l], this.mW[l], this.vW[l]); up(this.B[l], this.gB[l], this.mB[l], this.vB[l]); }
+  };
+
+  function mse(net, X, Y) { var s = 0; for (var i = 0; i < X.length; i++) { var e = net.forward([X[i]]) - Y[i]; s += e * e; } return s / X.length; }
+
+  /* ---------------------------------------------------------------- figure 1: a hidden layer folds the plane */
+  VZ.stage('#v-fold', {
+    height: function (w) { return w < 620 ? 430 : 420; },
+    state: { t: 0, bend: true },
+    controls: [
+      { type: 'slider', key: 't', label: 'Input space → hidden space', min: 0, max: 1, step: 0.01, value: 0, fmt: function (v) { return v === 0 ? 'input' : v === 1 ? 'hidden' : Math.round(v * 100) + '%'; } },
+      { type: 'toggle', key: 'bend', label: 'Bend (replace negatives by 0)', value: true },
+      { type: 'button', label: 'Go to the other end', onClick: function (st, stage) { stage.set({ t: st.t < 0.5 ? 1 : 0 }); } }
+    ],
+    draw: function (ctx, s, st) {
+      st.shown = VZ.follow(st.shown, st.t, s, 10);
+      var t = Math.abs(st.shown - st.t) < 0.004 ? st.t : st.shown, narrow = s.w < 620, side = Math.min(narrow ? s.w - 12 : s.w * 0.58, narrow ? 320 : s.h - 16);
+      var box = { x: narrow ? (s.w - side) / 2 : 8, y: 8, w: side, h: side }, lim = 1.35;
+      function hid(x, y) { var a = x - y, b = y - x; return st.bend ? [Math.max(0, a), Math.max(0, b)] : [a, b]; }
+      function at(x, y) { var h = hid(x, y); return [VZ.lerp(x, h[0], t), VZ.lerp(y, h[1], t)]; }
+      var P = VZ.plot(ctx, box, { xmin: -lim, xmax: lim, ymin: -lim, ymax: lim, xticks: [-1, 0, 1], yticks: [-1, 0, 1], xlabel: t < 0.5 ? 'x₁' : 'h₁', ylabel: t < 0.5 ? 'x₂' : 'h₂', grid: false });
+      VZ.linspace(0, 1, 11).forEach(function (g) {
+        var u = VZ.linspace(0, 1, 21), a = u.map(function (v) { return at(g, v); }), b = u.map(function (v) { return at(v, g); });
+        [a, b].forEach(function (L, i) { VZ.curve(ctx, P, L.map(function (q) { return q[0]; }), L.map(function (q) { return q[1]; }), { color: i ? C.teal : C.violet, width: 1.2, alpha: 0.55 }); });
+      });
+      if (t > 0.97 && st.bend) VZ.line(ctx, P.X(-0.5), P.Y(1), P.X(1), P.Y(-0.5), { color: C.green, width: 2.5, dash: [7, 6] });
+      var pts = [[0, 0, 0], [1, 1, 0], [1, 0, 1], [0, 1, 1]];
+      pts.forEach(function (p) { var q = at(p[0], p[1]); VZ.circle(ctx, P.X(q[0]), P.Y(q[1]), 9, { fill: p[2] ? C.amber : C.blue, stroke: C.bg, width: 2 }); });
+      pts.forEach(function (p, i) {
+        var q = at(p[0], p[1]), low = i === 0 || i === 2, merged = t > 0.8 && i < 2; if (merged && i === 1) return;
+        VZ.text(ctx, merged ? '(0,0) and (1,1)' : '(' + p[0] + ',' + p[1] + ')', P.X(q[0]) + (merged ? -10 : 0), P.Y(q[1]) + (low ? 20 : -19), { size: 12, align: merged ? 'right' : 'center', weight: 600, color: p[2] ? C.amber : C.blue });
+      });
+      var tx = narrow ? 14 : side + 34, tw = s.w - tx - 14, y = narrow ? side + 22 : 44;
+      if (!narrow) {
+        VZ.text(ctx, t < 0.03 ? 'Input space' : t > 0.97 ? 'Hidden space' : 'On the way…', tx, y, { size: 16, weight: 700 }); y += 26;
+        [['h₁', 'x₁ − x₂'], ['h₂', 'x₂ − x₁']].forEach(function (r) { VZ.text(ctx, r[0] + ' = ' + (st.bend ? 'max(0, ' + r[1] + ')' : r[1]), tx, y, { size: 13, mono: true, color: C.green }); y += 22; });
+        y += 10; VZ.legend(ctx, [{ label: 'label 0', color: C.blue }, { label: 'label 1', color: C.amber }], tx, y); y += 26;
+      }
+      var msg = t < 0.03 ? 'No straight line puts both amber points on one side and both blue points on the other.' : t < 0.97 ? 'Every point of the square is moving to its place in the hidden space.' :
+        st.bend ? 'The two blue points share one spot. The dashed line h₁ + h₂ = 0.5 separates the classes.' : 'Without the bend the points lie on one line: amber, blue, amber. No single cut separates them.';
+      VZ.wrap(ctx, msg, tx, y, tw, { size: narrow ? 12.5 : 14, color: C.ink });
+    }
+  });
+
+  /* ---------------------------------------------------------------- figure 2: activation explorer */
+  VZ.stage('#v-act', {
+    height: function (w) { return w < 620 ? 500 : 390; },
+    state: { act: 'relu', x: 0.8 }, drag: true,
+    controls: [
+      { type: 'seg', key: 'act', label: 'Activation', options: [['relu', 'ReLU'], ['tanh', 'tanh'], ['gelu', 'GELU']] },
+      { type: 'slider', key: 'x', label: 'Input', min: -4, max: 4, step: 0.05, value: 0.8, fmt: function (v) { return v.toFixed(2); } }
+    ],
+    onPointer: function (type, p, s, st, stage) {
+      if (type === 'down' || (type === 'move' && s.pointer.down)) { var P = stage.P; if (P && p.x >= P.x - 10 && p.x <= P.x + P.w + 10 && p.y <= P.y + P.h + 20) st.x = Math.round(VZ.clamp(P.invX(p.x), -4, 4) * 20) / 20; }
+    },
+    draw: function (ctx, s, st, stage) {
+      var narrow = s.w < 620, A = ACT[st.act], f = A.f(st.x), d = A.d(st.x, f);
+      var box = narrow ? { x: 4, y: 30, w: s.w - 8, h: 300 } : { x: 4, y: 34, w: s.w * 0.62, h: s.h - 42 };
+      VZ.legend(ctx, [{ label: A.name + '(x)', color: C.green }, { label: 'derivative', color: C.rose }], box.x + 40, 18);
+      var P = stage.P = VZ.plot(ctx, box, { xmin: -4, xmax: 4, ymin: -1.5, ymax: 3, xlabel: 'input x' });
+      VZ.fn(ctx, P, function (x) { return A.f(x); }, { color: C.green, width: 3, n: 321 });
+      if (st.act === 'relu') { VZ.line(ctx, P.X(-4), P.Y(0), P.X(0), P.Y(0), { color: C.rose, width: 2.2 }); VZ.line(ctx, P.X(0), P.Y(1), P.X(4), P.Y(1), { color: C.rose, width: 2.2 }); }
+      else VZ.fn(ctx, P, function (x) { return A.d(x, A.f(x)); }, { color: C.rose, width: 2.2, n: 321 });
+      ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+      var k = 0.9 / Math.sqrt(1 + d * d);
+      VZ.line(ctx, P.X(st.x - k), P.Y(f - k * d), P.X(st.x + k), P.Y(f + k * d), { color: C.amber, width: 3 });
+      VZ.line(ctx, P.X(st.x), P.y, P.X(st.x), P.y + P.h, { color: C.dim, width: 1, dash: [4, 5] });
+      VZ.circle(ctx, P.X(st.x), P.Y(f), 6, { fill: C.green, stroke: C.bg }); VZ.circle(ctx, P.X(st.x), P.Y(d), 6, { fill: C.rose, stroke: C.bg });
+      ctx.restore();
+      var R = narrow ? { x: 14, y: 362, w: s.w - 28 } : { x: s.w * 0.62 + 24, y: 60, w: s.w * 0.38 - 40 };
+      VZ.text(ctx, A.name + '(' + VZ.fmt(st.x) + ') = ' + VZ.fmt(f, 3), R.x, R.y, { size: 14, mono: true, color: C.green, weight: 600 });
+      VZ.text(ctx, 'derivative = ' + VZ.fmt(d, 3), R.x, R.y + 24, { size: 14, mono: true, color: C.rose, weight: 600 });
+      VZ.bars(ctx, [1, d], { x: R.x, y: R.y + 42, w: R.w, h: 60 }, { labels: ['arriving', 'passed back'], labelW: 92, mono: false, max: 1.15, color: C.rose, fmt: function (v) { return VZ.fmt(v, 2); } });
+      if (!narrow) VZ.wrap(ctx, Math.abs(d) < 0.05 ? 'Almost nothing is passed back: the weights below this unit learn very little from this example.' : d > 0.95 ? 'The gradient passes back at close to full size.' : 'The gradient is changed in size on its way back.', R.x, R.y + 122, R.w, { size: 13, color: C.dim });
+    }
+  });
+
+  /* ---------------------------------------------------------------- figure 3: fitting a curve with hinges */
+  (function () {
+    var X = VZ.linspace(-1, 1, 48), target = function (x) { return 0.75 * Math.sin(5 * x) + 0.35 * x; }, Y = X.map(target), GX = VZ.linspace(-1, 1, 161), MAX = 3000, net, loss = 0, n = 0;
+    function reset(st) {
+      var H = st.H, r = VZ.rng(st.seed * 31), j; net = new Net([1, H, 1], 'relu', r); n = 0;
+      for (j = 0; j < H; j++) { var w = (r() < 0.5 ? -1 : 1) * (1.5 + r()), k = -0.95 + 1.9 * (j + 0.5) / H; net.W[0][j] = w; net.B[0][j] = -w * k; net.W[1][j] *= 0.6; }
+      loss = mse(net, X, Y);
+    }
+    function train(steps) {
+      for (var t = 0; t < steps && n < MAX; t++, n++) { for (var i = 0; i < X.length; i++) net.backward(2 * (net.forward([X[i]]) - Y[i]) / X.length); net.step(n < 2000 ? 0.02 : 0.006); }
+      loss = mse(net, X, Y);
+    }
+    VZ.stage('#v-fit', {
+      height: function (w) { return w < 620 ? 520 : 480; },
+      state: { H: 4, seed: 2 }, animate: true,
+      controls: [
+        { type: 'slider', key: 'H', label: 'Hidden units', min: 1, max: 20, step: 1, value: 4 },
+        { type: 'button', label: 'Train 300 steps', onClick: function () { train(300); } },
+        { type: 'button', label: 'New random start', onClick: function (st) { st.seed += 1; reset(st); } }
+      ],
+      init: reset, onChange: function (key, v, st) { reset(st); },
+      tick: function () { train(6); },
+      draw: function (ctx, s, st) {
+        var top = { x: 4, y: 34, w: s.w - 8, h: s.h * 0.5 - 24 }, bot = { x: 4, y: s.h * 0.5 + 34, w: s.w - 8, h: s.h * 0.5 - 38 }, H = st.H, j;
+        var W = net.W[0], B = net.B[0], V = net.W[1];
+        VZ.legend(ctx, [{ label: 'data', color: C.blue }, { label: 'network', color: C.green }], 44, 18);
+        VZ.text(ctx, 'step ' + n + '  loss ' + VZ.fmt(loss, 4), s.w - 16, 18, { size: s.w < 620 ? 11 : 12.5, mono: true, align: 'right', color: C.rose, weight: 600 });
+        var P = VZ.plot(ctx, top, { xmin: -1.05, xmax: 1.05, ymin: -1.5, ymax: 1.5, yticks: [-1, 0, 1] });
+        VZ.dots(ctx, P, X, Y, { color: C.blue, r: 3 });
+        VZ.curve(ctx, P, GX, GX.map(function (x) { return net.forward([x]); }), { color: C.green, width: 3 });
+        VZ.text(ctx, 'Each hidden unit’s contribution', 44, bot.y - 12, { size: 12.5, color: C.ink, weight: 600 });
+        var Q = VZ.plot(ctx, bot, { xmin: -1.05, xmax: 1.05, ymin: -4, ymax: 4, yticks: [-3, 0, 3], xlabel: 'input x' }), inside = 0;
+        for (j = 0; j < H; j++) {
+          (function (j) { VZ.curve(ctx, Q, GX, GX.map(function (x) { var z = W[j] * x + B[j]; return z > 0 ? z * V[j] : 0; }), { color: C.amber, width: 1.8, alpha: 0.75 }); })(j);
+          var k = -B[j] / W[j]; if (k > -1 && k < 1) { inside++; VZ.circle(ctx, Q.X(k), Q.Y(0), 4, { fill: C.amber, stroke: C.bg }); VZ.line(ctx, P.X(k), P.y + P.h - 7, P.X(k), P.y + P.h, { color: C.amber, width: 2.5 }); }
+        }
+        VZ.text(ctx, inside + ' of ' + H + ' bends in range', s.w - 16, bot.y - 12, { size: 12, align: 'right', color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: one round of training by hand */
+  (function () {
+    var x = [1, 2], W1 = [[0.5, -1], [0.5, 0.25]], b1 = [0, 0], w2 = [1, -0.8], b2 = 0.1, T = 1, lr = 0.05;
+    function fwd(W1, b1, w2, b2) { var z = [0, 1].map(function (j) { return x[0] * W1[0][j] + x[1] * W1[1][j] + b1[j]; }), h = z.map(function (v) { return Math.max(0, v); }), y = h[0] * w2[0] + h[1] * w2[1] + b2; return { z: z, h: h, y: y, L: (y - T) * (y - T) }; }
+    var F = fwd(W1, b1, w2, b2), dy = 2 * (F.y - T), dw2 = F.h.map(function (h) { return h * dy; }), dh = w2.map(function (w) { return w * dy; }), dz = dh.map(function (v, j) { return F.z[j] > 0 ? v : 0; }), dW1 = x.map(function (v) { return dz.map(function (d) { return v * d; }); });
+    var N1 = W1.map(function (r, i) { return r.map(function (w, j) { return w - lr * dW1[i][j]; }); }), nb1 = b1.map(function (b, j) { return b - lr * dz[j]; }), n2 = w2.map(function (w, j) { return w - lr * dw2[j]; }), nb2 = b2 - lr * dy, G = fwd(N1, nb1, n2, nb2);
+    var f = function (v, d) { v = Math.abs(v) < 1e-9 ? 0 : v; return VZ.fmt(v, d == null ? 2 : d); };
+    var notes = ['', 'z₁ = 1·' + f(W1[0][0]) + ' + 2·' + f(W1[1][0]) + ' = ' + f(F.z[0]) + ';  z₂ = 1·(' + f(W1[0][1]) + ') + 2·' + f(W1[1][1]) + ' = ' + f(F.z[1]) + ', so h₂ = 0',
+      'ŷ = ' + f(F.h[0]) + '·' + f(w2[0]) + ' + 0·(' + f(w2[1]) + ') + ' + f(b2) + ' = ' + f(F.y) + ';  loss = (' + f(F.y) + ' − 1)² = ' + f(F.L),
+      'dŷ = 2·(' + f(F.y) + ' − 1) = ' + f(dy), 'dw = h·dŷ:   ' + f(F.h[0]) + '·' + f(dy) + ' = ' + f(dw2[0]) + ' and 0·' + f(dy) + ' = 0',
+      'dh₁ = ' + f(w2[0]) + '·' + f(dy) + ' = ' + f(dh[0]) + ';  dh₂ = ' + f(w2[1]) + '·' + f(dy) + ' = ' + f(dh[1]) + ', but z₂ < 0, so dz₂ = 0',
+      'dW = x·dz:   1·' + f(dz[0]) + ' = ' + f(dW1[0][0]) + '   and   2·' + f(dz[0]) + ' = ' + f(dW1[1][0]) + ';   0 for everything into unit 2',
+      'new weight = old − ' + lr + '·derivative.   Loss: ' + f(F.L, 3) + ' → ' + f(G.L, 3)];
+    VZ.stage('#v-step', {
+      height: function (w) { return w < 620 ? 430 : 430; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'The network before training. Amber numbers are weights. The biases of the hidden units are 0 and the output bias is 0.1.',
+        'Forward: each hidden unit takes its weighted sum z, then ReLU. The first unit gives 1.5. The second gets a negative sum, so it outputs 0.',
+        'Forward: the output unit combines the hidden values. The prediction is 1.6, the target is 1, and the loss is 0.36.',
+        'Backward starts at the end: the derivative of the squared error with respect to the prediction is twice the error.',
+        'Each output weight’s derivative is the hidden value it multiplied, times dŷ. The unit that was off gives its weight nothing to learn.',
+        'Send the gradient back through the output weights to the hidden units, then through ReLU, which blocks it where z was negative.',
+        'Each first-layer weight’s derivative is its input times dz. Both weights into the second unit get exactly 0.',
+        'Update: move every weight against its derivative. Running the forward pass again with the new weights gives a far smaller loss.'] }],
+      draw: function (ctx, s, st) {
+        var k = st.step, nar = s.w < 620, sz = nar ? 12 : 14, last = k === 7, V = last ? G : F, A1 = last ? N1 : W1, A2 = last ? n2 : w2, X0 = s.w * (nar ? 0.09 : 0.1), X1 = s.w * (nar ? 0.52 : 0.48), X2 = s.w * (nar ? 0.89 : 0.84), y1 = 105, y2 = 285, ym = 195, r = nar ? 19 : 26;
+        var a = VZ.prog(s.stepT, 0.5, 0.1), I = [[X0, y1], [X0, y2]], Hh = [[X1, y1], [X1, y2]], O = [X2, ym];
+        function edge(p, q, w, g, show, frac, off, isNew) {
+          var back = show && !last; VZ.line(ctx, p[0] + r, p[1], q[0] - r, q[1], { color: back ? C.rose : C.axis, width: back ? 1 + Math.min(3, Math.abs(g) * 1.5) : 1.5, alpha: back && Math.abs(g) < 1e-9 ? 0.35 : 1 });
+          var mx = VZ.lerp(p[0] + r, q[0] - r, frac), my = VZ.lerp(p[1], q[1], frac);
+          VZ.label(ctx, f(w), mx, my + (back ? -9 : 0) + off, { align: 'center', size: sz - 1, mono: true, color: isNew ? C.green : C.amber });
+          if (back) VZ.label(ctx, 'd ' + f(g), mx, my + 13 + off, { align: 'center', size: sz - 1, mono: true, color: C.rose, alpha: k === (p === I[0] || p === I[1] ? 6 : 4) ? a : 1 });
+        }
+        for (var i = 0; i < 2; i++) for (var j = 0; j < 2; j++) edge(I[i], Hh[j], A1[i][j], dW1[i][j], k >= 6, i === j ? 0.5 : 0.24, 0, last);
+        for (j = 0; j < 2; j++) edge(Hh[j], O, A2[j], dw2[j], k >= 4, 0.5, 0, last);
+        function node(p, txt, col, on) { VZ.circle(ctx, p[0], p[1], r, { fill: C.panel, stroke: on ? col : C.axis, width: 2.2 }); if (txt) VZ.text(ctx, txt, p[0], p[1] + 0.5, { align: 'center', size: sz, mono: true, weight: 600, color: on ? col : C.faint }); }
+        node(I[0], f(x[0], 0), C.blue, true); node(I[1], f(x[1], 0), C.blue, true);
+        node(Hh[0], k >= 1 ? f(V.h[0]) : 'h₁', C.blue, k >= 1); node(Hh[1], k >= 1 ? f(V.h[1]) : 'h₂', C.blue, k >= 1); node(O, k >= 2 ? f(V.y) : 'ŷ', C.green, k >= 2);
+        VZ.text(ctx, 'inputs', X0, 48, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, 'hidden', X1, 48, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, 'output', X2, ym - r - 14, { size: 12, color: C.dim, align: 'center' });
+        if (k >= 1) [0, 1].forEach(function (j) { VZ.text(ctx, 'z = ' + f(V.z[j]), X1, Hh[j][1] - r - 11, { size: sz - 1, mono: true, align: 'center', color: V.z[j] < 0 ? C.faint : C.blue }); });
+        if (k >= 5 && !last) [0, 1].forEach(function (j) { VZ.text(ctx, 'dz = ' + f(dz[j]), X1, Hh[j][1] + r + 12, { size: sz - 1, mono: true, align: 'center', color: C.rose, alpha: k === 5 ? a : 1 }); });
+        if (k >= 2) { VZ.text(ctx, 'target 1', X2, ym + r + 14, { size: sz - 1, mono: true, align: 'center', color: C.dim }); VZ.text(ctx, 'loss ' + f(V.L, 3), X2, ym + r + 33, { size: sz - 1, mono: true, align: 'center', color: C.rose, weight: 600 }); }
+        if (k >= 3 && !last) VZ.text(ctx, 'dŷ = ' + f(dy), X2, ym + r + 52, { size: sz - 1, mono: true, align: 'center', color: C.rose, alpha: k === 3 ? a : 1 });
+        if (notes[k]) VZ.wrap(ctx, notes[k], 14, 354, s.w - 28, { size: nar ? 11.5 : 13, mono: true, color: C.ink });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: classification sandbox */
+  (function () {
+    function data(kind) {
+      var r = VZ.rng(5), P = [], N = 160;
+      for (var i = 0; i < N; i++) {
+        var c = i % 2, h = (i - c) / 2;
+        if (kind === 'xor') { var a = h % 2 ? 1 : -1; P.push([a * (0.15 + 0.8 * r()), (c ? -a : a) * (0.15 + 0.8 * r()), c]); }
+        else if (kind === 'circles') { var R = c ? 0.8 + 0.08 * r.normal() : 0.33 * Math.sqrt(r()) + 0.02, t = 2 * Math.PI * r(); P.push([R * Math.cos(t), R * Math.sin(t), c]); }
+        else { var u = h / (N / 2 - 1), q = 0.1 + 0.85 * u, th = u * 2.85 * Math.PI + c * Math.PI; P.push([q * Math.cos(th) + 0.02 * r.normal(), q * Math.sin(th) + 0.02 * r.normal(), c]); }
+      }
+      return P;
+    }
+    var D, net, hist, n, acc, MAX = 2500, fieldN = 40, field = null, fieldAt = -1;
+    function reset(st) { var sz = [2]; for (var l = 0; l < st.layers; l++) sz.push(st.H); sz.push(1); D = data(st.data); net = new Net(sz, st.act, VZ.rng(st.seed)); hist = []; n = 0; field = null; measure(); }
+    function measure() { var L = 0, ok = 0; D.forEach(function (p) { var z = net.forward([2 * p[0], 2 * p[1]]), q = VZ.sigmoid(z); L -= Math.log(Math.max(1e-9, p[2] ? q : 1 - q)); if ((z > 0 ? 1 : 0) === p[2]) ok++; }); acc = ok / D.length; hist.push(L / D.length); }
+    function train(k, budget) {
+      var t0 = performance.now();
+      for (var t = 0; t < k && n < MAX; t++, n++) {
+        for (var i = 0; i < D.length; i++) { var p = D[i]; net.backward((VZ.sigmoid(net.forward([2 * p[0], 2 * p[1]])) - p[2]) / D.length); }
+        net.step(0.02); if (n % 10 === 9) measure();
+        if (budget && performance.now() - t0 > budget) { n++; break; }
+      }
+    }
+    function getField() {
+      if (field && fieldAt === n) return field; field = []; fieldAt = n;
+      for (var r = 0; r < fieldN; r++) for (var c = 0; c < fieldN; c++) field.push(VZ.sigmoid(net.forward([2 * (-1.1 + 2.2 * (c + 0.5) / fieldN), 2 * (1.1 - 2.2 * (r + 0.5) / fieldN)])));
+      return field;
+    }
+    VZ.stage('#v-class', {
+      height: function (w) { return w < 620 ? 560 : 430; },
+      state: { data: 'circles', act: 'relu', H: 4, layers: 1, seed: 4 }, animate: true,
+      controls: [
+        { type: 'seg', key: 'data', label: 'Data', options: [['circles', 'Circles'], ['xor', 'XOR'], ['spiral', 'Spiral']] },
+        { type: 'seg', key: 'act', label: 'Activation', options: [['relu', 'ReLU'], ['tanh', 'tanh'], ['gelu', 'GELU'], ['none', 'none']] },
+        { type: 'slider', key: 'H', label: 'Units per layer', min: 1, max: 16, step: 1, value: 4 },
+        { type: 'seg', key: 'layers', label: 'Hidden layers', options: [[1, '1'], [2, '2']] },
+        { type: 'button', label: 'Train 200 steps', onClick: function () { train(200); } },
+        { type: 'button', label: 'New random start', onClick: function (st) { st.seed += 1; reset(st); } }
+      ],
+      init: reset, onChange: function (key, v, st) { reset(st); },
+      tick: function () { train(6, 7); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, tight = !nar && s.w < 680, side = nar ? Math.min(s.w - 16, 340) : s.h - 16, bx = nar ? (s.w - side) / 2 : 8, by = 8, F = getField(), cw = side / fieldN, lo = VZ.mix(C.panel, C.blue, 0.62), hi = VZ.mix(C.panel, C.amber, 0.62);
+        for (var r = 0; r < fieldN; r++) for (var c = 0; c < fieldN; c++) { var p = F[r * fieldN + c]; ctx.fillStyle = p < 0.5 ? VZ.mix(C.bg, lo, (0.5 - p) * 2) : VZ.mix(C.bg, hi, (p - 0.5) * 2); ctx.fillRect(bx + c * cw, by + r * cw, cw + 0.6, cw + 0.6); }
+        D.forEach(function (q) { VZ.circle(ctx, bx + (q[0] + 1.1) / 2.2 * side, by + (1.1 - q[1]) / 2.2 * side, nar ? 3 : 4, { fill: q[2] ? C.amber : C.blue, stroke: C.bg, width: 1.2 }); });
+        var R = nar ? { x: 6, y: side + 50, w: s.w - 12, h: s.h - side - 56 } : { x: side + 28, y: tight ? 114 : 96, w: s.w - side - 34, h: s.h - (tight ? 124 : 106) };
+        var tx = nar ? 14 : R.x + 8, sizes = '2 → ' + VZ.range(st.layers).map(function () { return st.H; }).join(' → ') + ' → 1';
+        VZ.text(ctx, 'step ' + n + (n >= MAX ? ' (done)' : ''), tx, nar ? side + 26 : 26, { size: 13, mono: true, color: C.dim });
+        VZ.text(ctx, Math.round(acc * 100) + '% correct', nar ? s.w - 14 : tx, nar ? side + 26 : 50, { size: nar ? 13 : 16, weight: 700, align: nar ? 'right' : 'left', color: acc > 0.98 ? C.green : C.ink });
+        if (tight) { VZ.text(ctx, 'layer sizes', tx, 74, { size: 12.5, mono: true, color: C.dim }); VZ.text(ctx, sizes, tx, 92, { size: 12.5, mono: true, color: C.dim }); }
+        else if (!nar) VZ.text(ctx, 'layer sizes ' + sizes, tx, 74, { size: 12.5, mono: true, color: C.dim });
+        var P = VZ.plot(ctx, R, { xmin: 0, xmax: Math.max(500, n), ymin: 0, ymax: 0.9, xlabel: 'training step', ylabel: 'loss', yticks: [0, 0.3, 0.6, 0.9] });
+        VZ.line(ctx, P.x, P.Y(Math.log(2)), P.x + P.w, P.Y(Math.log(2)), { color: C.faint, dash: [4, 5], width: 1.2 }); VZ.text(ctx, 'guessing 50/50', P.x + P.w - 6, P.Y(Math.log(2)) - 9, { size: 11, color: C.dim, align: 'right' });
+        VZ.curve(ctx, P, hist.map(function (_, i) { return i * 10; }), hist, { color: C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 6: overfitting */
+  (function () {
+    var r = VZ.rng(34), g = function (x) { return 0.8 * Math.sin(3 * x); }, SIZES = [1, 2, 3, 4, 6, 8, 12, 16, 24], EVERY = 40, STEPS = 2000, GX = VZ.linspace(-1.05, 1.05, 85), runs = {};
+    var TX = VZ.range(14).map(function (i) { return -1 + 2 * (i + 0.5) / 14 + 0.05 * r.normal(); }), TY = TX.map(function (x) { return g(x) + 0.3 * r.normal(); });
+    var VX = VZ.range(60).map(function () { return -1 + 2 * r(); }), VY = VX.map(function (x) { return g(x) + 0.3 * r.normal(); });
+    function run(i) {
+      if (runs[i]) return runs[i];
+      var H = SIZES[i], net = new Net([1, H, 1], 'tanh', VZ.rng(14 + H)), q = VZ.rng(H * 3 + 2), o = { tr: [], va: [], fit: [] };
+      for (var j = 0; j < H; j++) { var w = (q() < 0.5 ? -1 : 1) * (1.5 + 3 * q()); net.W[0][j] = w; net.B[0][j] = -w * (-1 + 2 * q()); }
+      if (H === 1) { net.W[0][0] = 2; net.B[0][0] = 0; }   /* start the single unit centered: off-center it can get stuck flat */
+      for (var t = 0; t <= STEPS; t++) {
+        if (t % EVERY === 0) { o.tr.push(mse(net, TX, TY)); o.va.push(mse(net, VX, VY)); o.fit.push(GX.map(function (x) { return net.forward([x]); })); }
+        for (var k = 0; k < TX.length; k++) net.backward(2 * (net.forward([TX[k]]) - TY[k]) / TX.length); net.step(0.02);
+      }
+      o.best = 0; o.va.forEach(function (v, k) { if (v < o.va[o.best]) o.best = k; });
+      runs[i] = o; return o;
+    }
+    VZ.stage('#v-over', {
+      height: function (w) { return w < 620 ? 690 : 470; },
+      state: { i: 6, t: STEPS },
+      controls: [
+        { type: 'slider', key: 'i', label: 'Hidden units', min: 0, max: SIZES.length - 1, step: 1, value: 6, fmt: function (v) { return String(SIZES[Math.round(v)]); } },
+        { type: 'slider', key: 't', label: 'Training step', min: 0, max: STEPS, step: EVERY, value: STEPS },
+        { type: 'button', label: 'Go to lowest validation loss', onClick: function (st, stage) { stage.set({ t: run(Math.round(st.i)).best * EVERY }); } }
+      ],
+      init: function (st, stage) {
+        run(6); var k = 0;
+        (function next() { while (k < SIZES.length && runs[k]) k++; if (k >= SIZES.length) return; setTimeout(function () { run(k); stage.redraw(); next(); }, 30); })();
+      },
+      draw: function (ctx, s, st) {
+        var i = Math.round(st.i), o = run(i), k = Math.round(st.t / EVERY), nar = s.w < 620, YM = 0.4;
+        var A = nar ? { x: 4, y: 32, w: s.w - 8, h: 236 } : { x: 4, y: 34, w: s.w * 0.54, h: s.h - 40 };
+        var B = nar ? { x: 4, y: 304, w: s.w - 8, h: 170 } : { x: s.w * 0.54 + 12, y: 34, w: s.w * 0.46 - 16, h: (s.h - 70) / 2 };
+        var D = nar ? { x: 4, y: 510, w: s.w - 8, h: 172 } : { x: B.x, y: B.y + B.h + 30, w: B.w, h: B.h };
+        VZ.legend(ctx, [{ label: 'train', color: C.blue }, { label: 'validation', color: C.orange }, { label: 'network', color: C.green }], A.x + 40, 16);
+        var P = VZ.plot(ctx, A, { xmin: -1.05, xmax: 1.05, ymin: -1.8, ymax: 1.8, xlabel: 'input x', yticks: [-1, 0, 1] });
+        VZ.fn(ctx, P, g, { color: C.dim, width: 1.8, dash: [6, 6] });
+        VZ.dots(ctx, P, VX, VY, { color: C.orange, r: 2.4, alpha: 0.55 });
+        VZ.curve(ctx, P, GX, o.fit[k], { color: C.green, width: 3 });
+        VZ.dots(ctx, P, TX, TY, { color: C.blue, r: 5, stroke: C.bg });
+        VZ.text(ctx, 'dashed: the truth without noise', P.x + P.w - 8, P.y + P.h - 12, { size: 11.5, color: C.dim, align: 'right' });
+        VZ.text(ctx, 'During training: train ' + VZ.fmt(o.tr[k], 3) + ', val ' + VZ.fmt(o.va[k], 3), B.x + 38, B.y - 12, { size: 12, weight: 600 });
+        var xs = o.tr.map(function (_, q) { return q * EVERY; }), Q = VZ.plot(ctx, B, { xmin: 0, xmax: STEPS, ymin: 0, ymax: YM, xticks: [0, 500, 1000, 1500, 2000], yticks: [0, 0.2, 0.4], xlabel: nar ? 'training step' : null });
+        VZ.curve(ctx, Q, xs, o.tr, { color: C.blue }); VZ.curve(ctx, Q, xs, o.va, { color: C.orange });
+        VZ.line(ctx, Q.X(st.t), Q.y, Q.X(st.t), Q.y + Q.h, { color: C.white, width: 1.2, dash: [4, 4] });
+        VZ.circle(ctx, Q.X(o.best * EVERY), Q.Y(Math.min(YM, o.va[o.best])), 5, { stroke: C.green, width: 2.5 });
+        VZ.text(ctx, 'After 2,000 steps, by hidden units', D.x + 38, D.y - 12, { size: 12, weight: 600 });
+        var ids = VZ.range(SIZES.length), R = VZ.plot(ctx, D, { xmin: -0.4, xmax: SIZES.length - 0.6, ymin: 0, ymax: YM, xticks: ids, xfmt: function (v) { return String(SIZES[v]); }, yticks: [0, 0.2, 0.4], zero: false }), done = ids.filter(function (q) { return runs[q]; });
+        ['tr', 'va'].forEach(function (key, c) { var col = c ? C.orange : C.blue, vals = done.map(function (q) { return runs[q][key][STEPS / EVERY]; }); VZ.curve(ctx, R, done, vals, { color: col }); VZ.dots(ctx, R, done, vals.map(function (v) { return Math.min(v, YM); }), { color: col, r: 4 }); });
+        VZ.rrect(ctx, R.X(i) - 11, R.y + 2, 22, R.h - 4, 5, { stroke: C.white, width: 1.2, dash: [4, 4] });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You stack ten linear layers with no activation functions between them and train on XOR. What is the best that can happen?',
+      options: ['Ten layers are deep enough, so XOR is solved', 'It is solved only if the layers are wide', 'The same as a single linear layer: XOR is not solved', 'It is solved, but training is slow'],
+      answer: 2, why: 'The product of ten matrices is one matrix, so the network can only draw one straight boundary, and no straight boundary separates XOR. See “Why the bend is essential”.' },
+    { q: 'A batch has 32 examples with 5 inputs each, and the hidden layer has 20 units. What are the shapes of \\(W_1\\) and of its gradient \\(dW_1 = X^{\\top} dZ\\)?',
+      options: ['Both 5 × 20', '5 × 20 and 32 × 20', 'Both 20 × 5', '5 × 20 and 5 × 32'],
+      answer: 0, why: '\\(X\\) is 32 × 5 and \\(Z = XW_1\\) must be 32 × 20, so \\(W_1\\) is 5 × 20. A gradient always has the shape of the thing it belongs to: (5 × 32)(32 × 20) = 5 × 20. See “The backward pass in matrix form”.' },
+    { q: 'For one example, a ReLU unit has \\(z = -0.4\\), and the gradient arriving at its output is 2.5. What gradient reaches the weights feeding this unit, for this example?',
+      options: ['2.5 times each input', '−1.0 times each input', '−2.5 times each input', 'Zero'],
+      answer: 3, why: 'The derivative of ReLU at a negative input is 0, so \\(dz = 2.5 \\times 0 = 0\\) and nothing passes further back. Another example with positive \\(z\\) can still teach this unit. See the step-through in “The training loop”.' },
+    { q: 'What is the value of \\(\\operatorname{relu}(x) - 2\\operatorname{relu}(x-1) + \\operatorname{relu}(x-2)\\) at \\(x = 5\\)?',
+      options: ['5', '0', '1', '−2'],
+      answer: 1, why: '5 − 2·4 + 3 = 0. Past the last bend the slopes 1, −2 and 1 cancel, so the bump stays flat at zero. See “Building any curve out of hinges”.' },
+    { q: 'Training loss falls from 0.10 to 0.01 while validation loss rises from 0.14 to 0.21. What is the best reading?',
+      options: ['Underfitting: use a larger network', 'Overfitting: the network is memorizing the training points, so stop earlier, limit it, or get more data', 'The learning rate is too small', 'The validation set should be added to the training set to lower its loss'],
+      answer: 1, why: 'The network keeps improving on points it has seen and gets worse on points it has not. Training on the validation set would lower the number and destroy your only way of measuring. See “Overfitting and validation”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

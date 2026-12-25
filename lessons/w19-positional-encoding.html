@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 19 · Positional information · Token by Token</title>
+<meta name="description" content="Why attention cannot see word order, and how sinusoidal encodings, learned positions, ALiBi and rotary embeddings (RoPE) give it a sense of position.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w19">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Positional information</h1>
+  <p class="lede">Attention compares every token with every other token and never asks where any of them stands. To it, a sentence is a bag of words. This week you see the damage, then derive the methods that repair it, ending with the rotary embeddings used in most current models.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 17 you noticed something odd about self-attention: shuffle the input tokens and the outputs are the same vectors, shuffled. In week 18 you added heads and masks, and the problem stayed. The recurrent networks of week 16 never had it, because they read one token after another, so order was built into the way they ran. The transformer gave up that sequential reading in exchange for speed. Now it has to be told about order explicitly.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Show with a three-word example what attention cannot see, and name the property behind it.</li>
+    <li>Compute a sinusoidal encoding by hand and explain why it uses many wavelengths.</li>
+    <li>Compare absolute methods (sinusoidal, learned) with relative ones (ALiBi, RoPE) and say where each enters the computation.</li>
+    <li>Derive rotary embeddings in two dimensions and show that the score depends only on the offset.</li>
+    <li>Implement all four methods and test them on a task that cannot be solved without order.</li>
+  </ul>
+</section>
+
+<section id="blind">
+  <h2>Dog bites man, man bites dog</h2>
+  <p>Two sentences, the same three words, opposite news. Feed each through one attention layer and look at the output vector for “dog”. In the figure the two sentences sit one above the other, and every output vector is computed by a real, randomly initialized attention layer.</p>
+
+  <figure class="viz" id="v-bag">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Same words, different order.</strong> Each word’s output vector is drawn as a strip of eight colored cells (blue positive, rose negative). With position information off, the chosen word gets the same strip in both sentences. Switch it on and the strips differ. The word vectors and projections are random; the position vectors are the sinusoidal ones described below. The random seed was picked so that the effect is large enough to see.</figcaption>
+  </figure>
+
+  <p>With positions off, the difference is exactly zero for every word you choose. The layer above cannot know whether the dog did the biting, because it is handed the same numbers in both cases. More training would not help. The information was lost before any parameter could use it.</p>
+  <p>The property has a name. A function is <span class="term">permutation equivariant</span> if reordering its inputs reorders its outputs in the same way and changes nothing else. You can read it off the formula: the score \(q_i \cdot k_j\) depends on what tokens \(i\) and \(j\) are, and the numbers \(i\) and \(j\) themselves never appear.</p>
+  <p>The causal mask from week 18 softens this a little. A token then knows <em>which set</em> of tokens came before it. Within that set it is as blind as before: to the last word, “dog bites” and “bites dog” are the same past.</p>
+</section>
+
+<section id="obvious">
+  <h2>Two obvious fixes that do not work well</h2>
+  <p>The most direct idea is to change the input: add something to each embedding that says where the token stands. What should that something be?</p>
+  <p><strong>The position number itself.</strong> Add 0 to every entry of the first embedding, 1 to the second, 500 to the 501st. Embedding entries are typically around 1 in size, so by position 500 the word has been drowned by its address.</p>
+  <p><strong>The position as a fraction of the length.</strong> Now everything stays between 0 and 1. But in a sentence of 3 tokens, “the next word” is a step of 0.5, and in a text of 1,001 tokens it is a step of 0.001. The model would have to learn the meaning of “next” again for every length.</p>
+  <p>The failures tell us what to ask for. A good position code should stay <strong>bounded</strong>, be <strong>different</strong> for every position, and make <strong>one step look the same everywhere</strong>.</p>
+</section>
+
+<section id="sinusoidal">
+  <h2>Sinusoidal encoding: a clock with many hands</h2>
+  <p>You already use a code with these three properties: a clock. The second hand moves quickly and separates moments that are close together, though it repeats every minute. The hour hand moves slowly and tells you roughly where you are in the day. No single hand is enough. Together they name every moment, and none of them ever leaves the dial.</p>
+  <p>The 2017 paper builds position vectors this way. Take the \(d\) entries of the vector in pairs. Pair \(i\) is a hand that turns with its own speed \(\omega_i\), and we store where its tip is, a sine and a cosine:</p>
+  <div class="math-block">\[ PE(p, 2i) = \sin(p\,\omega_i), \qquad PE(p, 2i{+}1) = \cos(p\,\omega_i), \qquad \omega_i = \frac{1}{10000^{\,2i/d}} \]</div>
+  <p>Here \(p\) is the position, counted from 0. The first pair has \(\omega_0 = 1\): it turns by one radian per token and is back where it began after \(2\pi \approx 6.3\) tokens. That repeat length is called the <span class="term">wavelength</span>. The later pairs are slower and slower, and the last wavelength is close to \(2\pi \cdot 10000 \approx 63{,}000\) tokens. This vector is <em>added</em> to the token’s embedding before the first layer.</p>
+  <p>A worked row, for \(d = 4\) and \(p = 2\). The speeds are \(1\) and \(1/10000^{2/4} = 0.01\). So the vector is \([\sin 2,\ \cos 2,\ \sin 0.02,\ \cos 0.02] = [0.909,\ -0.416,\ 0.020,\ 1.000]\).</p>
+
+  <figure class="viz" id="v-sin">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Every position gets its own pattern.</strong> Each row of the map is the encoding of one position, with fast pairs on the left and slow pairs on the right (64 positions, 32 dimensions). Move the slider to choose a position. The dials show some of its hands, and the curve shows the dot product of its encoding with that of every other position.</figcaption>
+  </figure>
+
+  <p>Drag the position from 0 to 63 and watch two things. The first dial spins while the last one hardly moves. And the similarity curve slides sideways without changing its shape: wherever you stand, your neighbors look equally close.</p>
+  <h3>Why the shape never changes: a shift is a rotation</h3>
+  <p>Moving from position \(p\) to \(p + k\) turns hand \(i\) by the angle \(k\,\omega_i\). That angle does not depend on \(p\). So “move \(k\) steps to the right” is one fixed rotation per pair, the same from everywhere, and a rotation is a matrix multiplication (week 3), which a layer can learn. For the dot product of two encodings, use the identity \(\sin a \sin b + \cos a \cos b = \cos(a - b)\) on each pair:</p>
+  <div class="math-block">\[ PE(p) \cdot PE(q) \;=\; \sum_i \cos\big((p - q)\,\omega_i\big) \]</div>
+  <p>Only the difference \(p - q\) is left. Keep this in mind. Rotary embeddings are built from the same observation, put in a better place.</p>
+</section>
+
+<section id="learned">
+  <h2>Learned positions</h2>
+  <p>There is a blunter option: let gradient descent choose the position vectors. Keep a second table beside the word embedding table, with one trainable row per position, and add the two lookups:</p>
+<pre><code class="language-python">tok = nn.Embedding(vocab_size, d_model)     # one row per token of the vocabulary
+pos = nn.Embedding(max_len, d_model)        # one row per position 0 .. max_len - 1
+x = tok(ids) + pos(torch.arange(ids.shape[1]))</code></pre>
+  <p>These are <span class="term">learned absolute positions</span>. BERT and the GPT-2 family use them, and you will too in week 21, because they take one line. They cost \(\text{max\_len} \times d_{\text{model}}\) parameters, and they come with a hard limit. With a table of 1,024 rows, position 1,024 has no vector and the program stops with an error. If you enlarge the table, the new rows are untrained noise.</p>
+  <p>Sinusoidal vectors can be computed for any position, so nothing crashes. That does not mean the model copes: it has never been trained on those positions, and the lesson notebook shows such a model failing on sequences three times longer than its training length.</p>
+</section>
+
+<section id="relative">
+  <h2>Relative position and ALiBi</h2>
+  <p>Both methods so far give each token an <span class="term">absolute position</span>: you are number 17. But most of what matters in language is relative. An adjective belongs to a noun one or two words later, whether the pair sits at position 5 or at position 5,000. So why not put the <em>distance</em> between two tokens where tokens are compared, in the score?</p>
+  <p>That is the idea of <span class="term">relative position</span> methods. One family learns a number for every distance (or for groups of distances) and adds it to the score. A shorter version, called <span class="term">ALiBi</span> (attention with linear biases), learns nothing at all. It leaves the embeddings alone and subtracts a penalty that grows in a straight line with distance:</p>
+  <div class="math-block">\[ s_{ij} \;=\; \frac{q_i \cdot k_j}{\sqrt{d_k}} \;-\; m\,(i - j) \qquad \text{for } j \le i \]</div>
+  <p>The slope \(m\) is a fixed number, different for each head. With 8 heads the slopes are \(\tfrac12, \tfrac14, \dots, \tfrac1{256}\), so some heads are short-sighted and others see far. What does the penalty do after the softmax? Each extra step back multiplies the weight by \(e^{-m}\).</p>
+
+  <figure class="viz" id="v-alibi">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Content against distance.</strong> On one side is the penalty table that ALiBi adds to the scores. On the other is the last word, “barked”, choosing where to look: its content score for each word (set by hand, highest for “dog”), the distance penalty, and the resulting attention weight. Raise the slope and see when nearness beats meaning.</figcaption>
+  </figure>
+
+  <p>With slope 0, “barked” finds “dog”, the one who barked, four words back. Raise the slope slowly. At some point attention lets go of the right word and settles on what is close. No single slope is right for everything, and this is why each head gets its own.</p>
+</section>
+
+<section id="rope">
+  <h2>Rotary embeddings (RoPE)</h2>
+  <p>ALiBi can only say “nearer is better”. It cannot say “exactly three words back”. <span class="term">Rotary position embedding</span>, RoPE for short, can, and it does so with the clock hands again. The idea: <strong>do not add anything to the embeddings. Rotate each query and each key by an angle proportional to its position, right before the dot product.</strong></p>
+  <h3>Deriving it in two dimensions</h3>
+  <p>Suppose queries and keys had only two numbers each. Then each is an arrow in the plane. From week 3 you know the dot product of two arrows:</p>
+  <div class="math-block">\[ q \cdot k \;=\; \lVert q \rVert \, \lVert k \rVert \cos(\alpha - \beta) \]</div>
+  <p>where \(\alpha\) is the direction of the query and \(\beta\) the direction of the key. The score depends on the two lengths and on the angle between the arrows. Now put the query at position \(m\) and turn it by \(m\theta\). Put the key at position \(n\) and turn it by \(n\theta\). Turning changes no length, and the directions become \(\alpha + m\theta\) and \(\beta + n\theta\). So</p>
+  <div class="math-block">\[ q' \cdot k' \;=\; \lVert q \rVert \, \lVert k \rVert \cos\big( (\alpha - \beta) + (m - n)\,\theta \big) \]</div>
+  <p>The positions \(m\) and \(n\) have disappeared except for their difference. Each token was rotated on its own, using only its own position, and yet the score knows the offset between the two and nothing else. Step through it, then play with the sliders.</p>
+
+  <figure class="viz" id="v-rope">
+    <div class="viz-stage"></div>
+    <figcaption><strong>RoPE in the plane.</strong> A query (blue) and a key (amber) are each turned by 25 degrees per position. Dashed arrows are the vectors before rotation. The curve shows the score for every possible offset, with a marker at the current one. Press “Move both one step” and the arrows turn while the marker stays put; change one position alone and the marker moves.</figcaption>
+  </figure>
+
+  <h3>From two dimensions to many</h3>
+  <p>Real queries and keys have, say, 64 numbers. Cut them into 32 pairs and rotate each pair in its own plane, each at its own speed. The speeds are the ones from the sinusoidal encoding, fast to slow. For a pair \((x_1, x_2)\) and angle \(a = p\,\omega_i\), the rotation from week 3 is</p>
+  <div class="math-block">\[ x_1' = x_1 \cos a - x_2 \sin a, \qquad x_2' = x_1 \sin a + x_2 \cos a \]</div>
+<pre><code class="language-python">def rope(x, positions, base=10000.0):            # x: (..., n, d)
+    d = x.shape[-1]
+    omega = 1.0 / base ** (torch.arange(0, d, 2) / d)   # one speed per pair
+    angle = positions[:, None] * omega                  # (n, d/2)
+    c, s = angle.cos(), angle.sin()
+    x1, x2 = x[..., 0::2], x[..., 1::2]
+    out = torch.empty_like(x)
+    out[..., 0::2] = x1 * c - x2 * s
+    out[..., 1::2] = x1 * s + x2 * c
+    return out
+
+q, k = rope(q, pos), rope(k, pos)                # in every layer, after the split into heads</code></pre>
+  <p>Three details matter in practice. RoPE is applied inside <em>every</em> attention layer, not once at the input. The <em>values</em> are not rotated, because position should influence where a token looks, not change the content it copies. And there are no parameters.</p>
+</section>
+
+<section id="compare">
+  <h2>The four methods side by side</h2>
+  <table>
+    <thead><tr><th>Method</th><th>Where it enters</th><th>What the score can see</th><th>Learned?</th><th>Longer than in training?</th></tr></thead>
+    <tbody>
+      <tr><td>Sinusoidal</td><td>added to embeddings, once</td><td>absolute position, mixed with content</td><td>no</td><td>runs, often poorly</td></tr>
+      <tr><td>Learned table</td><td>added to embeddings, once</td><td>absolute position, mixed with content</td><td>yes</td><td>no vector exists</td></tr>
+      <tr><td>ALiBi</td><td>subtracted from scores, every layer</td><td>distance, as a penalty</td><td>no</td><td>built with this in mind</td></tr>
+      <tr><td>RoPE</td><td>rotates queries and keys, every layer</td><td>signed offset, together with content</td><td>no</td><td>runs, degrades without extra work</td></tr>
+    </tbody>
+  </table>
+  <p>In the lesson notebook, one attention layer learns to copy the previous token. Without positions it reaches 35% accuracy and stays there. All four methods solve it, or nearly so, at the training length of 16. On sequences of 48, the two absolute methods fall to about 40%, while ALiBi and RoPE stay above 90%. That is a toy with one layer and an offset of one. On real text, RoPE models also lose accuracy well beyond their training length, and week 35 covers what is done about it.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Transformers read left to right, so they know the order.”</strong> All positions are computed at the same time. The causal mask limits what a token may see, and the tokens it does see arrive as an unordered set.</li>
+    <li><strong>“Adding a position vector destroys the word’s meaning.”</strong> It does mix the two in one vector, but the space has hundreds of dimensions and the model learns embeddings knowing that positions will be added. It can keep the two in largely separate directions.</li>
+    <li><strong>“Sinusoidal encodings work for any length, so the model does too.”</strong> The formula gives a vector for any position. The layers have only learned to use the ones they saw.</li>
+    <li><strong>“RoPE adds a position embedding.”</strong> Nothing is added anywhere. Queries and keys are rotated, their lengths do not change, and the embeddings contain no position information.</li>
+    <li><strong>“In RoPE, one pair of numbers encodes the offset.”</strong> A single pair repeats once it has turned a full circle, like a second hand. Many pairs at different speeds together make offsets distinguishable.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Each method builds in an assumption about language: that addresses matter, or distances, or that near beats far. Such a built-in preference is called an inductive bias. The good experiments here train on one length and test on another, because at the training length nearly every method looks fine. When you read a claim about a new position scheme, look first for that test.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The position method sets what happens when an input is longer than expected: a crash, slow decay, or quiet nonsense. Check a model’s trained length, not only the length its interface accepts, and test quality at the lengths you will really use. If you convert RoPE weights between libraries, check the pairing convention too, because a mismatch raises no error.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Self-attention is permutation equivariant: without extra information it sees a set of tokens, not a sequence.</li>
+    <li>Sinusoidal encoding gives each position the hands of a clock with many speeds; a shift by \(k\) is the same rotation everywhere.</li>
+    <li>Learned positions are a trainable table with one row per position and a hard maximum length.</li>
+    <li>ALiBi subtracts a penalty proportional to distance from the scores, with a fixed slope per head.</li>
+    <li>RoPE rotates queries and keys by an angle proportional to position, so each score depends only on content and on the offset.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Two of these need a small calculation. Do it on paper first.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function randn(r, rows, cols, k) { return VZ.range(rows).map(function () { return VZ.range(cols).map(function () { return r.normal() * k; }); }); }
+  function pe(p, d) { var v = []; for (var i = 0; i < d; i += 2) { var a = p / Math.pow(10000, i / d); v.push(Math.sin(a), Math.cos(a)); } return v; }
+
+  /* ---------------------------------------------------------------- figure 1: bag of words */
+  (function () {
+    var d = 8, r = VZ.rng(381), E = {}, WQ, WK, WV, SENT = [['dog', 'bites', 'man'], ['man', 'bites', 'dog']];
+    ['dog', 'bites', 'man'].forEach(function (w) { E[w] = VZ.range(d).map(function () { return r.normal(); }); });
+    WQ = randn(r, d, d, 0.7); WK = randn(r, d, d, 0.7); WV = randn(r, d, d, 0.45);
+    function run(toks, on) {
+      var X = toks.map(function (t, i) { return on ? VZ.add(E[t], pe(i, d)) : E[t]; });
+      var A = VZ.matmul(VZ.matmul(X, WQ), VZ.transpose(VZ.matmul(X, WK))).map(function (row) { return VZ.softmax(VZ.scale(row, 1 / Math.sqrt(d))); });
+      return VZ.matmul(A, VZ.matmul(X, WV));
+    }
+    var OUT = [false, true].map(function (on) { return SENT.map(function (t) { return run(t, on); }); }), shown = null;
+    VZ.stage('#v-bag', {
+      height: function (w) { return w < 620 ? 500 : 400; },
+      state: { on: false, w: 'dog' },
+      controls: [
+        { type: 'toggle', key: 'on', label: 'Add position information' },
+        { type: 'seg', key: 'w', label: 'Follow the word', options: ['dog', 'bites', 'man'] }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, Z = OUT[st.on ? 1 : 0], pick = [], secH = nar ? 176 : 138;
+        if (!shown) shown = Z.map(function (m) { return m.map(function (v) { return v.slice(); }); });
+        shown.forEach(function (m, a) { m.forEach(function (v, i) { v.forEach(function (_, c) { v[c] = VZ.follow(v[c], Z[a][i][c], s, 8); }); }); });
+        SENT.forEach(function (toks, a) {
+          var y0 = 14 + a * secH;
+          VZ.text(ctx, 'Sentence ' + (a + 1), 14, y0 + 8, { size: 12, color: C.dim });
+          toks.forEach(function (t, i) {
+            var hi = t === st.w, x, y, cell;
+            if (nar) { cell = 20; x = 92; y = y0 + 24 + i * 44; } else { cell = Math.min(26, (s.w - 60) / 3 / 8 - 3); x = 14 + i * (s.w - 14) / 3; y = y0 + 24; }
+            if (hi) pick.push(Z[a][i]);
+            if (nar) {
+              VZ.chips(ctx, [t], 14, y, { size: 13, h: 28, fill: hi ? C.blue : C.panel });
+              VZ.vec(ctx, shown[a][i], x, y + 4, { cell: cell, scale: 2.5, alpha: hi ? 1 : 0.35 });
+              VZ.text(ctx, st.on ? 'pos ' + i : '', s.w - 14, y + 14, { size: 11.5, mono: true, color: C.amber, align: 'right' });
+            } else {
+              var ch = VZ.chips(ctx, [t], x, y, { size: 14, fill: hi ? C.blue : C.panel });
+              if (st.on) VZ.text(ctx, '+ position ' + i, x + ch.width + 10, y + 16, { size: 12, mono: true, color: C.amber });
+              VZ.text(ctx, 'output', x, y + 48, { size: 11.5, color: C.dim });
+              VZ.vec(ctx, shown[a][i], x, y + 58, { cell: cell, scale: 2.5, alpha: hi ? 1 : 0.35 });
+            }
+          });
+        });
+        var yb = 14 + 2 * secH + (nar ? 0 : 4), diff = VZ.norm(VZ.sub(pick[0], pick[1])), same = diff < 0.0005;
+        VZ.line(ctx, 14, yb, s.w - 14, yb, { color: C.grid, width: 1 });
+        VZ.wrap(ctx, 'Output for “' + st.w + '” in sentence 1 against sentence 2', 14, yb + 14, s.w - 28, { size: 13, weight: 600 });
+        VZ.wrap(ctx, 'Distance between the two vectors: ' + VZ.fmt(diff, 3) + (same ? '. Identical: the layer cannot tell the sentences apart.' : '. Different: the next layer can tell the sentences apart.'), 14, yb + (nar && VZ.measure(ctx, 'Output for “' + st.w + '” in sentence 1 against sentence 2', { size: 13, weight: 600 }) > s.w - 28 ? 56 : 40), s.w - 28, { size: 13, color: same ? C.rose : C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: sinusoidal encoding */
+  (function () {
+    var N = 64, d = 32, M = VZ.range(N).map(function (p) { return pe(p, d); }), Sim = M.map(function (a) { return M.map(function (b) { return VZ.dot(a, b); }); });
+    var PAIRS = [0, 2, 4, 6, 9, 15], hit = null;
+    VZ.stage('#v-sin', {
+      height: function (w) { return w < 640 ? 690 : 440; },
+      state: { p: 20 },
+      controls: [{ type: 'slider', key: 'p', label: 'Position', min: 0, max: N - 1, step: 1, value: 20, fmt: function (v) { return String(Math.round(v)); } }],
+      onPointer: function (type, p, s, st) { if (type !== 'down' && !(type === 'move' && s.pointer.down)) return; if (hit && VZ.inRect(p, hit)) st.p = VZ.clamp(Math.floor((p.y - hit.y) / hit.h * N), 0, N - 1); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 640, dial = nar ? 104 : 116, H = nar ? { x: 34, y: 40, w: s.w - 48, h: 250 } : { x: 40, y: 40, w: s.w * 0.44, h: s.h - 40 - dial - 34 };
+        var p = Math.round(st.p), rh = H.h / N, cw = H.w / d;
+        hit = H;
+        VZ.text(ctx, nar ? 'Encoding: one row per position' : 'Encoding: position (rows) by dimension (columns)', H.x, 20, { size: 13, weight: 600 });
+        for (var i = 0; i < N; i++) for (var j = 0; j < d; j++) { ctx.fillStyle = VZ.div(M[i][j]); ctx.fillRect(H.x + j * cw, H.y + i * rh, cw + 0.4, rh + 0.4); }
+        VZ.rrect(ctx, H.x - 2, H.y + p * rh - 2, H.w + 4, rh + 4, 3, { stroke: C.amber, width: 2 });
+        [0, 16, 32, 48, 63].forEach(function (v) { VZ.text(ctx, String(v), H.x - 7, H.y + (v + 0.5) * rh, { size: 11, color: C.dim, align: 'right' }); });
+        VZ.text(ctx, 'fast pairs', H.x, H.y + H.h + 12, { size: 11.5, color: C.dim }); VZ.text(ctx, 'slow pairs', H.x + H.w, H.y + H.h + 12, { size: 11.5, color: C.dim, align: 'right' });
+        var B = nar ? { x: 2, y: 346, w: s.w - 6, h: 214 } : { x: H.x + H.w + 16, y: 32, w: s.w - H.x - H.w - 22, h: H.h + 40 };
+        var simT = 'Similarity of position ' + p + ' to every position';
+        VZ.text(ctx, simT, Math.min(B.x + (nar ? 34 : 46), s.w - 12 - VZ.measure(ctx, simT, { size: 13, weight: 600 })), B.y - (nar ? 10 : 12), { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, B, { xmin: 0, xmax: N - 1, ymin: 0, ymax: 17, xlabel: 'other position', ylabel: 'dot product' });
+        VZ.curve(ctx, P, VZ.range(N), Sim[p], { color: C.green }); VZ.line(ctx, P.X(p), P.y, P.X(p), P.y + P.h, { color: C.amber, dash: [4, 4] }); VZ.circle(ctx, P.X(p), P.Y(16), 5, { fill: C.amber });
+        var y0 = s.h - dial + (nar ? 16 : 26), n = PAIRS.length, sw = (s.w - 20) / n, R = Math.min(nar ? 19 : 24, sw / 2 - 5);
+        VZ.text(ctx, 'Hands of position ' + p + (s.w < 420 ? ' (below: tokens per full turn)' : ' (tokens per full turn below each dial)'), 14, y0 - 14, { size: nar ? 11.5 : 12.5, color: C.ink, weight: 600 });
+        PAIRS.forEach(function (pi, k) {
+          var x = 10 + sw * (k + 0.5), y = y0 + 6 + R, w = 1 / Math.pow(10000, 2 * pi / d), a = p * w, wl = 2 * Math.PI / w;
+          VZ.circle(ctx, x, y, R, { fill: C.panel, stroke: C.axis }); VZ.arrow(ctx, x, y, x + Math.sin(a) * (R - 3), y - Math.cos(a) * (R - 3), { color: C.amber, width: 2, head: 7 });
+          VZ.text(ctx, wl < 100 ? VZ.fmt(wl, wl < 10 ? 1 : 0) : String(Math.round(wl)), x, y + R + 13, { size: 11.5, mono: true, color: C.dim, align: 'center' });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: ALiBi */
+  (function () {
+    var T = ['the', 'dog', 'near', 'the', 'cat', 'barked'], CS = [0.4, 4, 0.3, 0.4, 2.6, 1.2], n = 6;
+    VZ.stage('#v-alibi', {
+      height: function (w) { return w < 640 ? 640 : 380; },
+      state: { m: 0.1 },
+      controls: [{ type: 'slider', key: 'm', label: 'Slope m', min: 0, max: 1.5, step: 0.05, value: 0.1, fmt: function (v) { return v.toFixed(2); } }],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 640, B = VZ.range(n).map(function (i) { return VZ.range(n).map(function (j) { return j <= i ? -st.m * (i - j) : 0; }); });
+        var H = nar ? { x: 8, y: 34, w: s.w - 16, h: 250 } : { x: 8, y: 40, w: Math.min(370, s.w * 0.43), h: 300 };
+        VZ.text(ctx, 'Added to the scores:  −m × distance', 14, 18, { size: 13, weight: 600 });
+        var m = VZ.heatmap(ctx, B, H, { scale: 'div', min: -7.5, max: 7.5, rowLabels: T, colLabels: T, labelW: 58, hiRow: n - 1, fmt: function (v) { return v === 0 ? '0' : VZ.fmt(v, Math.abs(v) < 9.95 ? 2 : 1); } });
+        for (var a = 0; a < n; a++) for (var b = a + 1; b < n; b++) { var c = m.rect(a, b); VZ.rrect(ctx, c.x + 1, c.y + 1, c.w - 2, c.h - 2, 5, { fill: '#0A0E18', stroke: C.grid }); }
+        var tot = CS.map(function (v, j) { return v - st.m * (n - 1 - j); }), w = VZ.softmax(tot), best = VZ.argmax(w);
+        var R = nar ? { x: 14, y: 312, w: s.w - 28 } : { x: H.x + H.w + 34, y: 18, w: s.w - H.x - H.w - 50 };
+        VZ.text(ctx, 'Where “barked” looks', R.x, R.y, { size: 13, weight: 600 });
+        var cx = [62, nar ? 122 : 136, nar ? 172 : 200].map(function (v) { return R.x + v; }), bx = cx[2] + 16, bw = R.x + R.w - bx - 42, rh = nar ? 38 : 42, y = R.y + 48;
+        ['content', 'penalty', 'sum'].forEach(function (t, k) { VZ.text(ctx, t, cx[k] + 14 - (k === 2 ? 14 : 0), R.y + 26, { size: 11.5, color: C.dim, align: 'right' }); });
+        VZ.text(ctx, 'weight', bx, R.y + 26, { size: 11.5, color: C.dim });
+        T.forEach(function (t, j) {
+          var yy = y + j * rh, dist = n - 1 - j;
+          VZ.text(ctx, t, R.x, yy, { size: 12.5, mono: true, color: j === best ? C.ink : C.dim, weight: j === best ? 700 : 500 });
+          VZ.text(ctx, VZ.fmt(CS[j], 1), cx[0] + 14, yy, { size: 12, mono: true, align: 'right', color: C.ink });
+          VZ.text(ctx, dist ? '−' + VZ.fmt(st.m * dist, 2) : '0', cx[1] + 14, yy, { size: 12, mono: true, align: 'right', color: C.rose });
+          VZ.text(ctx, VZ.fmt(tot[j], 1), cx[2], yy, { size: 12, mono: true, align: 'right', color: C.ink });
+          VZ.rrect(ctx, bx, yy - 9, bw, 18, 4, { fill: C.panel }); VZ.rrect(ctx, bx, yy - 9, Math.max(2, bw * w[j]), 18, 4, { fill: j === best ? C.amber : C.blue });
+          VZ.text(ctx, VZ.fmt(w[j], 2), bx + bw + 8, yy, { size: 11.5, mono: true, color: C.dim });
+        });
+        VZ.wrap(ctx, 'Most weight: “' + T[best] + '”, ' + (best === n - 1 ? 'the word itself.' : (n - 1 - best) + ' back.') + (best === 1 ? ' Meaning wins.' : ' Nearness wins over the best match.'), R.x, y + n * rh - 6, R.w, { size: 12.5, color: best === 1 ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: RoPE in 2-D */
+  (function () {
+    var al = 70 * Math.PI / 180, be = 20 * Math.PI / 180, Lq = 1.25, Lk = 1.0, th = 25 * Math.PI / 180, cur = null;
+    function score(off) { return Lq * Lk * Math.cos(al - be + off * th); }
+    VZ.stage('#v-rope', {
+      height: function (w) { return w < 640 ? 640 : 420; },
+      state: { step: 0, m: 3, n: 1 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Before any rotation: a query and a key as arrows. Their dot product depends on the two lengths and the angle between them.',
+          'The query stands at position m, so turn it by m × 25°. Its length does not change.',
+          'The key stands at position n, so turn it by n × 25°. Each vector was turned using only its own position.',
+          'The angle between them has changed by (m − n) × 25°. The score is therefore a function of the offset alone: the curve. Now move the positions.'] },
+        { type: 'slider', key: 'm', label: 'Query position m', min: 0, max: 14, step: 1, value: 3, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 'n', label: 'Key position n', min: 0, max: 14, step: 1, value: 1, fmt: function (v) { return String(v); } },
+        { type: 'button', label: 'Move both one step', primary: true, onClick: function (st, stage) { if (st.m < 14 && st.n < 14) { st.m += 1; st.n += 1; } else { var k = Math.min(st.m, st.n); st.m -= k; st.n -= k; } if (st.step < 3) stage.goStep(3); } }
+      ],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 640, D = nar ? { x: 0, y: 0, w: s.w, h: 340 } : { x: 0, y: 0, w: s.w * 0.48, h: s.h }, cx = D.w / 2, cy = nar ? 178 : D.h / 2 + 8, U = Math.min(D.w, D.h - 40) / 2 / 1.5;
+        var tq = al + (st.step >= 1 ? st.m * th : 0), tk = be + (st.step >= 2 ? st.n * th : 0);
+        if (!cur) cur = [tq, tk]; cur[0] = VZ.follow(cur[0], tq, s, 7); cur[1] = VZ.follow(cur[1], tk, s, 7);
+        VZ.circle(ctx, cx, cy, U * Lq, { stroke: C.grid }); VZ.circle(ctx, cx, cy, U * Lk, { stroke: C.grid });
+        VZ.line(ctx, cx - U * 1.4, cy, cx + U * 1.4, cy, { color: C.grid, width: 1 }); VZ.line(ctx, cx, cy - U * 1.4, cx, cy + U * 1.4, { color: C.grid, width: 1 });
+        function arrow(a, L, col, dash, name) { var x = cx + Math.cos(a) * U * L, y = cy - Math.sin(a) * U * L; VZ.arrow(ctx, cx, cy, x, y, { color: col, width: dash ? 1.5 : 3, dash: dash ? [5, 5] : null, alpha: dash ? 0.6 : 1, head: dash ? 7 : 11 }); if (name) VZ.text(ctx, name, cx + Math.cos(a) * (U * L + 15), cy - Math.sin(a) * (U * L + 15), { size: 14, weight: 700, color: col, align: 'center' }); }
+        if (st.step >= 1) arrow(al, Lq, C.blue, true); if (st.step >= 2) arrow(be, Lk, C.amber, true);
+        arrow(cur[0], Lq, C.blue, false, 'q'); arrow(cur[1], Lk, C.amber, false, 'k');
+        /* arc for the angle between the two solid arrows, drawn the short way round */
+        var diff = Math.atan2(Math.sin(cur[0] - cur[1]), Math.cos(cur[0] - cur[1])), pts = VZ.range(25).map(function (i) { var a = cur[1] + diff * i / 24; return [cx + Math.cos(a) * U * 0.36, cy - Math.sin(a) * U * 0.36]; });
+        VZ.poly(ctx, pts, { close: false, stroke: C.green, width: 2.5 });
+        VZ.text(ctx, 'angle between: ' + Math.round(Math.abs(diff) * 180 / Math.PI) + '°', 14, 18, { size: 12.5, color: C.green, weight: 600 });
+        VZ.text(ctx, 'q turned ' + (st.step >= 1 ? st.m + ' × 25°' : '0°') + ',  k turned ' + (st.step >= 2 ? st.n + ' × 25°' : '0°'), 14, 36, { size: 12, color: C.dim });
+        var off = (st.step >= 1 ? st.m : 0) - (st.step >= 2 ? st.n : 0), sc = Lq * Lk * Math.cos(tq - tk);
+        var B = nar ? { x: 2, y: 372, w: s.w - 6, h: 216 } : { x: s.w * 0.48 + 6, y: 46, w: s.w * 0.52 - 12, h: s.h - 110 };
+        VZ.text(ctx, 'Score for every offset  m − n', B.x + 46, B.y - 12, { size: 13, weight: 600 });
+        var show = st.step >= 3, P = VZ.plot(ctx, B, { xmin: -14, xmax: 14, ymin: -1.5, ymax: 1.5, xlabel: 'offset  m − n', ylabel: 'score  q′ · k′' });
+        if (show) { VZ.fn(ctx, P, score, { color: C.green, alpha: 0.5, width: 1.5, n: 300 }); VZ.dots(ctx, P, VZ.range(29).map(function (i) { return i - 14; }), VZ.range(29).map(function (i) { return score(i - 14); }), { color: C.green, r: 2.5 }); VZ.line(ctx, P.X(off), P.Y(0), P.X(off), P.Y(sc), { color: C.amber, width: 2 }); VZ.circle(ctx, P.X(off), P.Y(sc), 7, { fill: C.amber }); }
+        else VZ.text(ctx, 'appears at step 4', P.x + P.w / 2, P.Y(0.5), { size: 12.5, color: C.faint, align: 'center' });
+        var yb = nar ? 606 : s.h - 40, msg = st.step === 0 ? 'q · k = ' + VZ.fmt(sc, 3) + '   (no positions yet)' : show ? 'offset ' + (off > 0 ? '+' : off < 0 ? '−' : '') + Math.abs(off) + '   →   score ' + VZ.fmt(sc, 3) : 'q · k is now ' + VZ.fmt(sc, 3);
+        VZ.text(ctx, msg, nar ? 14 : B.x + 46, yb + (nar ? 8 : 10), { size: !nar && s.w < 700 ? 13 : 14, mono: true, weight: 600, color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A self-attention layer without position information and without a mask reads “cats chase mice” and then “mice chase cats”. What happens to the output vector for “chase”?',
+      options: ['It differs, because “chase” has different neighbors', 'It is the same in both cases', 'It differs only if there are several heads', 'It becomes the average of the other two words'],
+      answer: 1, why: 'Its query is the same, the set of keys and values is the same, and a sum does not care about the order of its terms. More heads do not help, since each one has the same blindness. See “Dog bites man, man bites dog”.' },
+    { q: 'What is the sinusoidal encoding of position 0 for \\(d = 4\\)?',
+      options: ['[0, 0, 0, 0]', '[1, 0, 1, 0]', '[1, 1, 1, 1]', '[0, 1, 0, 1]'],
+      answer: 3, why: 'Each pair is \\((\\sin 0, \\cos 0) = (0, 1)\\) whatever its speed: all the hands of the clock point the same way at position 0. See “Sinusoidal encoding”.' },
+    { q: 'With RoPE, a query at position 12 and a key at position 9 get the score 1.7. The same query vector now stands at 112 and the same key vector at 109. What is the score?',
+      options: ['1.7', 'Larger, because the angles are larger', 'Smaller, because the tokens are far into the text', 'It cannot be determined without the vectors'],
+      answer: 0, why: 'The offset is 3 in both cases and the vectors are the same, so the angle between the rotated vectors is the same in every pair of coordinates. See “Deriving it in two dimensions”.' },
+    { q: 'ALiBi with slope \\(m = 0.5\\): two tokens have equal content scores, one at distance 2 and one at distance 6. How do their attention weights compare?',
+      options: ['They are equal, because the content scores are equal', 'The nearer one gets 4 times the weight', 'The nearer one gets \\(e^{2} \\approx 7.4\\) times the weight', 'The farther one gets no weight'],
+      answer: 2, why: 'The penalties are 1 and 3, so the scores differ by 2, and after the softmax the ratio of weights is \\(e^{2}\\). See “Relative position and ALiBi”.' },
+    { q: 'A model with a learned position table of 2,048 rows receives a 3,000-token input. What happens?',
+      options: ['It works, with slightly lower quality', 'It wraps around and reuses row 0', 'There is no vector for positions 2,048 and up, so the input must be cut or the model changed', 'It ignores positions beyond the table'],
+      answer: 2, why: 'A learned table holds one row per position it was built for and nothing beyond. A formula-based method would at least produce a vector, though that alone does not guarantee good behavior. See “Learned positions”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

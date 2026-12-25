@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 39 · Tools and agents · Token by Token</title>
+<meta name="description" content="Let a model act through tools: the tool-call protocol, the agent loop, planning, memory, the Model Context Protocol, and the arithmetic of reliability over many steps.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w39">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Tools and agents</h1>
+  <p class="lede">A language model can only write text. Give its text a program that listens, and it can look things up, calculate and change the world outside the chat. This week you build that program, watch the loop turn, and work out why ten steps that each succeed 95 times in 100 fail so often as a chain.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 36 you made a model answer in a fixed structure that code can read. In week 38 a program fetched passages and put them in the prompt, always in the same order: search, then answer. This week the model gets a say in what happens next. It can ask for a search, read the result, and decide to ask for something else.</p>
+  <p>We stay with Brightwater Ferries. A customer writes: “What do tickets cost for 4 adults and 2 bicycles?” The prices are in a table that the model has never seen, and the total needs arithmetic, which models get wrong more often than you would like.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Trace a tool call from the model’s text to the program and back, and say who does what.</li>
+    <li>Write a tool description and a schema that a model can follow, and return errors that it can act on.</li>
+    <li>Build the agent loop with a step limit, error handling and a log.</li>
+    <li>Choose between a fixed workflow and an agent, and defend the choice.</li>
+    <li>Calculate the success rate of a chain of steps, and what checking and retrying are worth.</li>
+    <li>Apply two safety rules: least privilege, and confirmation before anything irreversible.</li>
+  </ul>
+</section>
+
+<section id="calls">
+  <h2>A tool call is a message, not an action</h2>
+  <p>A <span class="term">tool</span> is a function in your program that the model is allowed to request: search the handbook, read a price, add numbers, send an email. The key fact is that <strong>the model never runs anything</strong>. It writes a request, and your program decides what to do with it. The program around the model is called the <span class="term">harness</span>.</p>
+  <p>One exchange has four parts:</p>
+  <ol>
+    <li>The harness sends the conversation, together with a list of tools: name, description, and the arguments that each one takes.</li>
+    <li>The model replies with a <span class="term">tool call</span>, a small structured object with a tool name and arguments.</li>
+    <li>The harness checks the call, runs the function, and appends the result to the conversation as a new message.</li>
+    <li>The model is called again with the longer conversation. It answers, or it asks for another tool.</li>
+  </ol>
+<pre><code class="language-text">user       What does one bicycle ticket cost?
+assistant  {"name": "get_price", "arguments": {"ticket": "bicycle"}}
+tool       {"price": 3, "currency": "crowns"}
+assistant  A bicycle ticket costs 3 crowns.</code></pre>
+  <p>How does a model learn to do this? Tool calls are text in a special format, so a model learns them as it learns any other text: from examples during post-training (weeks 29 to 31). To the model, the tool result is more context to read. It has no other channel to the world.</p>
+  <h3>Descriptions and schemas are prompts</h3>
+  <p>The model chooses a tool by reading its description. Everything you know about prompting applies. Compare:</p>
+<pre><code class="language-python">{"name": "lookup", "description": "Looks up data."}                    # which data? when?
+
+{"name": "get_price",
+ "description": "Return the price in crowns of ONE ticket. Use it before any calculation "
+                "with prices. For opening times, use get_timetable instead.",
+ "parameters": {
+   "type": "object",
+   "properties": {"ticket": {"type": "string", "enum": ["adult", "child", "bicycle", "dog"]}},
+   "required": ["ticket"]}}</code></pre>
+  <p>The second says what comes back, in what unit, when to use it and when not to. The part under <code>parameters</code> is a <span class="term">schema</span>: a description of the allowed arguments, their types and their values. The list after <code>enum</code> leaves no room for “bike” or “adults”.</p>
+  <h3>Check every call, and explain every refusal</h3>
+  <p>Even with a schema a model can produce a wrong name, a missing argument, or a number where text belongs. Never pass arguments to a function unchecked. When a check fails, do not crash: return the error <em>to the model</em> as the tool result. A message such as “adults must be a whole number from 1 to 8, got 12” is an instruction that it can follow on its next turn. “Error 400” is not.</p>
+
+  <figure class="viz" id="v-check">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Tool-call validation sandbox.</strong> The board shows the schema of a booking tool. Edit the call in the text box, or load one of the prepared mistakes. Each argument is checked by code running in this page, and the message at the bottom is what the harness would send back to the model.</figcaption>
+  </figure>
+
+  <p>Load the valid call and change <code>2</code> to <code>"2"</code>. The quotes turn a number into text, and the check catches it. Then delete a brace. Think about which of these messages would let you repair the call if you could see nothing else, because that is the model’s position.</p>
+</section>
+
+<section id="loop">
+  <h2>The agent loop</h2>
+  <p>Put the exchange inside a loop and you have an <span class="term">agent</span>: a system in which a model repeatedly observes, decides and acts, and in which <strong>the model determines the next step</strong>. Here is all of it:</p>
+<pre><code class="language-python">def run_agent(task, tools, model, max_steps=10):
+    messages = [{"role": "user", "content": task}]
+    for step in range(max_steps):
+        reply = model(messages, tools)              # decide
+        messages.append(reply)
+        if reply.get("tool_call") is None:
+            return reply["content"], messages       # no tool wanted: this is the answer
+        result = execute(reply["tool_call"], tools) # act: validate, run, catch errors
+        messages.append({"role": "tool", "content": result})   # observe
+    return "Stopped: step limit reached.", messages</code></pre>
+  <p>Step through it for the ferry question. The message list is the only state there is, so everything the model knows about the task is on the board.</p>
+
+  <figure class="viz" id="v-loop">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The loop, one message at a time.</strong> The two tools, a price table and a calculator, really run in this page. The model’s decisions come from a small set of rules written for this figure, not from a language model. Choose the task with a kayak to see what happens when a tool returns an error.</figcaption>
+  </figure>
+
+  <p>Two things to notice. First, in the kayak task the error is not the end. It is an observation like any other, and it lists the valid tickets, so the model can carry on with what it has and report what is missing. Second, look at the counter: the whole list is sent to the model again at every turn. Message 1 is read four times in this short task. Long tasks therefore get slower and more expensive with every step, which is why reusing the KV cache from week 34 between turns (called prompt caching) matters so much here.</p>
+  <h3>Thinking between actions</h3>
+  <p>Models do better when they write a short line of reasoning before each action: “I have the adult price; I still need the bicycle price.” The pattern of interleaving reasoning with actions was described by Yao and colleagues in 2022 under the name <span class="term">ReAct</span>. The reasoning keeps track of the goal, and each observation corrects the reasoning with a fact from outside. Step-by-step reasoning alone (week 36) can build confidently on a wrong number. With a tool, the number is looked up.</p>
+  <h3>Always set limits</h3>
+  <p>A loop controlled by a model may not end. It can repeat a failing call or wander off. A harness needs a maximum number of steps, a budget of tokens or money, a time limit on each tool, and a rule for the same call made twice with the same arguments.</p>
+</section>
+
+<section id="planning">
+  <h2>Planning and memory</h2>
+  <h3>Planning</h3>
+  <p>For a task with several parts, ask for the plan first. <span class="term">Decomposition</span> means splitting a task into smaller ones that can be done and checked separately. In a <strong>planner and executor</strong> design, one model call writes the list of steps, and then each step is carried out with a short context of its own. You gain a plan that a person can read before anything happens, and executors that are not distracted by each other. You pay with stiffness: the plan was written before the first result was seen. So let the planner look again when a step fails or returns something unexpected.</p>
+  <h3>Memory</h3>
+  <p>The model’s weights do not change while it works. Whatever it should remember has to be in the messages, and the context window is finite. Three kinds of memory are common:</p>
+  <ul>
+    <li><strong><span class="term">Scratchpad</span>.</strong> Notes that the model keeps in the conversation or in a file: the plan, what is done, what is still open.</li>
+    <li><strong><span class="term">Summaries</span>.</strong> When the conversation grows past a limit, older messages are replaced by a shorter text. Whatever the summary leaves out is gone, so tell the summarizer what must survive: numbers, names, decisions, open tasks.</li>
+    <li><strong>Retrieval.</strong> Past notes are stored outside and searched when needed. This is week 38 with your own history as the document collection.</li>
+  </ul>
+  <p>A useful habit is to keep large results out of the messages. If a tool returns 5,000 rows, save them to a file and give the model the file name, the number of rows and the first three.</p>
+</section>
+
+<section id="mcp">
+  <h2>The Model Context Protocol</h2>
+  <p>Suppose you have 4 applications that use models and 6 systems they should reach: calendar, tickets, files and so on. If every application needs its own connector to every system, that is \(4 \times 6 = 24\) connectors. If all of them agree on one way to talk, each application implements it once and each system implements it once: \(4 + 6 = 10\).</p>
+  <p>The <span class="term">Model Context Protocol</span> (MCP) is such an agreement, an open standard published by Anthropic in 2024. It has three roles:</p>
+  <ul>
+    <li>the <strong>host</strong> is the application that the person uses, for example an editor or a chat program;</li>
+    <li>a <strong>client</strong> lives inside the host and holds the connection to one server;</li>
+    <li>a <strong>server</strong> is a program that offers something, on the same machine or across a network.</li>
+  </ul>
+  <p>A server can offer <strong>tools</strong> (functions to call), <strong>resources</strong> (data to read, such as files) and <strong>prompts</strong> (ready-made templates). When it connects, the client asks the server what it has. The server replies with names, descriptions and schemas, the same three things you wrote by hand above. The host passes them to the model. From then on a call travels from the model to the host, through the client, to the server, and the result travels back.</p>
+  <p>Note what the protocol does <em>not</em> do. The model does not speak it: the host translates. And it does not make a server trustworthy. A server’s tool descriptions go into your prompt, and its tools run with whatever access you give them, so install one with the care you would take with any other program.</p>
+</section>
+
+<section id="workflows">
+  <h2>Workflow or agent?</h2>
+  <p>A <span class="term">workflow</span> also uses models and tools, but <strong>your code</strong> fixes the order of the steps. The RAG system of last week is one. An agent chooses its order while it runs. In the figure both handle the same customer message.</p>
+
+  <figure class="viz" id="v-flow">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Two control flows for one task.</strong> On top, a workflow: four fixed steps. Below, an agent that returns to the model after every tool. The dot is the control of the program. Switch to the message that contains two requests. The paths are scripted to show the difference in structure; the counters count the model calls as they happen.</figcaption>
+  </figure>
+
+  <p>For the simple message the workflow is the better design: fewer model calls, the same path every time, and easy to test. For the double message the workflow never looks for the bag, because nobody drew that box. The agent finds the second request and spends one more turn on it.</p>
+  <p>So the choice depends on whether you can write the steps down in advance. Climb this ladder only as far as the task forces you to:</p>
+  <ol>
+    <li><strong>One model call</strong> with a good prompt.</li>
+    <li><strong>A chain</strong>: the output of one call is checked and passed to the next.</li>
+    <li><strong>Routing</strong>: a first call sorts the request and sends it down one of a few fixed paths.</li>
+    <li><strong>Parallel calls</strong>, or one call that writes and another that criticizes.</li>
+    <li><strong>An agent</strong>, when the number and kind of steps cannot be known beforehand and the result can be checked, for example by running tests.</li>
+  </ol>
+  <p>Every rung adds cost, delay and ways to fail. The simplest structure that solves the task is the right one.</p>
+</section>
+
+<section id="reliability">
+  <h2>Reliability over many steps</h2>
+  <p>Suppose each step of a task succeeds with probability \(p\), every step must succeed, and the steps are independent. Then all \(n\) succeed with probability</p>
+  <div class="math-block">\[ P(\text{task}) = p \times p \times \cdots \times p = p^{\,n} \]</div>
+  <p>With \(p=0.95\) and \(n=10\) that is \(0.95^{10}\approx 0.60\). With 20 steps it is about 0.36. A step that looks excellent on its own yields a task that fails most of the time. Turn the question around: to finish 20 steps 9 times out of 10, each step needs \(p=0.9^{1/20}\approx 0.995\).</p>
+  <p>There are two ways out. Make the chain shorter, or notice failures and repair them. Say that a check detects a failed step with probability \(d\), and that a detected failure may be retried up to \(r\) times. A step now succeeds if the first try works, or if it fails, is noticed, and the second try works, and so on:</p>
+  <div class="math-block">\[ p' = p\left(1 + q + q^2 + \cdots + q^{\,r}\right), \qquad q = (1-p)\,d \]</div>
+  <p>With \(p=0.95\), a perfect check (\(d=1\)) and one retry: \(q=0.05\) and \(p'=0.95\times 1.05=0.9975\). Over 20 steps, \(0.9975^{20}\approx 0.95\). One checked retry turned 0.36 into 0.95.</p>
+
+  <figure class="viz" id="v-rel">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Reliability calculator.</strong> The rose curve is the chance that every step succeeds without checks. The green curve adds a check and retries. The amber line marks your number of steps. Set the success rate per step, the number of steps, how many retries are allowed and how often the check notices a failure.</figcaption>
+  </figure>
+
+  <p>Set retries to 3, then lower the detection rate to 0. The green curve falls back onto the rose one: <strong>a retry is worth nothing if you do not know that you failed.</strong> That is why agents have done well at programming, where tests report failure, and why vague tasks are hard. Good checks are often plain code: does the file exist, do the numbers add up, does the program compile? Asking the same model “are you sure?” is a weak check, because it tends to repeat its own mistake.</p>
+  <h3>Checkpoints</h3>
+  <p>A <span class="term">checkpoint</span> is a saved state that you can return to. Without one, a failure means starting over. Take \(p=0.95\) and \(n=20\), and suppose that a failure is noticed only at the end. You need \(1/0.95^{20}\approx 2.8\) full runs on average, or about 56 steps. If each step is checked and saved, you repeat only the step that failed: \(20/0.95\approx 21\) steps.</p>
+  <p>The formula is a simplification. Real errors are not independent. One wrong belief early on can spoil every later step, and a retry with the same input may fail in the same way. Use the arithmetic to compare designs, and measure real tasks to find real rates.</p>
+</section>
+
+<section id="safety">
+  <h2>First safety rules</h2>
+  <p>A chat model that makes a mistake writes a wrong sentence. An agent that makes a mistake deletes a file. And it reads text from strangers: emails, web pages, documents. Any of them can carry a prompt injection (week 38). Assume that sooner or later the model will ask for something harmful, and build the harness so that asking is not enough.</p>
+  <ul>
+    <li><strong><span class="term">Least privilege</span>.</strong> Give each agent only the tools and the access that this task needs. An agent that answers questions about bookings needs to read bookings, not to delete them. Put the limit in the harness and in the account permissions. A sentence in the prompt is a request, not a lock.</li>
+    <li><strong>Confirm before the irreversible.</strong> Sort tools into those that read, those that change something you can undo, and those that you cannot undo: sending, paying, deleting. The last group waits for a person, who sees the exact action and its arguments.</li>
+    <li><strong>Log everything.</strong> Keep the full trace: each call, its arguments, its result. You need it to debug, and to answer the question “what did it do?”.</li>
+    <li><strong>Run code in a sandbox</strong>, an isolated environment without your files, keys or network access.</li>
+  </ul>
+  <div class="callout warn"><span class="callout-title">A dangerous combination</span>
+  <p>Be most careful when one agent can read private data, reads text written by outsiders, and can send messages out. Hidden instructions in the outside text can then use the agent to carry your data away. Remove any one of the three abilities and that route closes.</p></div>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The model runs the tool.”</strong> It writes a request. Your harness runs the function, or refuses to. That is where all control lies.</li>
+    <li><strong>“An agent is a different kind of model.”</strong> It is the same kind of model inside a loop. The harness, the tools and the messages make it an agent.</li>
+    <li><strong>“More tools make a better agent.”</strong> Each tool takes up prompt space and adds a way to choose wrongly. A few tools with clear, separate purposes work better than forty that overlap.</li>
+    <li><strong>“95 percent per step is good enough.”</strong> For one step, perhaps. For 20 unchecked steps it means about 36 percent.</li>
+    <li><strong>“MCP is an agent framework.”</strong> It is a protocol for offering tools and data. It says nothing about planning, loops or which model you use.</li>
+    <li><strong>“I told it in the prompt never to delete anything.”</strong> Prompts shift probabilities. If deletion must not happen, do not provide a tool that deletes.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Agents turn a language model into a policy acting in an environment, which connects this week to the reinforcement learning of week 31. Open problems include assigning credit when a run of 50 steps fails at the end, building environments whose success can be checked automatically, and measuring agents fairly when results vary between runs. Report success over several runs per task, with the harness described in full: changing the harness can change the score as much as changing the model.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Start with a workflow, log real failures, and add freedom only where the log shows that fixed steps cannot cope. Budget per task, not per call, because an agent may make 3 calls or 30. Most of the improvement comes from dull work on tools: clearer names, shorter results, better error messages. Read traces every week. They show what no dashboard will.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A tool call is structured text; the harness validates it, runs the function and appends the result to the conversation.</li>
+    <li>Tool descriptions, schemas and error messages are prompts, so write them for a reader who sees nothing else.</li>
+    <li>An agent is a loop in which the model picks the next step; a workflow is a sequence that your code has fixed.</li>
+    <li>Everything an agent remembers is in its messages, its summaries or a store that it can search.</li>
+    <li>Unchecked steps multiply to \(p^n\); checks that notice failure, with retries and checkpoints, win most of it back.</li>
+    <li>Limit what the harness allows, and ask a person before anything that cannot be undone.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: validating a call */
+  (function () {
+    var SCHEMA = [
+      { k: 'route', d: 'text: "north" or "south"', req: true, t: 'one of "north", "south"', ok: function (v) { return v === 'north' || v === 'south'; } },
+      { k: 'date', d: 'text: YYYY-MM-DD', req: true, t: 'text in the form YYYY-MM-DD', ok: function (v) { return typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v); } },
+      { k: 'adults', d: 'whole number, 1 to 8', req: true, t: 'a whole number from 1 to 8', ok: function (v) { return typeof v === 'number' && Math.floor(v) === v && v >= 1 && v <= 8; } },
+      { k: 'bicycle', d: 'true or false', req: false, t: 'true or false', ok: function (v) { return typeof v === 'boolean'; } }
+    ];
+    var PRE = {
+      ok: '{"name":"book_seat","arguments":{"route":"north","date":"2031-05-04","adults":2}}',
+      miss: '{"name":"book_seat","arguments":{"route":"north","adults":2}}',
+      type: '{"name":"book_seat","arguments":{"route":"north","date":"4 May","adults":"2"}}',
+      range: '{"name":"book_seat","arguments":{"route":"east","date":"2031-05-04","adults":12}}',
+      extra: '{"name":"book_seat","arguments":{"route":"south","date":"2031-05-04","adults":1,"vip":true}}',
+      tool: '{"name":"book_ticket","arguments":{"route":"north"}}',
+      json: '{"name":"book_seat","arguments":{"route":"north","adults":2}'
+    };
+    function check(txt) {
+      var r = { rows: [], msg: '', good: false }, call;
+      try { call = JSON.parse(txt); } catch (e) { r.msg = 'Error: the call is not valid JSON. Send one object with "name" and "arguments", and check quotes and braces.'; return r; }
+      if (!call || typeof call !== 'object' || Array.isArray(call)) { r.msg = 'Error: expected an object with "name" and "arguments".'; return r; }
+      if (call.name !== 'book_seat') { r.msg = 'Error: there is no tool named ' + JSON.stringify(call.name === undefined ? null : call.name) + '. Available tools: book_seat.'; return r; }
+      var a = call.arguments; if (!a || typeof a !== 'object' || Array.isArray(a)) { r.msg = 'Error: "arguments" must be an object.'; return r; }
+      var errs = [];
+      SCHEMA.forEach(function (p) {
+        var here = Object.prototype.hasOwnProperty.call(a, p.k), row = { val: here ? JSON.stringify(a[p.k]) : 'not given', s: 'ok' };
+        if (!here) { row.s = p.req ? 'missing' : 'optional'; if (p.req) errs.push(p.k + ' is required (' + p.t + ')'); }
+        else if (!p.ok(a[p.k])) { row.s = 'invalid'; errs.push(p.k + ' must be ' + p.t + ', got ' + JSON.stringify(a[p.k])); }
+        r.rows.push(row);
+      });
+      Object.keys(a).forEach(function (k) { if (!SCHEMA.some(function (p) { return p.k === k; })) errs.push('unknown argument "' + k + '"'); });
+      r.good = !errs.length;
+      r.msg = r.good ? 'All checks passed. The harness now runs book_seat and returns its result.' : 'Error: ' + errs.join('; ') + '. Correct the call and try again.';
+      return r;
+    }
+    var R = null;
+    VZ.stage('#v-check', {
+      height: function (w) { return w < 620 ? 500 : 340; },
+      state: { pre: 'ok', call: PRE.ok },
+      controls: [
+        { type: 'text', key: 'call', label: 'Tool call', value: PRE.ok, maxLength: 140 },
+        { type: 'select', key: 'pre', label: 'Load', options: [['ok', 'Valid call'], ['miss', 'Missing argument'], ['type', 'Wrong types'], ['range', 'Values not allowed'], ['extra', 'Unknown argument'], ['tool', 'Unknown tool'], ['json', 'Broken JSON']] }
+      ],
+      init: function (st) { R = check(st.call); },
+      onChange: function (k, v, st) { if (k === 'pre') st.call = PRE[v]; R = check(st.call); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, M = 14, y = 20;
+        VZ.text(ctx, 'Tool: book_seat', M, y, { size: 14, weight: 700, color: C.amber, mono: true });
+        VZ.text(ctx, 'argument, rule and value received', M, y + 22, { size: 12, color: C.dim });
+        y += 40; var rh = narrow ? 66 : 46;
+        SCHEMA.forEach(function (p, i) {
+          var row = R.rows[i], state = row ? row.s : 'not checked', col = state === 'ok' ? C.green : state === 'invalid' || state === 'missing' ? C.rose : C.faint, yy = y + i * rh;
+          VZ.rrect(ctx, M, yy, s.w - 2 * M, rh - 6, 7, { fill: C.panel, stroke: col });
+          VZ.text(ctx, p.k, M + 12, yy + 17 + (narrow ? 0 : 3), { size: 13, weight: 700, mono: true });
+          VZ.text(ctx, p.d + (p.req ? '' : ', optional'), narrow ? M + 12 : M + 96, narrow ? yy + 41 : yy + 20, { size: 12, color: C.dim });
+          var val = row ? row.val : '', lim = narrow ? 13 : 24; if (val.length > lim) val = val.slice(0, lim - 1) + '…';
+          VZ.text(ctx, val, narrow ? s.w - M - 12 : s.w * 0.62, narrow ? yy + 41 : yy + 20, { size: 12.5, mono: true, color: C.blue, align: narrow ? 'right' : 'center' });
+          VZ.text(ctx, state, s.w - M - 12, yy + 17 + (narrow ? 0 : 3), { size: 12, weight: 600, color: col, align: 'right' });
+        });
+        y += 4 * rh + 18;
+        VZ.text(ctx, R.good ? 'Decision' : 'Message returned to the model', M, y, { size: 13, weight: 600, color: R.good ? C.green : C.rose });
+        ctx.save(); ctx.beginPath(); ctx.rect(0, y, s.w, s.h - y - 4); ctx.clip();
+        VZ.wrap(ctx, R.msg, M, y + 16, s.w - 2 * M, { size: 12.5, color: C.ink }); ctx.restore();
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: the agent loop */
+  (function () {
+    var PRICES = { adult: 12, child: 6, bicycle: 3, dog: 0 };
+    function getPrice(a) { return Object.prototype.hasOwnProperty.call(PRICES, a.ticket) ? { price: PRICES[a.ticket] } : { error: 'no ticket "' + a.ticket + '". Valid: ' + Object.keys(PRICES).join(', ') }; }
+    /* a real little calculator: numbers, + - * / and brackets, by recursive descent */
+    function calc(a) {
+      var t = a.expression.match(/\d+\.?\d*|[-+*\/()]/g) || [], i = 0;
+      function atom() { if (t[i] === '(') { i++; var v = expr(); i++; return v; } return parseFloat(t[i++]); }
+      function term() { var v = atom(); while (t[i] === '*' || t[i] === '/') { var o = t[i++], b = atom(); v = o === '*' ? v * b : v / b; } return v; }
+      function expr() { var v = term(); while (t[i] === '+' || t[i] === '-') { var o = t[i++], b = term(); v = o === '+' ? v + b : v - b; } return v; }
+      return { result: expr() };
+    }
+    var TOOLS = { get_price: getPrice, calculator: calc };
+    var TASKS = { a: [['adult', 4], ['bicycle', 2]], b: [['child', 3], ['dog', 1]], c: [['adult', 3], ['kayak', 1]] };
+    function plural(it) { return it[1] + ' ' + (it[1] === 1 ? it[0] : it[0] === 'child' ? 'children' : it[0] + 's'); }
+    /* the stand-in for a model: looks at the results so far and returns the next message */
+    function policy(items, msgs) {
+      var got = {}, missing = [], total = null;
+      msgs.forEach(function (m, i) { if (m.role !== 'tool') return; var c = msgs[i - 1].call; if (c.name === 'get_price') { if (m.out.error) missing.push(c.arguments.ticket); else got[c.arguments.ticket] = m.out.price; } else total = m.out.result; });
+      for (var i = 0; i < items.length; i++) if (got[items[i][0]] == null && missing.indexOf(items[i][0]) < 0) return { role: 'assistant', think: 'I need the price of one ' + items[i][0] + ' ticket.', call: { name: 'get_price', arguments: { ticket: items[i][0] } } };
+      if (total == null) return { role: 'assistant', think: missing.length ? 'There is no ' + missing[0] + ' ticket. I will total the rest and say so.' : 'I have both prices. Now the total.', call: { name: 'calculator', arguments: { expression: items.filter(function (x) { return got[x[0]] != null; }).map(function (x) { return x[1] + '*' + got[x[0]]; }).join(' + ') } } };
+      return { role: 'assistant', text: missing.length ? 'The other tickets cost ' + total + ' crowns. I found no price for a ' + missing[0] + ', so please ask at the ticket office.' : 'The tickets cost ' + total + ' crowns in total.' };
+    }
+    var msgs = [];
+    function run(key) {
+      var items = TASKS[key]; msgs = [{ role: 'user', text: 'What do tickets cost for ' + items.map(plural).join(' and ') + '?' }];
+      for (var g = 0; g < 10; g++) {
+        var m = policy(items, msgs); msgs.push(m); if (!m.call) break;
+        msgs.push({ role: 'tool', out: TOOLS[m.call.name](m.call.arguments) });
+      }
+    }
+    var ROLE = { user: C.blue, assistant: C.amber, tool: C.green };
+    VZ.stage('#v-loop', {
+      height: function (w) { return w < 620 ? 620 : 530; },
+      state: { step: 0, task: 'a' },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'The user’s message starts the list. The harness sends it to the model together with the descriptions of the two tools.',
+          'Decide: the model does not know the price, so it writes a tool call and stops. Nothing has been executed yet.',
+          'Act and observe: the harness runs get_price and appends the result. The loop goes round again.',
+          'Decide: the model reads the whole list again, sees what is still missing, and asks for it.',
+          'Act and observe: the second result, or an error message, is appended. Both are plain text to the model.',
+          'Decide: with the prices in view, the model hands the arithmetic to the calculator.',
+          'Act and observe: the calculator’s result is appended.',
+          'The model replies without a tool call. The harness takes that as the final answer and leaves the loop.'] },
+        { type: 'seg', key: 'task', label: 'Task', options: [['a', '4 adults, 2 bicycles'], ['b', '3 children, 1 dog'], ['c', '3 adults, 1 kayak']] }
+      ],
+      init: function (st) { run(st.task); }, onChange: function (k, v, st) { if (k === 'task') run(v); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, cur = msgs[st.step], who = cur.role === 'user' ? 0 : cur.role === 'assistant' ? 1 : 2;
+        var names = ['User', 'Model', 'Tools'], cols = [C.blue, C.amber, C.green], k = VZ.prog(s.stepT, 0.45), P;
+        if (narrow) P = [[s.w * 0.17, 34], [s.w * 0.5, 34], [s.w * 0.83, 34]]; else P = [[96, 70], [96, 210], [96, 350]];
+        var bw = narrow ? 76 : 120, bh = 38;
+        function link(a, b, off, on, col) {
+          var A = P[a], B = P[b], o = { color: on ? col : C.axis, width: on ? 2.5 : 1.3 };
+          if (narrow) { var d = b > a ? 1 : -1; VZ.arrow(ctx, A[0] + d * (bw / 2 + 2), A[1] + off, B[0] - d * (bw / 2 + 2), B[1] + off, o); }
+          else { var e = b > a ? 1 : -1; VZ.arrow(ctx, A[0] + off * 3, A[1] + e * (bh / 2 + 2), B[0] + off * 3, B[1] - e * (bh / 2 + 2), o); }
+        }
+        link(0, 1, -7, cur.role === 'user', C.blue); link(1, 0, 7, cur.role === 'assistant' && !cur.call, C.amber);
+        link(1, 2, -7, !!cur.call, C.amber); link(2, 1, 7, cur.role === 'tool', C.green);
+        names.forEach(function (n, i) { VZ.rrect(ctx, P[i][0] - bw / 2, P[i][1] - bh / 2, bw, bh, 9, { fill: C.panel, stroke: who === i ? cols[i] : C.axis, width: who === i ? 2.5 : 1 }); VZ.text(ctx, n, P[i][0], P[i][1] + 0.5, { size: 13, weight: 600, align: 'center', color: who === i ? cols[i] : C.dim }); });
+        if (!narrow) VZ.wrap(ctx, 'The harness carries every message along these arrows.', 14, 392, 170, { size: 12, color: C.faint });
+        var x = narrow ? 10 : 200, w = s.w - x - 10, y = narrow ? 66 : 12, fs = narrow ? 11.5 : 12.5, lh = narrow ? 16 : 17;
+        msgs.slice(0, st.step + 1).forEach(function (m, i) {
+          var fresh = i === st.step, c = ROLE[m.role], a = fresh ? k : 1;
+          var body = m.text || (m.out ? JSON.stringify(m.out).replace(/\\"/g, "'") : m.call.name + '(' + JSON.stringify(m.call.arguments) + ')');
+          var mono = !m.text, indent = 24, room = w - indent - 10;
+          ctx.save(); ctx.globalAlpha = a;
+          var title = m.role === 'user' ? 'user' : m.role === 'tool' ? 'tool result' : m.call ? 'model: tool call' : 'model: final answer';
+          /* measure the wrapped height first, on a transparent pass */
+          ctx.globalAlpha = 0; var hh = 0; if (m.think) hh += VZ.wrap(ctx, m.think, x, y, room, { size: fs, lh: lh }); hh += VZ.wrap(ctx, body, x, y, room, { size: fs, lh: lh, mono: mono }); ctx.globalAlpha = a;
+          var H = hh + 27;
+          VZ.rrect(ctx, x, y, w, H, 7, { fill: C.panel, stroke: fresh ? c : null, width: 2 });
+          VZ.rrect(ctx, x, y, 4, H, 2, { fill: m.out && m.out.error ? C.rose : c });
+          VZ.text(ctx, (i + 1) + '  ' + title, x + 12, y + 11, { size: 11.5, weight: 600, color: m.out && m.out.error ? C.rose : c });
+          var yy = y + 21; if (m.think) yy += VZ.wrap(ctx, m.think, x + indent, yy, room, { size: fs, lh: lh, color: C.dim });
+          VZ.wrap(ctx, body, x + indent, yy, room, { size: fs, lh: lh, mono: mono, color: C.ink });
+          ctx.restore(); y += H + 5;
+        });
+        var calls = Math.ceil(st.step / 2), read = 0; for (var q = 1; q <= calls; q++) read += 2 * q - 1;
+        VZ.text(ctx, 'Model calls: ' + calls + '    Messages read in total: ' + read, narrow ? 12 : 200, s.h - 13, { size: 12, weight: 600, color: C.violet });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: workflow and agent */
+  (function () {
+    /* paths: [node, note]; nodes: workflow W0..W3, agent M (model), T0..T2 (tools), OUT */
+    var WF = { one: [['W0', 'It is a refund request.'], ['W1', 'Booking found: cancelled sailing.'], ['W2', 'Reply about the refund written.'], ['W3', 'Reply passes the check.']],
+      two: [['W0', 'It is a refund request.'], ['W1', 'Booking found: cancelled sailing.'], ['W2', 'Reply about the refund written.'], ['W3', 'Reply passes the check. The bag was never looked up.']] };
+    var AG = { one: [['M', 'I need the booking.'], ['T0', 'Cancelled sailing.'], ['M', 'I can answer now.'], ['OUT', 'Reply covers the refund.']],
+      two: [['M', 'Two requests. First the booking.'], ['T0', 'Cancelled sailing.'], ['M', 'Now the bag.'], ['T1', 'Blue bag at the north pier office.'], ['M', 'I can answer both.'], ['OUT', 'Reply covers refund and bag.']] };
+    var SEG = 1.5;
+    VZ.stage('#v-flow', {
+      height: function (w) { return w < 620 ? 530 : 460; },
+      animate: true,
+      state: { msg: 'one', t: 0 },
+      controls: [
+        { type: 'seg', key: 'msg', label: 'Message', options: [['one', 'Refund only'], ['two', 'Refund and a lost bag']] },
+        { type: 'button', label: 'Start again', onClick: function (st, stage) { st.t = 0; stage.play(); } }
+      ],
+      onChange: function (k, v, st) { st.t = 0; },
+      tick: function (s, st) { st.t += s.dt; if (st.t > SEG * 8.5) st.t = 0; },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, pos = {}, mid = narrow ? 262 : 196, bw = narrow ? (s.w - 34) / 2 : (s.w - 28 - 90) / 4, bh = 42;
+        VZ.wrap(ctx, st.msg === 'one' ? 'Customer: “My sailing was cancelled. Where is my refund?”' : 'Customer: “My sailing was cancelled. Where is my refund? I also left a blue bag on board.”', 14, 8, s.w - 28, { size: 12.5, color: C.blue, weight: 600 });
+        function box(id, label, kind, x, y, w) { pos[id] = { x: x, y: y, w: w, label: label, kind: kind }; }
+        var y0 = narrow ? 92 : 76, wl = [['Sort request', 'model'], ['Look up booking', 'code'], ['Write reply', 'model'], ['Check reply', 'code']];
+        wl.forEach(function (l, i) { if (narrow) box('W' + i, l[0], l[1], 12 + (i % 2) * (bw + 10), y0 + Math.floor(i / 2) * 66, bw); else box('W' + i, l[0], l[1], 14 + i * (bw + 30), y0, bw); });
+        VZ.text(ctx, 'Workflow: the order is fixed in code', 14, y0 - 18, { size: 13, weight: 600 });
+        var y1 = mid + 32; VZ.text(ctx, 'Agent: the model picks the next step', 14, mid + (narrow ? 12 : 12), { size: 13, weight: 600 });
+        VZ.line(ctx, 14, mid - 6, s.w - 14, mid - 6, { color: C.grid, width: 1 });
+        if (narrow) {
+          box('M', 'Model decides', 'model', s.w / 2 - 65, y1 + 4, 130);
+          box('T0', 'Bookings', 'code', 12, y1 + 100, (s.w - 44) / 3); box('T1', 'Lost items', 'code', 22 + (s.w - 44) / 3, y1 + 100, (s.w - 44) / 3); box('OUT', 'Reply', 'code', 32 + 2 * (s.w - 44) / 3, y1 + 100, (s.w - 44) / 3);
+        } else {
+          box('M', 'Model decides', 'model', 14, y1 + 66, 150);
+          ['T0', 'T1', 'OUT'].forEach(function (id, i) { box(id, ['Search bookings', 'Search lost items', 'Final reply'][i], 'code', s.w * 0.5 - 30, y1 + 8 + i * 58, 170); });
+        }
+        function ctr(id) { var p = pos[id]; return [p.x + p.w / 2, p.y + bh / 2]; }
+        for (var i = 0; i < 3; i++) { var a = pos['W' + i], b = pos['W' + (i + 1)]; if (narrow && i === 1) VZ.arrow(ctx, a.x + a.w / 2, a.y + bh + 2, b.x + b.w / 2, b.y - 2, { color: C.axis }); else VZ.arrow(ctx, a.x + a.w + 2, a.y + bh / 2, b.x - 2, b.y + bh / 2, { color: C.axis, head: 7 }); }
+        ['T0', 'T1', 'OUT'].forEach(function (id) { var m = ctr('M'), c = ctr(id); if (narrow) VZ.line(ctx, m[0], m[1] + bh / 2, c[0], c[1] - bh / 2, { color: C.axis }); else VZ.line(ctx, m[0] + 75, m[1], pos[id].x, c[1], { color: C.axis }); });
+        function track(path, col) {
+          var f = Math.min(path.length - 0.001, st.t / SEG), i = Math.floor(f), u = VZ.ease((f - i - 0.6) / 0.4), here = ctr(path[i][0]), nxt = i + 1 < path.length ? ctr(path[i + 1][0]) : here;
+          return { i: i, id: (u > 0.6 && i + 1 < path.length ? path[i + 1] : path[i])[0], x: VZ.lerp(here[0], nxt[0], u), y: VZ.lerp(here[1], nxt[1], u), note: path[i][1], done: i === path.length - 1, calls: path.slice(0, i + 1).filter(function (p) { return pos[p[0]].kind === 'model'; }).length };
+        }
+        var tw = track(WF[st.msg]), ta = track(AG[st.msg]);
+        Object.keys(pos).forEach(function (id) {
+          var p = pos[id], on = id === tw.id || id === ta.id, c = p.kind === 'model' ? C.amber : C.teal;
+          VZ.rrect(ctx, p.x, p.y, p.w, bh, 8, { fill: C.panel, stroke: on ? c : C.axis, width: on ? 2.5 : 1 });
+          VZ.text(ctx, p.label, p.x + p.w / 2, p.y + bh / 2 + 0.5, { size: narrow ? 12 : 12.5, weight: 600, align: 'center', color: on ? C.ink : C.dim });
+        });
+        [tw, ta].forEach(function (t) { VZ.circle(ctx, t.x, t.y + bh / 2, 6.5, { fill: C.white }); });
+        function status(t, y, bad) {
+          VZ.wrap(ctx, 'Model calls: ' + t.calls + '.  ' + t.note, 14, y, s.w - 28, { size: 12.5, color: t.done ? (bad ? C.rose : C.green) : C.dim, weight: 600 });
+        }
+        status(tw, narrow ? y0 + 122 : y0 + 66, st.msg === 'two'); status(ta, narrow ? y1 + 166 : y1 + 192, false);
+        VZ.legend(ctx, [{ label: 'model call', color: C.amber }, { label: 'ordinary code', color: C.teal }], 14, s.h - 14);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: reliability */
+  (function () {
+    function step(p, d, r) { var q = (1 - p) * d, sum = 0, t = 1; for (var i = 0; i <= r; i++) { sum += t; t *= q; } return Math.min(1, p * sum); }
+    VZ.stage('#v-rel', {
+      height: function (w) { return w < 620 ? 560 : 400; },
+      state: { p: 0.95, n: 20, r: 1, d: 1 },
+      controls: [
+        { type: 'slider', key: 'p', label: 'Success per step', min: 0.8, max: 0.999, step: 0.001, value: 0.95, fmt: function (v) { return v.toFixed(3); } },
+        { type: 'slider', key: 'n', label: 'Steps', min: 1, max: 50, step: 1, value: 20 },
+        { type: 'slider', key: 'r', label: 'Retries', min: 0, max: 3, step: 1, value: 1 },
+        { type: 'slider', key: 'd', label: 'Failures noticed', min: 0, max: 1, step: 0.05, value: 1, fmt: function (v) { return Math.round(v * 100) + '%'; } }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, box = narrow ? { x: 4, y: 6, w: s.w - 10, h: 310 } : { x: 6, y: 8, w: s.w * 0.62, h: s.h - 16 };
+        var P = VZ.plot(ctx, box, { xmin: 0, xmax: 50, ymin: 0, ymax: 1, xlabel: 'number of steps', ylabel: 'chance that the whole task succeeds', yticks: [0, 0.25, 0.5, 0.75, 1] });
+        var p2 = step(st.p, st.d, st.r), xs = VZ.range(51);
+        var a = Math.pow(st.p, st.n), b = Math.pow(p2, st.n);
+        VZ.line(ctx, P.X(st.n), P.y, P.X(st.n), P.y + P.h, { color: C.amber, width: 1.5, dash: [5, 4] });
+        VZ.curve(ctx, P, xs, xs.map(function (n) { return Math.pow(p2, n); }), { color: C.green, width: 3 });
+        VZ.curve(ctx, P, xs, xs.map(function (n) { return Math.pow(st.p, n); }), { color: C.rose, width: 2.25, dash: [7, 4] });
+        VZ.circle(ctx, P.X(st.n), P.Y(b), 6, { fill: C.green }); VZ.circle(ctx, P.X(st.n), P.Y(a), 6, { fill: C.rose });
+        var x = narrow ? 16 : s.w * 0.62 + 22, y = narrow ? 340 : 30, w = s.w - x - 14;
+        function block(title, val, line, col, yy) {
+          VZ.text(ctx, title, x, yy, { size: 12.5, weight: 600, color: col });
+          VZ.text(ctx, Math.round(val * 100) + ' of 100 tasks', x, yy + 27, { size: 22, weight: 700 });
+          VZ.wrap(ctx, line, x, yy + 46, w, { size: 12, color: C.dim, mono: true });
+        }
+        block('No checks', a, st.p.toFixed(3) + '^' + st.n + ' = ' + a.toFixed(3), C.rose, y);
+        block('Checks and ' + st.r + (st.r === 1 ? ' retry' : ' retries'), b, 'step: ' + p2.toFixed(4) + '   ' + p2.toFixed(4) + '^' + st.n + ' = ' + b.toFixed(3), C.green, y + (narrow ? 80 : 104));
+        VZ.wrap(ctx, 'To reach 90 of 100 over ' + st.n + (st.n === 1 ? ' step' : ' steps') + ', each step needs ' + Math.pow(0.9, 1 / st.n).toFixed(4) + '.', x, y + (narrow ? 172 : 230), w, { size: 12.5, color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A model replies with <code>{"name": "send_email", …}</code>. What has happened at this moment?',
+      options: ['The email has been sent', 'The email has been queued by the model provider', 'Nothing outside the conversation: the harness now decides whether to run it', 'The tool has run, but its result is not visible yet'],
+      answer: 2, why: 'A tool call is text. The harness validates it, may ask a person, and only then runs a function. See “A tool call is a message, not an action”.' },
+    { q: 'An agent needs 10 steps, each succeeding independently 90 percent of the time, with no checks. About how often does the whole task succeed?',
+      options: ['35 percent', '90 percent', '65 percent', '10 percent'],
+      answer: 0, why: '\\(0.9^{10} \\approx 0.35\\). 65 percent is the chance that at least one step fails. See “Reliability over many steps”.' },
+    { q: 'You allow three retries per step, but nothing checks whether a step worked. What do the retries gain?',
+      options: ['They cube the failure rate', 'They help only on long tasks', 'They double the success rate', 'Nothing, because no failure is noticed and no retry is triggered'],
+      answer: 3, why: 'With \\(d=0\\) the factor \\(q\\) is 0 and \\(p\'=p\\). Detection is what makes a retry possible. See the reliability calculator.' },
+    { q: 'Every night, 2,000 invoices need the same four operations in the same order. Which design is the best starting point?',
+      options: ['An agent with a tool for each operation', 'A workflow with the four steps fixed in code', 'Several agents that discuss each invoice', 'An agent with a very high step limit'],
+      answer: 1, why: 'The steps are known in advance, so a workflow is cheaper, more predictable and easier to test. See “Workflow or agent?”.' },
+    { q: 'A tool receives <code>"adults": "two"</code>. What should the harness return to the model?',
+      options: ['Nothing, and stop the program', 'An empty result, so that the model moves on', '“adults must be a whole number from 1 to 8, got "two"”', 'The result for a default of 1 adult'],
+      answer: 2, why: 'The error message is the model’s only source of information for repairing the call. Silent defaults hide mistakes. See “Check every call, and explain every refusal”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

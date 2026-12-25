@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 44 · Reasoning and test-time compute · Token by Token</title>
+<meta name="description" content="Spend more computation per answer: chains of thought, self-consistency, search with verifiers, token budgets, reinforcement learning on checkable answers, distillation, and whether written reasoning is real.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r44">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Reasoning and test-time compute</h1>
+  <p class="lede">So far the way to get a better answer was to train a better model. There is a second way: let the same model work longer on the question. This week you see why that helps, how to spend the extra work well, and how to train a model to do it.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 25 you saw that loss falls as training compute grows. <span class="term">Test-time compute</span> is the other budget: the computation spent while answering, also called inference-time compute. A model can write out steps, try several times, check its attempts and choose. Models built around this habit are often called reasoning models.</p>
+  <p>In the notebook you train a transformer with about 58,000 parameters that goes from guessing to perfect on one task when it is allowed to write intermediate steps. Everything else this week is measured on that small model or on puzzles solved in the page, so you can check every claim.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain why writing steps gives a fixed-depth model more computation.</li>
+    <li>Calculate when voting over several samples helps and when it hurts.</li>
+    <li>Use a checker to guide a search, and say why checking partial work pays.</li>
+    <li>Compare strategies at an equal token budget, including cost and delay.</li>
+    <li>Carry out a group-relative policy update by hand.</li>
+    <li>Test whether a written chain of thought is used by the model.</li>
+  </ul>
+</section>
+
+<section id="cot">
+  <h2>Writing steps buys computation</h2>
+  <p>A transformer does the same amount of work for every token it writes: one pass through its layers. The layers run one after another, so a model with 2 blocks can chain only a few operations before the token has to come out. An easy question and a hard one get the same number of layers.</p>
+  <p>But every written token is fed back in. If the model writes an intermediate result, the next pass can start from it. Ten written steps mean ten passes, each building on the last. The text is working memory, a <span class="term">scratchpad</span>. A <span class="term">chain of thought</span> is a series of intermediate steps written before the final answer.</p>
+  <p>Look at addition. The first digit of 4786 + 3557 depends on every digit to its right, through the carries. To write it first, the model must work all of that out inside a single pass. Working from the right and writing the carry, each step needs only two digits and one carry.</p>
+
+  <figure class="viz" id="v-add">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One shot, or column by column.</strong> The first step shows what the leading digit depends on when it must be written first. The following steps work from the right and carry one number along. Choose “slip” to make one step write a wrong digit or a wrong carry, and see which later results it damages.</figcaption>
+  </figure>
+
+  <p>Try both slips in the first column. A wrong digit spoils one place. A wrong carry is read by the next step and can travel. That is the weak side of chains: if each of \(n\) steps is right with probability \(q\), the whole chain is right with probability about \(q^n\). At \(q = 0.95\) and 20 steps, that is \(0.95^{20} \approx 0.36\).</p>
+  <h3>A real experiment</h3>
+  <p>The notebook's task: read six digits, give the last digit of their sum. One model outputs only the answer. The other writes the running sums, keeping the last digit each time: <code>4 7 1 8 5 2 = 4 1 2 0 5 7</code>.</p>
+  <table>
+    <thead><tr><th>Same architecture</th><th>Training steps</th><th>Accuracy on new problems</th></tr></thead>
+    <tbody>
+      <tr><td>Answer only, six digits</td><td>600</td><td>0.12 (guessing gives 0.10)</td></tr>
+      <tr><td>Running sums, six digits</td><td>300</td><td>1.00</td></tr>
+      <tr><td>Answer only, two digits</td><td>400</td><td>1.00</td></tr>
+    </tbody>
+  </table>
+  <p>The last row is the check that makes the first two mean something: the answer-only setup is not broken, it fails when several steps must fit into one answer. Two limits belong next to this table. It shows what these models learned in this budget, not what is possible in principle. And the running-sum model saw correct steps in training, which is extra teaching. Large language models learned to imitate worked steps from the text they were trained on, which is why asking for steps in a prompt can be enough.</p>
+</section>
+
+<section id="voting">
+  <h2>Self-consistency: ask several times and vote</h2>
+  <p>With sampling (week 22), the same model gives different chains for the same question. <span class="term">Self-consistency</span> samples \(n\) chains, ignores the steps and returns the most common final answer. The idea is that there are many ways to go wrong and few ways to be right, so correct answers pile up in one place.</p>
+  <p>Do the arithmetic for the worst case first, in which all wrong answers are the same. Then the right answer needs more than half the votes. If each vote is right with probability \(p\), independently, and \(n\) is odd,</p>
+  <div class="math-block">\[ P(\text{majority right}) = \sum_{k=(n+1)/2}^{n} \binom{n}{k} p^k (1-p)^{n-k} \]</div>
+  <p>With \(p = 0.6\) and \(n = 3\) that is \(3(0.6)^2(0.4) + (0.6)^3 = 0.432 + 0.216 = 0.648\). Above one half, more votes help. Below one half, they make things worse.</p>
+
+  <figure class="viz" id="v-vote">
+    <div class="viz-stage"></div>
+    <figcaption><strong>When does a vote help?</strong> The line is the formula, which assumes that all wrong answers agree. The dots are 1,000 simulated votes per point, with wrong answers spread evenly over as many different values as you choose. Samples are independent here, which real samples from one model are not quite.</figcaption>
+  </figure>
+
+  <p>Set the accuracy to 0.40 with one wrong answer: voting fails. Now spread the wrong answers over 5 values. The dots climb, although every single answer is still wrong more often than right. The right answer does not need a majority. It needs to be the <em>most common</em> answer.</p>
+  <p>The notebook measures this on an undertrained version of the running-sum model. One sampled chain is right 31% of the time. A vote over 15 chains is right 48% of the time, and over 45 chains 54%. There the curve flattens, because on about half of the questions the model's most common answer is wrong. <strong>Voting removes random error and keeps systematic error.</strong> No number of votes fixes a mistake the model prefers.</p>
+</section>
+
+<section id="search">
+  <h2>Search with a verifier</h2>
+  <p>A vote treats all chains alike. Often you can do better, because checking an answer is cheaper than finding it. A <span class="term">verifier</span> is anything that judges a proposed solution: a unit test, a proof checker, a calculator, or a second model trained to score answers.</p>
+  <p>Take a puzzle: which of these numbers add up to the target? With 6 numbers there are \(2^6 = 64\) subsets, with 30 there are more than a billion. Checking one proposal takes a few additions either way. With such a check, a single correct attempt among many is enough. You do not need agreement.</p>
+  <p>A stronger verifier judges <em>unfinished</em> work. If the numbers chosen so far already exceed the target, no continuation can succeed, and the whole branch can be dropped. Cutting a branch like this is called <span class="term">pruning</span>.</p>
+
+  <figure class="viz" id="v-search">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A puzzle solved in the page.</strong> The tree holds every way to take or leave the six numbers, from left to right in the order they are tried. Depth-first search visits states until it finds the target or runs out of budget. Turn the partial check off to see how much of the tree must be searched when only finished attempts can be judged.</figcaption>
+  </figure>
+
+  <p>Draw a few puzzles and compare the two settings. The partial check pays most when it cuts near the top, since everything below disappears at once. In the language-model version, the states are partial chains of thought, the model proposes the next step, and a verifier scores it. This is sometimes called a tree of thoughts. Its weak point is the verifier: judging whether a half-finished argument is promising is itself hard, and search will find and exploit any error the verifier makes.</p>
+</section>
+
+<section id="budget">
+  <h2>Reasoning tokens and budgets</h2>
+  <p>All of this is paid for in tokens. <span class="term">Reasoning tokens</span> are the tokens a model writes before its final answer. They cost money and time like any others, whether or not the user sees them. Say output costs 10 dollars per million tokens and the model writes 50 tokens per second. A 100-token answer costs a tenth of a cent and takes 2 seconds. With 5,000 reasoning tokens in front, it costs about 5 cents and takes over a minute and a half.</p>
+  <p>Voting over 20 chains multiplies the cost by 20 as well, but the chains can run side by side, so the delay stays near that of one chain. One long chain cannot be split up like that: each token waits for the one before. Cost and delay are separate budgets.</p>
+  <p>So compare strategies at the same number of tokens. The figure does this for the puzzle, with a simulated solver.</p>
+
+  <figure class="viz" id="v-budget">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Accuracy against tokens spent.</strong> A simulation over 300 puzzles of eight numbers. Assumptions: each take-or-leave decision costs one token; written step by step, a decision follows a correct solution with the probability you set; in the one-token answer every decision is a coin flip; checking is free and never wrong. Only voting works without a checker.</figcaption>
+  </figure>
+
+  <p>Lower the skill to 0.70. One chain is right about 6% of the time, since \(0.7^8 \approx 0.058\), plus a few lucky alternatives. Voting needs a lot of budget to improve on it. Retrying with a final check does much better, and searching with a partial check is better still. Raise the skill to 0.95 and the differences shrink: a strong model needs little help. Then remember the assumption that carries the result. The checker here is free and perfect. In practice it is neither, and the ranking can change.</p>
+  <p>The notebook repeats the comparison with the undertrained transformer. At about 30 tokens, a vote reaches 0.42. With a checker for final answers, 24 tokens on average reach 0.94. With a checker for single steps, 9 tokens reach 0.99.</p>
+</section>
+
+<section id="rl">
+  <h2>Training a model to reason</h2>
+  <p>Sampling and searching pay at every question. Training pays once. For questions whose answers can be checked by a program, reinforcement learning needs no worked solutions: let the model write a chain, check the final answer, and make chains that ended well more likely. Week 31 introduced the idea with rewards from human preferences. Here the reward is a check.</p>
+  <p>One widely used recipe is <span class="term">group-relative policy optimization</span>. Here it is in outline, and week 45 derives it properly.</p>
+  <ol>
+    <li>For one prompt, sample a group of responses.</li>
+    <li>Score each one, for example 1 if the final answer is right and 0 otherwise.</li>
+    <li>Compare each response with its own group. Its <span class="term">advantage</span> is \(A_i = (r_i - \bar r)/s\), with \(\bar r\) the mean and \(s\) the standard deviation of the group's rewards.</li>
+    <li>Raise the probability of responses with positive advantage and lower the others. The step is <em>clipped</em>: once a response's probability has changed by more than about 20%, it stops counting in that round. A penalty holds the model near a reference copy.</li>
+  </ol>
+  <p>With 2 of 8 responses right, the mean is 0.25 and the standard deviation is 0.433. A right response gets \((1-0.25)/0.433 = +1.73\), a wrong one \(-0.58\).</p>
+
+  <figure class="viz" id="v-grpo">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One group-relative update.</strong> The policy is a softmax over five possible responses to one prompt, and only C is right. Step through sampling, scoring, comparing and updating, all computed live. Then run more rounds and follow the probability of C. If a round's group is all right or all wrong, watch what happens to the advantages.</figcaption>
+  </figure>
+
+  <p>A group in which everything succeeds or everything fails gives advantages of zero, and nothing is learned from that prompt. So the training questions must sit where the model succeeds sometimes.</p>
+  <p>In the notebook the undertrained running-sum model gets 40 rounds of this, with no reward for steps, only for the last digit. One sampled chain goes from 28% to 82% right. And the steps improve too: before training, 22% of the right answers came through at least one wrong step, two errors cancelling. Afterwards, none did. That is good luck of the task as much as anything. Correct steps happen to be the most reliable way to earn this reward. When a shortcut pays better, training finds the shortcut.</p>
+  <h3>Distilling reasoning into smaller models</h3>
+  <p>Chains can also be taught by example. Let a strong model write chains, keep those whose final answer checks out, and train a smaller model on them. This is the distillation of week 32 with a filter. In the notebook a one-layer student with 13,738 parameters learns from 2,532 filtered chains and reaches 99%. The same student trained on the same questions with answers only stays at chance. What carries over is the procedure.</p>
+</section>
+
+<section id="faithful">
+  <h2>Is the written reasoning the real reasoning?</h2>
+  <p>A chain of thought reads like an explanation. It was trained to be useful for the answer, or to resemble human explanations. Nothing in either forces it to report what the network computed. A chain that does reflect the computation is called <span class="term">faithful</span>.</p>
+  <p>Week 42 tells you how to test it: intervene. Change one written step, let the model continue, and see whether the answer follows. The notebook does this with two models that write the same neat running sums. The first must answer with the total. The second must answer with the first digit, so its sums are irrelevant.</p>
+  <table>
+    <thead><tr><th>Model</th><th>Answer changes when step 3 is altered</th></tr></thead>
+    <tbody>
+      <tr><td>Answers with the total</td><td>100%</td></tr>
+      <tr><td>Answers with the first digit</td><td>0%</td></tr>
+    </tbody>
+  </table>
+  <p>For the first model the chain <em>is</em> the computation. For the second it is decoration. Reading the output cannot tell them apart. Experiments of this kind on large models have found cases of both sorts, and chains that leave out a hint the model demonstrably relied on. Treat a chain as useful evidence that can be wrong, and never as a guaranteed record.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Chain of thought makes the model smarter.”</strong> The weights are the same. It gets more passes and a place to store results. If the needed step is one the model cannot do, writing more does not help.</li>
+    <li><strong>“Voting needs a model that is right more than half the time.”</strong> Only when all wrong answers coincide. In general the right answer must be the most common one.</li>
+    <li><strong>“More samples always help.”</strong> They converge to the model's most common answer. If that is wrong, extra votes make the mistake more certain.</li>
+    <li><strong>“A verifier and a vote do the same thing.”</strong> A vote looks for agreement. A verifier looks for one correct attempt, which can be a small minority.</li>
+    <li><strong>“The chain shows how the model got its answer.”</strong> Sometimes. It has to be tested by changing the chain, not judged by how sensible it sounds.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Always plot accuracy against tokens, not against the name of a method. Many gains reported for clever strategies shrink when the plain baseline gets the same budget, which is week 41's lesson about equal compute. Good open questions: verifiers for work that has no unit test, knowing when to stop thinking, and training pressure that keeps chains faithful and does not reward chains that only look good.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Treat reasoning effort as a setting per request. Classification and short lookups rarely repay it. Multi-step code changes and calculations often do. Set a token cap, log the tokens spent and the outcome, and measure the marginal gain at each level on your own tasks. Where you have a cheap check, such as tests, a schema or a balance that must add up, use it: a retry on failure is usually worth more than a longer chain.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A transformer does fixed work per token, so written steps give it more serial computation and a memory.</li>
+    <li>Errors multiply along a chain, which is why long chains need reliable steps or a way to catch mistakes.</li>
+    <li>Voting helps when the right answer is the most common one, and it cannot remove a mistake the model prefers.</li>
+    <li>Checking is often cheaper than solving, and a check on partial work saves the most.</li>
+    <li>Rewards on checkable answers can train reasoning by comparing each response with its own group.</li>
+    <li>A written chain may or may not be the computation behind the answer. Test it by intervention.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: addition */
+  (function () {
+    function calc(st) {
+      var r = VZ.rng(st.seed * 17 + 3), a, b; if (!st.seed) { a = 4786; b = 3557; } else { a = 1000 + r.int(8000); b = 1000 + r.int(8000); }
+      st.A = VZ.range(4).map(function (i) { return Math.floor(a / Math.pow(10, i)) % 10; }); st.B = VZ.range(4).map(function (i) { return Math.floor(b / Math.pow(10, i)) % 10; }); st.a = a; st.b = b;
+      function work(slip) { var c = 0, S = []; for (var i = 0; i < 4; i++) { var t = st.A[i] + st.B[i] + c, d = t % 10, co = t >= 10 ? 1 : 0; if (i === 0 && slip === 'digit') d = (d + 1) % 10; if (i === 0 && slip === 'carry') co = 1 - co; S.push({ a: st.A[i], b: st.B[i], c: c, t: t, d: d, co: co }); c = co; } return S; }
+      st.S = work(st.slip); st.T = work('none');
+    }
+    VZ.stage('#v-add', {
+      height: function (w) { return w < 620 ? 430 : 262; },
+      state: { seed: 0, step: 0, slip: 'none' },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'One shot: the leading digit has to be written first, and it depends on all eight digits at once, through three carries that have not been written anywhere.',
+          'Step by step, ones column: two digits in, one digit and one carry out. The carry is written down.',
+          'Tens column: two digits and the carry that was just written. Everything earlier can be forgotten.',
+          'Hundreds column: the same small operation again.',
+          'Thousands column: the leading digit now needs only two digits and one carry. The last carry becomes a digit of its own.'] },
+        { type: 'seg', key: 'slip', label: 'Slip in the ones column', options: [['none', 'none'], ['digit', 'wrong digit'], ['carry', 'wrong carry']] },
+        { type: 'button', label: 'New numbers', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: calc, onChange: function (k, v, st) { if (k === 'slip') calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, cw = narrow ? 50 : 62, gx = narrow ? (s.w - cw * 5) / 2 : 40, y0 = 34, rh = narrow ? 40 : 48, k = VZ.prog(s.stepT, 0.5);
+        var X = function (i) { return gx + (4 - i) * cw + cw / 2; }; /* i = 0 is the ones column */
+        var done = st.step, one = st.step === 0, rows = { c: y0 + 14, a: y0 + 14 + rh * 0.85, b: y0 + 14 + rh * 1.75, r: y0 + 26 + rh * 2.8 };
+        VZ.text(ctx, 'carry', gx - 4, rows.c, { size: 11, color: C.dim, align: 'left' });
+        for (var i = 0; i < 4; i++) {
+          var cur = !one && i === done - 1, x = X(i);
+          if (cur) VZ.rrect(ctx, x - cw / 2 + 2, y0 - 8, cw - 4, rows.r + rh * 0.45 - y0 + 8, 8, { fill: VZ.alpha(C.amber, 0.13), stroke: C.amber });
+          [['a', st.A], ['b', st.B]].forEach(function (q) { VZ.rrect(ctx, x - 17, rows[q[0]] - 17, 34, 34, 6, { fill: one || cur ? VZ.mix(C.panel, C.blue, 0.5) : C.panel }); VZ.text(ctx, q[1][i], x, rows[q[0]] + 1, { size: 18, mono: true, weight: 700, align: 'center' }); });
+        }
+        VZ.text(ctx, '+', X(4), rows.b, { size: 20, align: 'center', color: C.dim }); VZ.line(ctx, gx, rows.b + rh * 0.5, gx + cw * 5, rows.b + rh * 0.5, { color: C.axis, width: 2 });
+        for (i = 0; i < done; i++) {
+          var S = st.S[i], bad = S.d !== st.T[i].d, al = i === done - 1 ? k : 1;
+          VZ.rrect(ctx, X(i) - 17, rows.r - 17, 34, 34, 6, { fill: VZ.mix(C.panel, bad ? C.rose : C.green, 0.45), alpha: al }); VZ.text(ctx, S.d, X(i), rows.r + 1, { size: 18, mono: true, weight: 700, align: 'center', alpha: al });
+          if (S.co || S.co !== st.T[i].co) { var cb = S.co !== st.T[i].co; VZ.circle(ctx, X(i + 1), rows.c, 11, { fill: VZ.mix(C.panel, cb ? C.rose : C.amber, 0.7), alpha: al }); VZ.text(ctx, S.co, X(i + 1), rows.c + 0.5, { size: 13, mono: true, weight: 700, align: 'center', alpha: al }); }
+        }
+        if (done === 4 && st.S[3].co) { VZ.rrect(ctx, X(4) - 17, rows.r - 17, 34, 34, 6, { fill: VZ.mix(C.panel, C.green, 0.45), alpha: k }); VZ.text(ctx, '1', X(4), rows.r + 1, { size: 18, mono: true, weight: 700, align: 'center', alpha: k }); }
+        if (one) {
+          VZ.rrect(ctx, X(3) - 17, rows.r - 17, 34, 34, 6, { stroke: C.rose, width: 2, dash: [4, 4] }); VZ.text(ctx, '?', X(3), rows.r + 1, { size: 18, weight: 700, align: 'center', color: C.rose });
+          for (i = 0; i < 4; i++) VZ.line(ctx, X(i), rows.b + 18, X(3) + (i === 3 ? 0 : 12), rows.r - 18, { color: C.rose, width: 1.5, alpha: 0.4 + 0.6 * k });
+        }
+        var tx = narrow ? 18 : gx + cw * 5 + 44, ty = narrow ? rows.r + 48 : 34, tw = s.w - tx - 14;
+        VZ.text(ctx, one ? 'Inside one pass' : 'Scratchpad', tx, ty, { size: 14, weight: 700, color: one ? C.rose : C.amber });
+        if (one) {
+          var ch = 0, best = 0; for (i = 0; i < 3; i++) { ch = st.T[i].co ? ch + 1 : 0; best = Math.max(best, ch); }
+          VZ.wrap(ctx, 'To write the thousands digit first, the model must combine 8 digits. In this sum the longest unbroken run of carries is ' + best + '. None of those results is written down, so all of it must fit into the layers of a single pass.', tx, ty + 18, tw, { size: narrow ? 13 : 14, color: C.ink });
+        } else {
+          for (i = 0; i < done; i++) { var q = st.S[i], line = q.a + ' + ' + q.b + ' + ' + q.c + ' = ' + (q.a + q.b + q.c) + (tw > 300 ? '   write ' : '  w') + q.d + (tw > 300 ? ', carry ' : ' c') + q.co, wrong = q.d !== st.T[i].d || q.co !== st.T[i].co; VZ.text(ctx, line, tx, ty + 30 + i * 27, { size: narrow ? 12 : 14, mono: true, color: wrong ? C.rose : C.ink, alpha: i === done - 1 ? k : 1 }); }
+          var res = VZ.sum(st.S.map(function (q, i) { return q.d * Math.pow(10, i); })) + (st.S[3].co ? 10000 : 0), n = st.S.filter(function (q, i) { return q.d !== st.T[i].d || q.co !== st.T[i].co; }).length;
+          if (done === 4) { VZ.text(ctx, 'answer ' + res + (res === st.a + st.b ? ', correct' : ', should be ' + (st.a + st.b)), tx, ty + 150, { size: 15, weight: 700, color: res === st.a + st.b ? C.green : C.rose }); if (n) VZ.text(ctx, 'columns affected by one slip: ' + n, tx, ty + 174, { size: 12.5, color: C.dim }); }
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: voting */
+  (function () {
+    var NS = VZ.range(21).map(function (i) { return 2 * i + 1; }), TR = 1000;
+    function majority(p, n) { var term = Math.pow(1 - p, n), s = 0; for (var k = 0; k <= n; k++) { if (k > n / 2) s += term; term = p >= 1 ? 0 : term * (n - k) / (k + 1) * p / (1 - p); } return s; }
+    function calc(st) {
+      var r = VZ.rng(st.seed * 97 + 11), win = NS.map(function () { return 0; });
+      for (var t = 0; t < TR; t++) {
+        var c = new Int16Array(st.m + 1), j = 0;
+        for (var i = 1; i <= 41; i++) { c[r() < st.p ? 0 : 1 + r.int(st.m)]++; if (i % 2) { var top = 0, ties = 0; for (var l = 1; l <= st.m; l++) { if (c[l] > top) top = c[l]; } for (l = 1; l <= st.m; l++) if (c[l] === c[0]) ties++; if (c[0] > top) win[j]++; else if (c[0] === top) win[j] += 1 / (1 + ties); j++; } }
+      }
+      st.sim = win.map(function (w) { return w / TR; }); st.th = NS.map(function (n) { return majority(st.p, n); });
+    }
+    VZ.stage('#v-vote', {
+      height: function (w) { return w < 620 ? 400 : 390; },
+      state: { seed: 1 },
+      controls: [
+        { type: 'slider', key: 'p', label: 'One answer is right with probability', min: 0.1, max: 0.95, step: 0.05, value: 0.6, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'm', label: 'Different wrong answers', min: 1, max: 9, step: 1, value: 1 },
+        { type: 'slider', key: 'i', label: 'Votes', min: 0, max: 20, step: 1, value: 4, fmt: function (v) { return String(2 * v + 1); } },
+        { type: 'button', label: 'Simulate again', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: calc, onChange: function (k, v, st) { if (k !== 'i') calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620; VZ.legend(ctx, [{ label: narrow ? 'formula' : 'formula: all wrong answers agree', color: C.amber }, { label: 'simulated votes', color: C.blue }, { label: 'one answer', color: C.faint }], 14, 16, { size: narrow ? 11 : 12 });
+        var P = VZ.plot(ctx, { x: 4, y: 62, w: s.w - 12, h: s.h - 68 }, { xmin: 0, xmax: 42, ymin: 0, ymax: 1.03, xticks: [1, 11, 21, 31, 41], yticks: [0, 0.25, 0.5, 0.75, 1], xlabel: 'number of votes', ylabel: 'accuracy' });
+        VZ.line(ctx, P.x, P.Y(st.p), P.x + P.w, P.Y(st.p), { color: C.faint, dash: [5, 5] });
+        VZ.curve(ctx, P, NS, st.th, { color: C.amber, width: 2.5 }); VZ.dots(ctx, P, NS, st.sim, { color: C.blue, r: 4.5 });
+        var X = P.X(NS[st.i]); VZ.line(ctx, X, P.y, X, P.y + P.h, { color: C.white, width: 1.2, alpha: 0.6 });
+        VZ.circle(ctx, X, P.Y(st.sim[st.i]), 7, { stroke: C.white, width: 2 });
+        var d = st.sim[st.i] - st.p;
+        VZ.text(ctx, NS[st.i] + (st.i ? ' votes' : ' vote') + ': simulated ' + VZ.fmt(st.sim[st.i], 2) + ', formula ' + VZ.fmt(st.th[st.i], 2), 14, 42, { size: narrow ? 12 : 14, weight: 700, color: C.ink });
+        if (!narrow) VZ.text(ctx, d > 0.02 ? 'voting helps' : d < -0.02 ? 'voting hurts' : 'no clear change', s.w - 16, 42, { size: 13, weight: 600, align: 'right', color: d > 0.02 ? C.green : d < -0.02 ? C.rose : C.dim });
+      }
+    });
+  })();
+
+  /* a subset-sum puzzle with n numbers and a planted solution */
+  function puzzle(seed, n) {
+    var r = VZ.rng(seed), a = [], used = {}; while (a.length < n) { var v = 3 + r.int(n > 6 ? 90 : 27); if (!used[v]) { used[v] = 1; a.push(v); } }
+    a.sort(function (x, y) { return y - x; }); var pick = a.map(function () { return r() < 0.5 ? 1 : 0; }); if (VZ.sum(pick) < 2) { pick[1] = 1; pick[n - 2] = 1; } if (VZ.sum(pick) === n) pick[0] = 0;
+    return { a: a, sol: pick, target: VZ.dot(a, pick), rest: a.map(function (_, i) { return VZ.sum(a.slice(i)); }).concat([0]) };
+  }
+
+  /* ---------------------------------------------------------------- figure 3: search tree */
+  (function () {
+    var n = 6;
+    /* depth-first search. A node is {d: depth, i: index at that depth (0 = always take)}; taking comes before leaving */
+    function calc(st) {
+      var z = st.z = puzzle(st.seed * 7 + 5, n), log = [], stack = [{ d: 0, i: 0, sum: 0, set: [] }], found = -1;
+      while (stack.length && found < 0) {
+        var s = stack.pop(), status = 'open';
+        if (st.partial ? s.sum === z.target : s.d === n && s.sum === z.target) { status = 'found'; found = log.length; }
+        else if (s.d === n) status = 'fail';
+        else if (st.partial && (s.sum > z.target || s.sum + z.rest[s.d] < z.target)) status = s.sum > z.target ? 'over' : 'under';
+        log.push({ d: s.d, i: s.i, sum: s.sum, set: s.set, status: status });
+        if (status === 'open') { stack.push({ d: s.d + 1, i: 2 * s.i + 1, sum: s.sum, set: s.set.concat([0]) }); stack.push({ d: s.d + 1, i: 2 * s.i, sum: s.sum + z.a[s.d], set: s.set.concat([1]) }); }
+      }
+      st.log = log; st.found = found;
+    }
+    VZ.stage('#v-search', {
+      height: function (w) { return w < 620 ? 500 : 460; },
+      state: { seed: 1, partial: true },
+      controls: [
+        { type: 'slider', key: 'budget', label: 'Budget (states visited)', min: 1, max: 127, step: 1, value: 5 },
+        { type: 'toggle', key: 'partial', label: 'Check partial solutions', value: true },
+        { type: 'button', label: 'One more', onClick: function (st) { st.budget = Math.min(127, st.budget + 1); } },
+        { type: 'button', label: 'New puzzle', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: calc, onChange: function (k, v, st) { if (k === 'partial') calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, z = st.z, used = Math.min(st.budget, st.log.length), last = st.log[used - 1], cw = Math.min(64, (s.w - 28) / 7.6);
+        z.a.forEach(function (v, i) { var c = last.set[i], x = 14 + i * cw; VZ.rrect(ctx, x, 14, cw - 6, 30, 6, { fill: c === 1 ? VZ.mix(C.panel, C.blue, 0.6) : C.panel, stroke: c == null ? null : c ? C.blue : C.faint, width: 1.5, dash: c === 0 ? [3, 3] : null }); VZ.text(ctx, v, x + (cw - 6) / 2, 30, { size: 14, mono: true, weight: 700, align: 'center', color: c === 0 ? C.faint : C.ink }); });
+        VZ.text(ctx, '= ' + z.target, 14 + 6 * cw + 2, 30, { size: 16, mono: true, weight: 700, color: C.amber });
+        VZ.text(ctx, 'latest state: sum ' + last.sum + ({ open: ', go on', over: ', above the target: cut', under: ', cannot reach the target: cut', fail: ', finished and wrong', found: ', solved' })[last.status], 14, 62, { size: narrow ? 12 : 13, weight: 600, color: last.status === 'found' ? C.green : last.status === 'open' ? C.ink : C.rose });
+        var top = 90, bot = s.h - 84, X = function (d, i) { return 12 + (i + 0.5) / Math.pow(2, d) * (s.w - 24); }, Y = function (d) { return top + d / n * (bot - top); };
+        for (var d = 0; d < n; d++) for (var i = 0; i < Math.pow(2, d); i++) for (var c = 0; c < 2; c++) VZ.line(ctx, X(d, i), Y(d), X(d + 1, 2 * i + c), Y(d + 1), { color: C.grid, width: 1 });
+        for (var j = 1; j < used; j++) { var q = st.log[j], win = st.found >= 0 && st.found < used && ((st.log[st.found].i >> (st.log[st.found].d - q.d)) === q.i) && q.d <= st.log[st.found].d; VZ.line(ctx, X(q.d - 1, q.i >> 1), Y(q.d - 1), X(q.d, q.i), Y(q.d), { color: win ? C.green : C.blue, width: win ? 3.5 : 1.6 }); }
+        for (j = 0; j < used; j++) { q = st.log[j]; var bad = q.status !== 'open' && q.status !== 'found'; VZ.circle(ctx, X(q.d, q.i), Y(q.d), q.status === 'found' ? 7 : narrow ? 3 : 4, { fill: q.status === 'found' ? C.green : bad ? C.rose : C.blue }); if (j === used - 1) VZ.circle(ctx, X(q.d, q.i), Y(q.d), 9, { stroke: C.white, width: 2 }); }
+        VZ.legend(ctx, [{ label: 'visited', color: C.blue }, { label: st.partial ? 'cut or wrong' : 'finished, wrong', color: C.rose }, { label: 'solution', color: C.green }], 14, s.h - 58, { size: 11.5 });
+        var solved = st.found >= 0 && st.found < used;
+        VZ.text(ctx, solved ? 'solved after ' + (st.found + 1) + ' of 127 states' : used < st.budget ? 'search finished' : 'budget spent: ' + used + ' states, not solved yet', 14, s.h - 32, { size: narrow ? 13 : 15, weight: 700, color: solved ? C.green : C.amber });
+        VZ.text(ctx, 'each level: take the number (left) or leave it (right)', 14, s.h - 11, { size: 11, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: accuracy against tokens */
+  (function () {
+    var n = 8, PZ = VZ.range(300).map(function (i) { return puzzle(5000 + i * 13, n); }), BUD = [8, 16, 32, 64, 128, 256, 512];
+    var COL = { one: C.faint, chain: C.blue, vote: C.rose, retry: C.amber, search: C.green };
+    function calc(st) {
+      var r = VZ.rng(77), acc = { vote: [], retry: [], search: [] }, one = 0, chain = 0, kMax = 64;
+      BUD.forEach(function () { acc.vote.push(0); acc.retry.push(0); acc.search.push(0); });
+      PZ.forEach(function (z) {
+        var mask = 0; for (var j = 0; j < n; j++) mask |= z.sol[j] << j;
+        function good(m) { var s = 0; for (var j = 0; j < n; j++) if (m >> j & 1) s += z.a[j]; return s === z.target; }
+        if (good(r.int(256))) one++;
+        /* chains: each decision follows the planted solution with probability q */
+        var count = {}, best = -1, bc = 0, first = -1, bi = 0;
+        for (var k = 0; k < kMax; k++) { var m = 0; for (j = 0; j < n; j++) m |= (r() < st.q ? z.sol[j] : 1 - z.sol[j]) << j; count[m] = (count[m] || 0) + 1; if (count[m] > bc) { bc = count[m]; best = m; } var g = good(m); if (g && first < 0) first = k; if (!k && g) chain++; if ((k + 1) * n === BUD[bi]) { if (good(best)) acc.vote[bi]++; if (first >= 0) acc.retry[bi]++; bi++; } }
+        /* depth-first search: the solver orders the branches, the partial check cuts them */
+        var stack = [{ d: 0, s: 0, on: true }], tok = -1, done = -1;
+        while (stack.length && tok < 512) {
+          var t = stack.pop(); tok++; if (t.s === z.target) { done = tok; break; }
+          if (t.d === n || t.s > z.target || t.s + z.rest[t.d] < z.target) continue;
+          var right = z.sol[t.d], pref = t.on ? (r() < st.q ? right : 1 - right) : (r() < 0.5 ? 1 : 0);
+          [1 - pref, pref].forEach(function (c) { stack.push({ d: t.d + 1, s: t.s + c * z.a[t.d], on: t.on && c === right }); });
+        }
+        BUD.forEach(function (b, i) { if (done >= 0 && done <= b) acc.search[i]++; });
+      });
+      Object.keys(acc).forEach(function (k) { acc[k] = acc[k].map(function (v) { return v / PZ.length; }); }); st.acc = acc; st.one = one / PZ.length; st.chain = chain / PZ.length;
+    }
+    VZ.stage('#v-budget', {
+      height: function (w) { return w < 620 ? 470 : 420; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'q', label: 'Skill: a written decision is right with probability', min: 0.55, max: 0.98, step: 0.01, value: 0.8, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'b', label: 'Token budget', min: 0, max: 6, step: 1, value: 3, fmt: function (v) { return String(BUD[v]); } }
+      ],
+      init: calc, onChange: function (k, v, st) { if (k === 'q') calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, lg = function (v) { return Math.log2(v); };
+        var P = VZ.plot(ctx, { x: 4, y: 8, w: narrow ? s.w - 10 : s.w * 0.64, h: narrow ? 280 : s.h - 14 }, { xmin: -0.3, xmax: 9.2, ymin: 0, ymax: 1.03, xticks: [0, 3, 4, 5, 6, 7, 8, 9], xfmt: function (v) { return String(Math.pow(2, v)); }, yticks: [0, 0.25, 0.5, 0.75, 1], xlabel: 'tokens per question (doubling scale)', ylabel: 'accuracy' }), xs = BUD.map(lg);
+        ['vote', 'retry', 'search'].forEach(function (k) { VZ.curve(ctx, P, xs, st.acc[k], { color: COL[k], width: 3 }); VZ.dots(ctx, P, xs, st.acc[k], { color: COL[k], r: 4 }); });
+        VZ.circle(ctx, P.X(0), P.Y(st.one), 6, { fill: COL.one }); VZ.circle(ctx, P.X(3), P.Y(st.chain), 7, { fill: COL.chain, stroke: C.white, width: 1.5 });
+        VZ.line(ctx, P.X(xs[st.b]), P.y, P.X(xs[st.b]), P.y + P.h, { color: C.white, width: 1.2, dash: [4, 4] });
+        var R = narrow ? { x: 14, y: 312, w: s.w - 28 } : { x: s.w * 0.64 + 24, y: 26, w: s.w * 0.36 - 40 }, rh = narrow ? 28 : 46;
+        [['answer only, 1 token', st.one, COL.one], ['one chain, 8 tokens', st.chain, COL.chain], ['vote over ' + BUD[st.b] / 8 + (BUD[st.b] > 8 ? ' chains' : ' chain'), st.acc.vote[st.b], COL.vote], ['retry until a check passes', st.acc.retry[st.b], COL.retry], ['search with partial checks', st.acc.search[st.b], COL.search]].forEach(function (m, i) {
+          var y = R.y + i * rh; VZ.text(ctx, m[0], R.x, y, { size: 12, color: C.ink }); VZ.text(ctx, VZ.fmt(m[1], 2), R.x + R.w, y, { size: 12.5, mono: true, align: 'right', weight: 700 });
+          VZ.rrect(ctx, R.x, y + 9, R.w, narrow ? 7 : 12, 3, { fill: C.panel }); VZ.rrect(ctx, R.x, y + 9, Math.max(2, R.w * m[1]), narrow ? 7 : 12, 3, { fill: m[2] });
+        });
+        if (!narrow) VZ.wrap(ctx, 'The last three rows are read at a budget of ' + BUD[st.b] + ' tokens (dashed line).', R.x, R.y + 5 * rh + 4, R.w, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: a group-relative update */
+  (function () {
+    var L5 = ['A', 'B', 'C', 'D', 'E'], REF = VZ.softmax([1.5, 1, 0, 0.5, 0]), G = 8;
+    function group(st) {
+      st.p = VZ.softmax(st.th); st.g = VZ.range(G).map(function () { return VZ.sample(st.p, st.r()); }); st.rew = st.g.map(function (x) { return x === 2 ? 1 : 0; });
+      var m = VZ.mean(st.rew), sd = Math.sqrt(VZ.mean(st.rew.map(function (v) { return (v - m) * (v - m); }))); st.m = m; st.adv = st.rew.map(function (v) { return (v - m) / (sd + 1e-4); });
+      /* four small gradient steps on the clipped objective, minus a penalty for drifting from the reference */
+      var th = st.th.slice();
+      for (var it = 0; it < 4; it++) {
+        var q = VZ.softmax(th), g = q.map(function () { return 0; });
+        st.g.forEach(function (x, i) { var ratio = q[x] / st.p[x], A = st.adv[i], stop = (A > 0 && ratio > 1.2) || (A < 0 && ratio < 0.8); if (!stop) for (var j = 0; j < 5; j++) g[j] += A * ratio * ((j === x ? 1 : 0) - q[j]) / G; });
+        var kl = VZ.sum(q.map(function (v, j) { return v * Math.log(v / REF[j]); }));
+        for (var j = 0; j < 5; j++) th[j] += 0.5 * (g[j] - 0.01 * q[j] * (Math.log(q[j] / REF[j]) - kl));
+      }
+      st.next = th; st.pn = VZ.softmax(th);
+    }
+    function advance(st) { st.th = st.next; st.round++; st.path.push(VZ.softmax(st.th)[2]); group(st); }
+    function reset(st) { st.r = VZ.rng(st.seed * 19 + 1); st.th = [1.5, 1, 0, 0.5, 0]; st.round = 1; st.path = [REF[2]]; group(st); }
+    VZ.stage('#v-grpo', {
+      height: function (w) { return w < 620 ? 640 : 430; },
+      state: { seed: 2, step: 0 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Sample a group: eight responses to the same prompt, drawn from the current policy.',
+          'Score: a program checks each final answer. Right gets 1, wrong gets 0.',
+          'Compare with the group: subtract the group’s mean reward and divide by its standard deviation. The advantages sum to zero.',
+          'Update: responses with a positive advantage become more likely, the others less, by a limited amount per round. Outlines show the old probabilities.'] },
+        { type: 'button', label: 'Next round', onClick: function (st) { advance(st); } },
+        { type: 'button', label: 'Run 10 rounds', onClick: function (st) { for (var i = 0; i < 10; i++) advance(st); } },
+        { type: 'button', label: 'Start over', onClick: function (st) { st.seed++; reset(st); } }
+      ],
+      init: reset,
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, k = VZ.prog(s.stepT, 0.5), W = narrow ? s.w - 24 : s.w * 0.55, cw = W / G, x0 = 12;
+        VZ.text(ctx, 'Round ' + st.round + ': a group of eight responses', x0, 18, { size: 13, weight: 600 });
+        var base = 170, amp = 26;
+        st.g.forEach(function (g, i) {
+          var x = x0 + i * cw, ok = st.rew[i], shown = st.step >= 1;
+          VZ.rrect(ctx, x + 2, 36, cw - 4, 40, 7, { fill: shown ? VZ.mix(C.panel, ok ? C.green : C.rose, 0.4) : C.panel, stroke: C.axis }); VZ.text(ctx, L5[g], x + cw / 2, 56, { size: 17, weight: 700, align: 'center' });
+          if (shown) VZ.text(ctx, String(ok), x + cw / 2, 92, { size: 13, mono: true, align: 'center', color: ok ? C.green : C.rose, alpha: st.step === 1 ? k : 1 });
+          if (st.step >= 2) { var h = VZ.clamp(st.adv[i], -2.9, 2.9) * amp * (st.step === 2 ? k : 1); VZ.rrect(ctx, x + cw * 0.22, h >= 0 ? base - h : base, cw * 0.56, Math.max(1.5, Math.abs(h)), 3, { fill: h >= 0 ? C.green : C.rose }); }
+        });
+        VZ.text(ctx, st.step >= 1 ? 'mean reward ' + VZ.fmt(st.m, 3) : 'rewards: not scored yet', x0 + 2, 270, { size: 12.5, color: C.dim });
+        if (st.step >= 2) { VZ.line(ctx, x0, base, x0 + W, base, { color: C.axis }); var up = st.adv[st.rew.indexOf(1)], dn = st.adv[st.rew.indexOf(0)]; VZ.text(ctx, st.m === 0 || st.m === 1 ? 'all the same: every advantage is 0, nothing to learn' : 'advantage: right ' + '+' + VZ.fmt(up, 2) + ', wrong −' + VZ.fmt(Math.abs(dn), 2), x0 + 2, 290, { size: 12.5, weight: 600, color: C.amber }); }
+        var R = narrow ? { x: 12, y: 340, w: s.w - 24, h: 130 } : { x: s.w * 0.55 + 44, y: 40, w: s.w * 0.45 - 60, h: 236 };
+        VZ.text(ctx, 'Policy: probability of each response', R.x, R.y - (narrow ? 16 : 22), { size: 13, weight: 600 });
+        var show = st.step === 3 ? st.p.map(function (v, i) { return VZ.lerp(v, st.pn[i], k); }) : st.p;
+        VZ.bars(ctx, show, R, { max: 1, labels: L5, labelW: 22, color: function (i) { return i === 2 ? C.green : C.blue; } });
+        if (st.step === 3) st.p.forEach(function (v, i) { var rh = R.h / 5, wm = R.w - 22 - 46; VZ.rrect(ctx, R.x + 22, R.y + i * rh + rh * 0.16, Math.max(2, wm * v), rh * 0.68, 4, { stroke: C.white, width: 1.5 }); });
+        var Q = VZ.plot(ctx, narrow ? { x: 4, y: 488, w: s.w - 10, h: 148 } : { x: 4, y: 306, w: s.w - 12, h: 120 }, { xmin: 1, xmax: Math.max(20, st.round), ymin: 0, ymax: 1.05, yticks: [0, 0.5, 1], xlabel: 'round', ylabel: 'P(C)' });
+        VZ.curve(ctx, Q, VZ.range(st.path.length).map(function (i) { return i + 1; }), st.path, { color: C.green, width: 2.5 }); VZ.circle(ctx, Q.X(st.round), Q.Y(st.path[st.path.length - 1]), 5, { fill: C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'Why can a small transformer add long numbers with a scratchpad when it fails to write the answer directly?',
+      options: ['The scratchpad changes its weights', 'Each written step is input to a further pass, so the work is spread over many passes and carries are stored in the text', 'The scratchpad makes the numbers shorter', 'It is allowed to look up the answer'],
+      answer: 1, why: 'The work per token is fixed. Writing steps adds passes and memory. See “Writing steps buys computation”.' },
+    { q: 'For one question, a model’s samples give the right answer 35% of the time, wrong answer X 45% of the time, and other answers 20%. What does a vote over 1,000 samples return?',
+      options: ['The right answer, since errors average out', 'X, almost surely', 'The right answer about 35% of the time', 'It cannot be predicted'],
+      answer: 1, why: 'Voting converges to the most common answer, and here that is a mistake the model prefers. See “Self-consistency: ask several times and vote”.' },
+    { q: 'Each attempt at a program is right with probability 0.2, and a perfect test suite is available. What is the chance that at least one of 10 independent attempts is right?',
+      options: ['20%', '50%', 'About 89%', '100%'],
+      answer: 2, why: 'All ten fail with probability \\(0.8^{10} \\approx 0.107\\), so at least one succeeds with probability about 0.89, and the tests tell you which. A vote would gain nothing like that. See “Search with a verifier”.' },
+    { q: 'In a group of 4 responses the rewards are 1, 1, 1, 1. What does the group-relative update do with this prompt?',
+      options: ['Raises the probability of all four equally', 'Lowers all of them to keep the policy stable', 'Nothing: every advantage is 0', 'Removes the prompt from the vocabulary'],
+      answer: 2, why: 'The advantage is the reward relative to the group. With no differences there is no signal, so useful prompts are those the model solves only sometimes. See “Training a model to reason”.' },
+    { q: 'A model writes a careful chain and a correct answer. You change a number in the middle of the chain, let it continue, and it gives the original answer. What does this suggest?',
+      options: ['The model did not depend on that step, so the chain is not a full account of how it answers', 'The chain is faithful', 'The model corrected your edit, which proves that it reasons', 'The answer was wrong'],
+      answer: 0, why: 'If the answer does not move when a step it supposedly rests on is changed, that step was not doing the work. The model may also have noticed and ignored the edit, which more edits can test. See “Is the written reasoning the real reasoning?”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

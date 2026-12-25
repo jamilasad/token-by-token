@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 43 · Interpretability II: features and circuits · Token by Token</title>
+<meta name="description" content="Why one neuron means many things, how superposition packs features into too few dimensions, how sparse autoencoders pull them apart, how an induction circuit works, and how to steer a model.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r43">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Interpretability II: features and circuits</h1>
+  <p class="lede">Last week you found out where information sits. This week you ask what it is made of. You will watch a model store five things in two dimensions, build a tool that takes them apart again, and trace a complete algorithm through two attention heads.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 42 you treated a state as one object: patch it, probe it, delete it. A state is a vector of many numbers, and it carries many facts at once. To explain a model you need the parts. Two kinds of part have proved useful. A <span class="term">feature</span> is a property of the input that the model represents as a direction in its state. A <span class="term">circuit</span> is a group of components that together compute something from features.</p>
+  <p>The method is the one you met last week: work where the truth is known. We build data from features we chose ourselves, so that a tool that claims to find features can be marked right or wrong.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain superposition and predict when a model will use it.</li>
+    <li>Say why a single neuron often responds to unrelated things.</li>
+    <li>Write the loss of a sparse autoencoder and score its features against a known truth.</li>
+    <li>Describe the two steps of an induction circuit and detect each head from its attention.</li>
+    <li>Split a head into where it looks and what it copies, and read both from the weights.</li>
+    <li>Steer a small model by adding a direction, and measure what it costs.</li>
+  </ul>
+</section>
+
+<section id="superposition">
+  <h2>More features than dimensions</h2>
+  <p>The hopeful picture is that each neuron stands for one thing: a “French” neuron, a “digit” neuron. People looked, and found many neurons that respond to several unrelated things. Such a neuron is called <span class="term">polysemantic</span>, meaning “of many meanings”. Why would training produce that?</p>
+  <p>Count. A layer has a few hundred or a few thousand neurons. The world has far more properties worth noticing. If each needed its own neuron, or its own perpendicular direction, most would be dropped. But most properties are absent from most inputs. A sentence is rarely about chess and volcanoes and tax law together. Features that are usually absent are called <span class="term">sparse</span>, and sparse features can share space.</p>
+  <p>Here is the smallest model that shows it. Take \(n\) features, each a number between 0 and 1 that is present with probability \(p\) and zero otherwise. Squeeze them into 2 numbers with a matrix \(W\), then read them back with the same matrix transposed, a bias and a ReLU:</p>
+  <div class="math-block">\[ h = W x, \qquad \hat{x} = \operatorname{ReLU}(W^{\top} h + b) \]</div>
+  <p>Column \(i\) of \(W\) is the direction given to feature \(i\). Train it to reproduce its input, and look at where the columns end up. The figure trains this model while you watch.</p>
+
+  <figure class="viz" id="v-super">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Five features, two dimensions, trained live.</strong> Left: each arrow is the direction the model gives to one feature. Right: the table \(W^{\top}W\), whose off-diagonal cells show how much one feature leaks into another. The figure runs real gradient descent. Change how often features occur or how many there are, and the training restarts.</figcaption>
+  </figure>
+
+  <p>Try three settings. With presence at 1.00, all features always occur, the model keeps the two most important ones at right angles and drops the rest: their arrows shrink to nothing. (Feature 1 counts most in the loss here, and each later one counts 10% less.) Lower the presence to about 0.3, and a third and a fourth appear, in opposite pairs. At 0.05, all five are stored, spread out like the points of a pentagon.</p>
+  <p>Storing more features than there are dimensions is called <span class="term">superposition</span>. It has a cost, <span class="term">interference</span>. Five directions in a plane cannot all be perpendicular, so when feature 1 is on, a little of it shows up in the readouts of its neighbors. The ReLU makes that affordable. A leak that is negative is cut to zero, and a small positive one is cancelled by a negative bias. Only when two neighbors occur together does the leak do damage, and with sparse features that is rare.</p>
+  <p>Now the puzzle of the confusing neuron is solved. In the notebook, 12 features share 5 dimensions, and each of the 5 neurons responds clearly to between five and ten of them. No feature is missing. None of them is a neuron. They are directions.</p>
+</section>
+
+<section id="sae">
+  <h2>Sparse autoencoders: taking the mixture apart</h2>
+  <p>In a real model you see the activations and not the features. Can you recover a list of directions from the mixture alone? You have one clue: each activation is the sum of <em>few</em> features. So search for a long list of directions such that every activation can be rebuilt from only a few of them.</p>
+  <p>That is a <span class="term">sparse autoencoder</span>. An encoder turns an activation \(h\) into codes \(f\), more codes than \(h\) has dimensions. A decoder rebuilds \(h\) from them:</p>
+  <div class="math-block">\[ f = \operatorname{ReLU}\big(E(h - b_d) + b_e\big), \qquad \hat{h} = D f + b_d, \qquad \mathcal{L} = \lVert h - \hat{h} \rVert^2 + \lambda \sum_i f_i \]</div>
+  <p>Each code is called a <span class="term">latent</span>, and the matching column of \(D\) is the direction it stands for. The first term of the loss asks for a faithful copy. The second charges for every bit of activation, which pushes most codes to exactly zero. The number \(\lambda\) sets the exchange rate. The columns of \(D\) are held at length 1. Otherwise the model could avoid the charge by making the codes tiny and the columns huge.</p>
+
+  <figure class="viz" id="v-sae">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Can it find the five directions?</strong> The dots are activations: sums of a few of five true directions (dashed, a regular pentagon placed by hand). A sparse autoencoder with eight latents sees only the dots. Its decoder directions are the solid arrows, trained live, and faint ones are rarely active. Change the penalty and watch whether the arrows settle on the dashed lines.</figcaption>
+  </figure>
+
+  <p>Set the penalty to 0 first. The reconstruction becomes nearly perfect, and the arrows stop wherever they happen to be. Any set of directions that spans the plane can rebuild every point, so nothing pulls them toward the true ones. Now raise the penalty to about 0.3. The arrows swing onto the dashed lines, because using the true directions is the cheapest way to describe the data. At the maximum the charge is so high that the model leaves much of the data unexplained.</p>
+  <p>The notebook repeats this with 12 true features in 5 dimensions and 24 latents, where you could not check by eye. A feature counts as recovered when some latent has a cosine similarity above 0.95 with it.</p>
+  <table>
+    <thead><tr><th>Method</th><th>Recovered</th><th>Active latents per sample</th><th>Variance left unexplained</th></tr></thead>
+    <tbody>
+      <tr><td>24 random directions</td><td>0 of 12</td><td></td><td></td></tr>
+      <tr><td>Penalty 0</td><td>1 of 12</td><td>6.98</td><td>0.0%</td></tr>
+      <tr><td>Penalty 0.03</td><td>6 of 12</td><td>4.06</td><td>0.3%</td></tr>
+      <tr><td>Penalty 0.2</td><td>12 of 12</td><td>1.69</td><td>5.7%</td></tr>
+      <tr><td>Penalty 1.0</td><td>9 of 12</td><td>0.73</td><td>53.5%</td></tr>
+    </tbody>
+  </table>
+  <p>The true number of features present per sample is 1.3. Look at the first row with a penalty of zero: the best reconstruction in the table, and almost no true feature found. <strong>Reconstruction quality is not evidence that the features are right.</strong> In a real model the “recovered” column does not exist, which is why people judge latents by what activates them and by what happens when they are changed.</p>
+  <p>Two practical troubles show up even here. Some latents never activate again after a bad start. They are called <span class="term">dead</span>, and large autoencoders need tricks to avoid them. And the penalty pulls every code down a little, so strengths are systematically too small.</p>
+</section>
+
+<section id="induction">
+  <h2>An induction circuit, end to end</h2>
+  <p>Features are the nouns. Circuits are the verbs. The best-known one solves a small problem that occurs all the time in text: something appeared before, and now it is starting again. If a story mentioned “Mira Okafor” once, then after the next “Mira” a good guess is “Okafor”. The rule needs no knowledge of the name:</p>
+  <blockquote>Find an earlier copy of the current token. Predict the token that came after it.</blockquote>
+  <p>An attention head that carries this out is called an <span class="term">induction head</span>. To grow one, the notebook trains a two-layer transformer with attention only, one head per layer, on sequences of random letters in which a block repeats. The block length varies, so counting back a fixed number of places does not work.</p>
+  <p>Why two layers? Suppose the current token is “f” and an earlier “f” was followed by “c”. The head has to look at the “c”. But the position holding “c” knows only that it is a “c”. Somebody has to tell it that its predecessor was “f”. That is the job of layer 1.</p>
+
+  <figure class="viz" id="v-induct">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Two heads, one algorithm.</strong> This is the trained model from the notebook, running in the page. Move the current position along the sequence and step through what each layer does for it. The grid shows the full attention pattern of the layer being explained: rows look, columns are looked at. Then remove a layer and watch the prediction.</figcaption>
+  </figure>
+
+  <p>Place the current position somewhere in the second copy and step through. Then place it in the first copy, where nothing has repeated yet: layer 2's attention lands somewhere arbitrary and the prediction is a guess. In the grid for layer 2 the organized stripes begin exactly where the repetition does.</p>
+  <h3>Finding such heads, and testing them</h3>
+  <p>In a bigger model you do not know which head does what, so you score them all on repeated random tokens. The <span class="term">previous-token score</span> is the average attention from a position to the one before it. The <span class="term">induction score</span> is the average attention from a position to the places right after earlier copies of its token. Here layer 1 scores 0.87 on the first and layer 2 scores 0.98 on the second.</p>
+  <p>A score is a pattern, and week 42 taught you not to stop there. Ablate. The loss on repeated tokens is 0.01 for the intact model. Without layer 1 it is 6.15, and without layer 2 it is 3.45. Guessing uniformly among 24 letters would give 3.18. Neither head is any use without the other.</p>
+
+  <figure class="viz" id="v-emerge">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The circuit arrives suddenly.</strong> True measurements from the notebook's training run, taken every 20 steps. The loss on repeated tokens is in rose, with a one-layer model in gray for comparison. The two scores share the right-hand scale from 0 to 1. Move the slider through training and compare the loss with the scores.</figcaption>
+  </figure>
+
+  <p>The loss falls gently for 60 steps, then drops from 2.45 to 0.27 within 40, just as the induction score climbs. Half a circuit earns little, so there is little to see until both halves work. The one-layer model never gets there. Researchers have reported a similar bump in the training curves of larger language models at the time induction heads form, and have argued that these heads contribute to learning from examples in the prompt.</p>
+</section>
+
+<section id="circuits">
+  <h2>Circuits: where to look, what to copy</h2>
+  <p>An attention head does two things that can be studied apart. Its queries and keys decide <em>where to look</em>. Its values and its output matrix decide <em>what to copy</em> from there. Because both are products of matrices, you can write each as a table with one row and one column per token, without running any input.</p>
+  <ul>
+    <li><strong>What layer 2 copies.</strong> Push each token's embedding through layer 2's value and output matrices and then the readout. The result says which output token gets a push when the head attends to a given token.</li>
+    <li><strong>Where layer 2 looks.</strong> Make a query from each token. Make a key from what <em>layer 1 writes</em> when it attends to each token. Their dot products say which label the head searches for.</li>
+  </ul>
+<pre><code class="language-python">E = model.token.weight                         # (24, 32): one row per token
+h1, h2 = model.heads
+copy_table  = model.readout(h2.o(h2.v(E)))     # attend to a -> push up which token?
+label       = h1.o(h1.v(E))                    # what layer 1 writes for each token
+match_table = h2.q(E) @ h2.k(label).T          # current token a, label b -> score</code></pre>
+  <p>Both tables are diagonal: in all 24 rows of both, the largest entry is the token itself. In words: look for the label that equals the current token, and copy whatever you find there. The keys of layer 2 are built from the output of layer 1. When one head's input is another head's output in this way, the heads <span class="term">compose</span>, and composition is what turns heads into circuits.</p>
+  <p>This is what a finished explanation looks like: a rule in words, the parts that carry it out, an intervention showing that the parts are needed, and weights that implement the rule on every input, seen or unseen. Researchers have traced larger circuits in real language models, such as the set of heads that decides which of two names completes a sentence. Those have dozens of parts, some of them backups that wake up only when another part is removed, and the explanation covers most of the behavior and not all of it.</p>
+</section>
+
+<section id="steering">
+  <h2>Steering with a feature direction</h2>
+  <p>If a direction means something, adding it should do something. <span class="term">Steering</span> adds a multiple of a direction \(v\) to the residual stream while the model runs: \(h \leftarrow h + \alpha v\). The direction can come from a sparse autoencoder's decoder. If you can name the property, there is a cheaper way: run inputs that have it and inputs that lack it, and subtract the average states. That is a <span class="term">difference of means</span>.</p>
+  <p>The notebook trains a one-block model on small sentences such as “lovely the film was warm and bright”. The first word sets the mood and the adjectives follow it. The direction \(v\) is the mean state after pleasant openings minus the mean state after unpleasant ones.</p>
+
+  <figure class="viz" id="v-steer">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Add a direction, move the words.</strong> The numbers are from the notebook's small language model. Its readout is linear, so the logits after steering are the original logits plus \(\alpha\) times the direction's own logits, and the page computes them exactly. Choose a prompt and a strength. The random direction has the same length and serves as a control.</figcaption>
+  </figure>
+
+  <p>Start with the neutral prompt: half a unit of the direction decides the mood. Then take “awful the film was” and find the strength that makes the pleasant words win against an explicit cue. Now switch to “awful the film”, where the only grammatical next word is “was”, and raise the strength. At some point the grammar breaks. The added vector is not a pure mood. It also carries whatever else differed on average, and at large strength it drowns out the rest of the state.</p>
+  <p>So every steering result needs three numbers: the effect, the damage to everything else, and what a random direction of the same length does.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Superposition means the model is badly trained.”</strong> In the toy it is the lowest-loss solution when features are sparse. The model that refuses to share space stores less.</li>
+    <li><strong>“A sparse autoencoder with low error has found the model's features.”</strong> With no penalty the error was zero and 1 of 12 features was found. Error, sparsity and effects on behavior must be judged together.</li>
+    <li><strong>“More latents are always better.”</strong> Extra latents can split one feature into several narrow ones, or die. How many features a real model has is not a well-posed count: it depends on how finely you slice.</li>
+    <li><strong>“Induction heads memorize sequences.”</strong> The training blocks are random and never repeat between sequences. The weights hold a rule, and the content comes from the current input.</li>
+    <li><strong>“If steering toward X works, the direction means X and nothing else.”</strong> It shows that the direction is enough to produce X. It may carry baggage, as the broken grammar shows.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Toy models earn their keep by giving a method something to be wrong about. Before you apply a new tool to a large model, plant the answer in a small one and see whether the tool finds it. Open questions remain: whether real features are directions at all, how to score a decomposition without a truth to compare with, and how to find circuits without a human guessing the task first.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Steering is a cheap knob: no training, one vector, adjustable at run time. It is worth trying for tone or for reducing one unwanted habit when you control the model's weights. Treat it as a change to the model. Rerun your full evaluation at the strength you ship, because the damage appears in places you did not aim at. Prompting and fine-tuning are usually more predictable.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>When features are sparse, a model can store more of them than it has dimensions, and pays with interference.</li>
+    <li>That is why single neurons are often polysemantic and directions are the better unit.</li>
+    <li>A sparse autoencoder recovers directions by paying for every active latent, and good reconstruction alone does not show that it succeeded.</li>
+    <li>An induction circuit labels each position with its previous token, then matches the current token to a label and copies what stands there.</li>
+    <li>A head separates into where to look and what to copy, and both can be read from the weights as token-by-token tables.</li>
+    <li>Steering tests a direction by adding it, and it works only within a window of strengths.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors, FC = [C.blue, C.amber, C.green, C.rose, C.violet, C.teal, C.orange, C.white];
+  /* Adam for a flat array of parameters */
+  function Adam(n, lr) { var m = new Float64Array(n), v = new Float64Array(n), t = 0; return function (p, g) { t++; var a = 1 - Math.pow(0.9, t), b = 1 - Math.pow(0.999, t); for (var i = 0; i < n; i++) { m[i] = 0.9 * m[i] + 0.1 * g[i]; v[i] = 0.999 * v[i] + 0.001 * g[i] * g[i]; p[i] -= lr * (m[i] / a) / (Math.sqrt(v[i] / b) + 1e-8); } }; }
+
+  /* ---------------------------------------------------------------- figure 1: superposition, trained live */
+  (function () {
+    function reset(st) {
+      var n = st.n, r = VZ.rng(st.seed * 31 + n); st.r = r; st.par = new Float64Array(3 * n); /* W row 0, W row 1, b */
+      for (var i = 0; i < 2 * n; i++) st.par[i] = 0.3 * r.normal(); st.opt = Adam(3 * n, 0.015); st.it = 0; st.loss = null;
+    }
+    function train(st, k) {
+      var n = st.n, P = st.par, B = 96;
+      while (k--) {
+        var g = new Float64Array(3 * n), L = 0;
+        for (var s = 0; s < B; s++) {
+          var x = [], h0 = 0, h1 = 0, e = [], w0 = 0, w1 = 0, i;
+          for (i = 0; i < n; i++) { x.push(st.r() < st.p ? st.r() : 0); h0 += P[i] * x[i]; h1 += P[n + i] * x[i]; }
+          for (i = 0; i < n; i++) { var pre = P[i] * h0 + P[n + i] * h1 + P[2 * n + i], out = Math.max(0, pre), im = Math.pow(0.9, i), d = out - x[i]; L += im * d * d / B; e.push(pre > 0 ? 2 * im * d / B : 0); w0 += P[i] * e[i]; w1 += P[n + i] * e[i]; }
+          for (i = 0; i < n; i++) { g[i] += h0 * e[i] + w0 * x[i]; g[n + i] += h1 * e[i] + w1 * x[i]; g[2 * n + i] += e[i]; }
+        }
+        st.opt(P, g); st.it++; st.loss = st.loss == null ? L : 0.97 * st.loss + 0.03 * L;
+      }
+    }
+    VZ.stage('#v-super', {
+      height: function (w) { return w < 620 ? 660 : Math.min(420, w - 285); },
+      animate: true, state: { seed: 1 },
+      controls: [
+        { type: 'slider', key: 'p', label: 'A feature is present with probability', min: 0.05, max: 1, step: 0.05, value: 0.05, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'n', label: 'Features', min: 3, max: 8, step: 1, value: 5 },
+        { type: 'button', label: 'Restart', onClick: function (st) { st.seed++; reset(st); } },
+        { type: 'button', label: 'Run 500 steps', onClick: function (st) { train(st, 500); } }
+      ],
+      init: function (st) { reset(st); train(st, 100); },
+      onChange: function (k, v, st) { reset(st); },
+      tick: function (s, st) { if (st.it < 4000) train(st, 8); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? Math.min(s.w - 40, 300) : s.h - 60, n = st.n, P = st.par;
+        var L = { x: narrow ? (s.w - side) / 2 : 20, y: 40 }, cx = L.x + side / 2, cy = L.y + side / 2, sc = side / 2 / 1.55, stored = 0;
+        VZ.text(ctx, 'Directions of ' + n + ' features in 2 dimensions', narrow ? 14 : L.x, 20, { size: 13, weight: 600 });
+        VZ.rrect(ctx, L.x, L.y, side, side, 10, { fill: C.panel });
+        VZ.line(ctx, L.x + 8, cy, L.x + side - 8, cy, { color: C.axis }); VZ.line(ctx, cx, L.y + 8, cx, L.y + side - 8, { color: C.axis });
+        VZ.circle(ctx, cx, cy, sc, { stroke: C.grid, width: 1.5 });
+        for (var i = 0; i < n; i++) {
+          var a = P[i], b = P[n + i], len = Math.hypot(a, b), k = len > 1.48 ? 1.48 / len : 1; if (len > 0.5) stored++;
+          VZ.arrow(ctx, cx, cy, cx + a * k * sc, cy - b * k * sc, { color: FC[i], width: 3 });
+          var lx = cx + a * k * sc + (len > 0.12 ? a / len * 11 : 0), ly = cy - b * k * sc - (len > 0.12 ? b / len * 11 : 0);
+          if (len > 0.3) VZ.text(ctx, String(i + 1), VZ.clamp(lx, L.x + 8, L.x + side - 8), VZ.clamp(ly, L.y + 8, L.y + side - 8), { size: 13, weight: 700, color: FC[i], align: 'center' });
+        }
+        var R = narrow ? { x: 14, y: L.y + side + 42, w: s.w - 28, h: 176 } : { x: L.x + side + 34, y: 58, w: s.w - side - 74, h: side - 110 };
+        VZ.text(ctx, 'WᵀW: rows are outputs, columns are inputs', R.x, R.y - 20, { size: 12.5, weight: 600 });
+        var G = VZ.range(n).map(function (i) { return VZ.range(n).map(function (j) { return P[i] * P[j] + P[n + i] * P[n + j]; }); });
+        VZ.heatmap(ctx, G, R, { scale: 'div', min: -1.3, max: 1.3, rowLabels: VZ.range(n).map(function (i) { return String(i + 1); }), labelW: 20, fmt: function (v) { return VZ.fmt(v, 1); } });
+        var y = R.y + R.h + 24;
+        VZ.text(ctx, stored + ' of ' + n + ' features stored', R.x, y, { size: 17, weight: 700, color: stored > 2 ? C.amber : C.green });
+        VZ.text(ctx, 'step ' + st.it + (st.loss == null ? '' : '   loss ' + VZ.fmt(st.loss, 4)), R.x, y + 24, { size: 12, mono: true, color: C.dim });
+        if (!narrow) VZ.text(ctx, stored > 2 ? 'more features than dimensions: superposition' : 'no more features than dimensions', R.x, y + 46, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: a sparse autoencoder, trained live */
+  (function () {
+    var K = 8, T = VZ.range(5).map(function (i) { var a = 0.35 + i * 2 * Math.PI / 5; return [Math.cos(a), Math.sin(a)]; });
+    var r0 = VZ.rng(77), DATA = [];
+    while (DATA.length < 1500) { var h = [0, 0], on = 0; for (var i = 0; i < 5; i++) if (r0() < 0.05) { var v = 0.15 + 0.85 * r0(); h[0] += v * T[i][0]; h[1] += v * T[i][1]; on++; } if (on) DATA.push([h[0], h[1], on]); }
+    var trueOn = VZ.mean(DATA.map(function (d) { return d[2]; }));
+    /* parameters: E (2K), D (2K), be (K), bd (2) */
+    function reset(st) {
+      var r = VZ.rng(st.seed * 13 + 4); st.r = r; st.P = new Float64Array(5 * K + 2);
+      for (var k = 0; k < K; k++) { var a = r() * 6.283; st.P[2 * k] = st.P[2 * K + 2 * k] = Math.cos(a); st.P[2 * k + 1] = st.P[2 * K + 2 * k + 1] = Math.sin(a); }
+      st.opt = Adam(5 * K + 2, 0.01); st.it = 0; measure(st);
+    }
+    function code(P, h, k) { return P[2 * k] * (h[0] - P[5 * K]) + P[2 * k + 1] * (h[1] - P[5 * K + 1]) + P[4 * K + k]; }
+    function train(st, n) {
+      var P = st.P, B = 128;
+      while (n--) {
+        var g = new Float64Array(P.length);
+        for (var s = 0; s < B; s++) {
+          var h = DATA[st.r.int(DATA.length)], f = [], a = P[5 * K] - h[0], b = P[5 * K + 1] - h[1], k;
+          for (k = 0; k < K; k++) { f.push(Math.max(0, code(P, h, k))); a += f[k] * P[2 * K + 2 * k]; b += f[k] * P[2 * K + 2 * k + 1]; }
+          a *= 2 / B; b *= 2 / B; g[5 * K] += a; g[5 * K + 1] += b;
+          for (k = 0; k < K; k++) if (f[k] > 0) {
+            g[2 * K + 2 * k] += a * f[k]; g[2 * K + 2 * k + 1] += b * f[k]; var d = a * P[2 * K + 2 * k] + b * P[2 * K + 2 * k + 1] + st.lam / B;
+            g[4 * K + k] += d; g[2 * k] -= d * (P[5 * K] - h[0]); g[2 * k + 1] -= d * (P[5 * K + 1] - h[1]); g[5 * K] -= d * P[2 * k]; g[5 * K + 1] -= d * P[2 * k + 1];
+          }
+        }
+        st.opt(P, g); st.it++;
+        for (k = 0; k < K; k++) { var l = Math.hypot(P[2 * K + 2 * k], P[2 * K + 2 * k + 1]) || 1; P[2 * K + 2 * k] /= l; P[2 * K + 2 * k + 1] /= l; }
+      }
+      measure(st);
+    }
+    function measure(st) {
+      var P = st.P, use = VZ.range(K).map(function () { return 0; }), err = 0, tot = 0, act = 0, N = 400;
+      for (var s = 0; s < N; s++) { var h = DATA[s], a = P[5 * K], b = P[5 * K + 1]; for (var k = 0; k < K; k++) { var f = Math.max(0, code(P, h, k)); if (f > 0.01) { act++; use[k] += 1 / N; } a += f * P[2 * K + 2 * k]; b += f * P[2 * K + 2 * k + 1]; } err += (a - h[0]) * (a - h[0]) + (b - h[1]) * (b - h[1]); tot += h[0] * h[0] + h[1] * h[1]; }
+      st.use = use; st.err = err / tot; st.act = act / N;
+      st.best = T.map(function (t) { var m = -1; for (var k = 0; k < K; k++) if (use[k] > 0.005) m = Math.max(m, t[0] * P[2 * K + 2 * k] + t[1] * P[2 * K + 2 * k + 1]); return m; });
+    }
+    VZ.stage('#v-sae', {
+      height: function (w) { return w < 620 ? 620 : Math.min(420, w - 320); },
+      animate: true, state: { seed: 1 },
+      controls: [
+        { type: 'slider', key: 'lam', label: 'Sparsity penalty λ', min: 0, max: 1.5, step: 0.05, value: 0.3, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'button', label: 'Restart', onClick: function (st) { st.seed++; reset(st); } },
+        { type: 'button', label: 'Run 500 steps', onClick: function (st) { train(st, 500); } }
+      ],
+      init: function (st) { reset(st); train(st, 60); },
+      onChange: function (k, v, st) { reset(st); },
+      tick: function (s, st) { if (st.it < 4000) train(st, 6); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? Math.min(s.w - 40, 310) : s.h - 60, ox = narrow ? (s.w - side) / 2 : 20, cx = ox + side / 2, cy = 40 + side / 2, sc = side / 2 / 1.6, P = st.P;
+        VZ.text(ctx, 'Activations and directions', narrow ? 14 : ox, 20, { size: 13, weight: 600 });
+        VZ.rrect(ctx, ox, 40, side, side, 10, { fill: C.panel });
+        ctx.save(); ctx.beginPath(); ctx.rect(ox, 40, side, side); ctx.clip();
+        for (var i = 0; i < 500; i++) VZ.circle(ctx, cx + DATA[i][0] * sc, cy - DATA[i][1] * sc, 1.8, { fill: C.blue, alpha: 0.5 });
+        T.forEach(function (t) { VZ.line(ctx, cx, cy, cx + t[0] * sc * 1.5, cy - t[1] * sc * 1.5, { color: C.green, width: 2, dash: [6, 6] }); });
+        for (var k = 0; k < K; k++) VZ.arrow(ctx, cx, cy, cx + P[2 * K + 2 * k] * sc * 1.25, cy - P[2 * K + 2 * k + 1] * sc * 1.25, { color: C.amber, width: 3, alpha: st.use[k] > 0.005 ? 0.45 + Math.min(0.55, st.use[k] * 4) : 0.16 });
+        ctx.restore();
+        var x = narrow ? 16 : ox + side + 34, y = narrow ? 40 + side + 26 : 30, w = s.w - x - 20, rec = st.best.filter(function (b) { return b > 0.98; }).length;
+        VZ.legend(ctx, [{ label: 'true', color: C.green }, { label: 'learned', color: C.amber }, { label: 'activations', color: C.blue }], x, y, { size: 12 });
+        VZ.text(ctx, rec + ' of 5 true directions matched', x, y + 34, { size: 17, weight: 700, color: rec === 5 ? C.green : C.amber });
+        VZ.text(ctx, 'match: cosine above 0.98. Random arrows get about 2.', x, y + 56, { size: 11.5, color: C.dim });
+        var rows = [['best cosine per true direction, worst case', VZ.fmt(VZ.min(st.best), 3)], ['active latents per sample (truth ' + VZ.fmt(trueOn, 2) + ')', VZ.fmt(st.act, 2)], ['left unexplained', VZ.fmt(st.err * 100, 1) + '%'], ['dead or nearly dead latents', st.use.filter(function (u) { return u <= 0.005; }).length + ' of 8'], ['training step', String(st.it)]];
+        rows.forEach(function (row, j) { var yy = y + 90 + j * (narrow ? 26 : 34); VZ.text(ctx, row[0], x, yy, { size: narrow ? 11.5 : 12.5, color: C.dim }); VZ.text(ctx, row[1], x + w, yy, { size: 13, mono: true, align: 'right' }); if (j < 4) VZ.line(ctx, x, yy + (narrow ? 13 : 17), x + w, yy + (narrow ? 13 : 17), { color: C.grid, width: 1 }); });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- the trained induction model from notebooks/r43/lesson */
+  var WMETA = [["token.weight",[24,32],1.82284],["position.weight",[24,32],1.58806],["heads.0.q.weight",[32,32],0.69834],["heads.0.k.weight",[32,32],0.865918],["heads.0.v.weight",[32,32],0.648449],["heads.0.o.weight",[32,32],0.649307],["heads.1.q.weight",[32,32],0.833809],["heads.1.k.weight",[32,32],0.833056],["heads.1.v.weight",[32,32],0.965659],["heads.1.o.weight",[32,32],0.944747],["readout.weight",[24,32],0.54187]];
+  var WDATA = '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';
+  var D = 32, N = 24, ABC = 'abcdefghijklmnopqrstuvwx'.split('');
+  var M = (function () {
+    var bin = atob(WDATA), w = {}, off = 0;
+    WMETA.forEach(function (m) { var size = m[1][0] * m[1][1], a = new Float32Array(size); for (var i = 0; i < size; i++, off += 2) { var v = bin.charCodeAt(off) | (bin.charCodeAt(off + 1) << 8); if (v > 32767) v -= 65536; a[i] = v / 32767 * m[2]; } w[m[0]] = { a: a, r: m[1][0], c: m[1][1] }; });
+    return w;
+  })();
+  function mul(name, x) { var W = M[name], y = new Float32Array(W.r); for (var i = 0; i < W.r; i++) { var s = 0, o = i * W.c; for (var j = 0; j < W.c; j++) s += W.a[o + j] * x[j]; y[i] = s; } return y; }
+  function run(tok, removed) {
+    var H = tok.map(function (t, i) { var h = new Float32Array(D); for (var d = 0; d < D; d++) h[d] = M['token.weight'].a[t * D + d] + M['position.weight'].a[i * D + d]; return h; }), pats = [];
+    for (var l = 0; l < 2; l++) {
+      var p = 'heads.' + l, q = H.map(function (h) { return mul(p + '.q.weight', h); }), k = H.map(function (h) { return mul(p + '.k.weight', h); }), v = H.map(function (h) { return mul(p + '.v.weight', h); }), pat = [];
+      var out = H.map(function (_, i) { var sc = [], j, d; for (j = 0; j <= i; j++) { var s = 0; for (d = 0; d < D; d++) s += q[i][d] * k[j][d]; sc.push(s / Math.sqrt(D)); } var a = VZ.softmax(sc), z = new Float32Array(D); for (j = 0; j <= i; j++) for (d = 0; d < D; d++) z[d] += a[j] * v[j][d]; while (a.length < N) a.push(0); pat.push(a); return mul(p + '.o.weight', z); });
+      pats.push(pat); if (removed !== l + 1) H = H.map(function (h, i) { return h.map(function (x, d) { return x + out[i][d]; }); });
+    }
+    return { pats: pats, P: H.map(function (h) { return VZ.softmax(Array.from(mul('readout.weight', h))); }) };
+  }
+
+  /* ---------------------------------------------------------------- figure 3: induction */
+  (function () {
+    function calc(st) {
+      if (!st.seed && st.per === 8) st.x = VZ.range(N).map(function (i) { return [4, 19, 5, 2, 3, 17, 11, 18][i % 8]; }); /* the notebook's example */
+      else { var r = VZ.rng(st.seed * 53 + st.per), a = VZ.range(24); for (var i = 23; i > 0; i--) { var j = r.int(i + 1), t = a[i]; a[i] = a[j]; a[j] = t; } st.x = VZ.range(N).map(function (i) { return a[i % st.per]; }); }
+      st.res = run(st.x, st.cut); var L = 0, n = 0; for (var q = st.per; q < N - 1; q++) { L -= Math.log(Math.max(1e-12, st.res.P[q][st.x[q + 1]])); n++; } st.loss = L / n;
+    }
+    VZ.stage('#v-induct', {
+      height: function (w) { return w < 620 ? 700 : Math.min(620, w - 60); },
+      state: { seed: 0, step: 0, cut: 0, per: 8, t: 10 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Layer 1, earlier in the sequence: each position looks at the one before it and writes down the token it finds. This gives every position a label, “the token before me was …”.',
+          'Layer 2, at the current position: the query asks for a position whose label equals the current token. It finds the place right after the earlier copy.',
+          'Layer 2 copies the token standing there into the prediction. That is the token that followed last time.'] },
+        { type: 'slider', key: 't', label: 'Current position', min: 1, max: 23, step: 1, value: 11, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 'per', label: 'Block length', min: 7, max: 12, step: 1, value: 8 },
+        { type: 'select', key: 'cut', label: 'Remove', options: [[0, 'nothing'], [1, 'layer 1'], [2, 'layer 2']] },
+        { type: 'button', label: 'New letters', onClick: function (st) { st.seed++; calc(st); } }
+      ],
+      init: function (st) { st.t = 11; calc(st); }, onChange: function (k, v, st) { if (k === 'per' || k === 'cut') calc(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, x0 = 10, cw = (s.w - 20) / N, y = 104, t = st.t - 1, k = VZ.prog(s.stepT, 0.6), lay = st.step === 0 ? 0 : 1, res = st.res;
+        var cxOf = function (i) { return x0 + (i + 0.5) * cw; }, a2 = res.pats[1][t], src = VZ.argmax(a2), rep = t >= st.per;
+        /* arcs above the row: what layer 2 looks at from the current position */
+        if (st.step > 0) a2.forEach(function (w, j) { if (w > 0.04 && j < t) VZ.arc(ctx, cxOf(t), y - 3, cxOf(j), y - 3, { color: C.amber, width: 1 + 4 * w, alpha: k * (0.25 + 0.75 * w), bend: -Math.min(0.45, 150 / Math.max(60, cxOf(t) - cxOf(j)) * 0.5) * -1 * -1, head: 9 }); });
+        /* short arcs below the row: layer 1 labels */
+        for (var i = 1; i <= t; i++) { var w = res.pats[0][i][i - 1]; if (w > 0.1) VZ.arc(ctx, cxOf(i), y + 31, cxOf(i - 1), y + 31, { color: C.blue, width: 1 + 2 * w, bend: 0.7, alpha: st.step === 0 ? k * w : (i === src ? 1 : 0.22) }); }
+        st.x.forEach(function (tok, i) {
+          var cur = i === t, hot = st.step > 0 && i === src, next = i === t + 1;
+          VZ.rrect(ctx, x0 + i * cw + 1, y, cw - 2, 28, 4, { fill: cur ? VZ.mix(C.panel, C.blue, 0.55) : hot ? VZ.mix(C.panel, C.amber, 0.5) : C.panel, stroke: next ? C.green : null, width: 2, alpha: i > t + 1 ? 0.4 : 1 });
+          VZ.text(ctx, ABC[tok], cxOf(i), y + 14.5, { size: narrow ? 11.5 : 14, mono: true, weight: 600, align: 'center', color: i > t + 1 ? C.faint : C.ink });
+        });
+        VZ.text(ctx, 'copy 1', x0 + 2, 14, { size: 11, color: C.dim }); VZ.line(ctx, x0 + st.per * cw, 8, x0 + st.per * cw, y + 34, { color: C.faint, dash: [4, 4] }); VZ.text(ctx, 'repeats from here', x0 + st.per * cw + 6, 14, { size: 11, color: C.dim });
+        var msg = st.step === 0 ? 'Layer 1 attention from each position to the one before it (blue)' : !rep ? 'Still in copy 1: “' + ABC[st.x[t]] + '” has not occurred before' : 'Current “' + ABC[st.x[t]] + '” finds “' + ABC[st.x[src]] + '” with weight ' + VZ.fmt(a2[src], 2) + (src > 0 ? ', which follows “' + ABC[st.x[src - 1]] + '”' : '');
+        var mo = { size: narrow ? 11 : 13.5, weight: 600, lh: 15, color: st.step === 0 ? C.blue : C.amber };
+        if (VZ.measure(ctx, msg, mo) > s.w - 22) VZ.wrap(ctx, msg, 12, y + 50, s.w - 24, mo); else VZ.text(ctx, msg, 12, y + 62, mo);
+        /* grid */
+        var side = narrow ? Math.min(s.w - 30, 300) : Math.min(370, s.w - 327), G = { x: narrow ? 14 : 22, y: 214, w: side, h: side };
+        VZ.text(ctx, 'Attention pattern of layer ' + (lay + 1) + (st.cut === lay + 1 ? ' (output removed)' : ''), G.x, G.y - 18, { size: 12.5, weight: 600 });
+        VZ.heatmap(ctx, res.pats[lay], G, { color: lay ? C.amber : C.blue, min: 0, max: 1, values: false, gap: 0.6, hiRow: t });
+        /* prediction */
+        var R = narrow ? { x: 14, y: G.y + side + 40, w: s.w - 28, h: 84 } : { x: G.x + side + 40, y: 262, w: s.w - G.x - side - 62, h: 170 }, p = res.P[t], ord = VZ.range(24).sort(function (a, b) { return p[b] - p[a]; }).slice(0, 5), truth = t + 1 < N ? st.x[t + 1] : -1;
+        VZ.text(ctx, 'Predicted next token' + (truth >= 0 ? ' (truth: ' + ABC[truth] + ')' : ''), R.x, R.y - (narrow ? 16 : 24), { size: 13, weight: 600 });
+        VZ.bars(ctx, ord.map(function (o) { return p[o]; }), R, { max: 1, labels: ord.map(function (o) { return ABC[o]; }), labelW: 24, color: function (i) { return ord[i] === truth ? C.green : C.faint; } });
+        VZ.text(ctx, 'loss on repeats, this sequence: ' + VZ.fmt(st.loss, 2), R.x, narrow ? s.h - 18 : R.y + R.h + 28, { size: narrow ? 12.5 : 14, weight: 700, color: st.loss < 0.5 ? C.green : C.rose });
+        if (!narrow) VZ.wrap(ctx, 'Uniform guessing among 24 letters gives 3.18.' + (st.cut ? ' With layer ' + st.cut + ' removed, the other layer cannot do the job alone.' : ''), R.x, R.y + R.h + 46, R.w, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: the circuit forms (numbers from the notebook) */
+  (function () {
+    var H = [[0,3.272,0.254,0.085],[20,3.037,0.217,0.099],[40,2.797,0.262,0.125],[60,2.45,0.342,0.195],[80,1.283,0.499,0.497],[100,0.265,0.637,0.852],[120,0.038,0.705,0.938],[140,0.012,0.764,0.962],[160,0.017,0.781,0.969],[180,0.02,0.797,0.973],[200,0.002,0.798,0.972],[220,0.002,0.814,0.974],[240,0.005,0.811,0.971],[260,0.003,0.816,0.973],[280,0.001,0.822,0.978],[300,0.001,0.824,0.979],[320,0.001,0.835,0.981],[340,0.002,0.851,0.978],[360,0.001,0.854,0.98],[380,0.006,0.853,0.98],[400,0.01,0.874,0.978]], H1 = [3.267,3.145,3.003,2.789,2.555,2.381,2.237,2.117,2.053,1.985,1.926,1.909,1.887,1.849,1.849,1.813,1.811,1.809,1.78,1.758,1.75], xs = H.map(function (h) { return h[0]; });
+    VZ.stage('#v-emerge', {
+      height: function (w) { return w < 620 ? 380 : 360; },
+      state: {},
+      controls: [{ type: 'slider', key: 'i', label: 'Training step', min: 0, max: 20, step: 1, value: 4, fmt: function (v) { return String(v * 20); } }],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620; VZ.legend(ctx, [{ label: 'loss', color: C.rose }, { label: 'one layer', color: C.faint }, { label: narrow ? 'prev.' : 'previous-token score, layer 1', color: C.blue }, { label: narrow ? 'induction' : 'induction score, layer 2', color: C.amber }], 14, 16, { size: narrow ? 11 : 12 });
+        var P = VZ.plot(ctx, { x: 4, y: 58, w: s.w - 40, h: s.h - 62 }, { xmin: 0, xmax: 400, ymin: 0, ymax: 3.5, xlabel: 'training step', ylabel: 'loss on repeated tokens' }), Q = function (v) { return P.Y(v * 3.5); };
+        [0, 0.5, 1].forEach(function (v) { VZ.text(ctx, v === 0.5 ? '0.5' : String(v), P.x + P.w + 8, Q(v), { size: 11, color: C.dim }); });
+        VZ.curve(ctx, P, xs, H1, { color: C.faint, dash: [5, 4] }); VZ.curve(ctx, P, xs, H.map(function (h) { return h[1]; }), { color: C.rose, width: 3 });
+        VZ.curve(ctx, P, xs, H.map(function (h) { return h[2] * 3.5; }), { color: C.blue }); VZ.curve(ctx, P, xs, H.map(function (h) { return h[3] * 3.5; }), { color: C.amber });
+        var h = H[st.i], X = P.X(h[0]); VZ.line(ctx, X, P.y, X, P.y + P.h, { color: C.white, width: 1.5, alpha: 0.7 });
+        VZ.circle(ctx, X, P.Y(h[1]), 5, { fill: C.rose }); VZ.circle(ctx, X, Q(h[2]), 5, { fill: C.blue }); VZ.circle(ctx, X, Q(h[3]), 5, { fill: C.amber });
+        VZ.text(ctx, 'step ' + h[0] + ': loss ' + VZ.fmt(h[1], 2) + (narrow ? ', scores ' + VZ.fmt(h[2], 2) + ', ' : ',  previous ' + VZ.fmt(h[2], 2) + ',  induction ') + VZ.fmt(h[3], 2), 14, 40, { size: narrow ? 11 : 13, mono: true, color: C.ink });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: steering (logits from the notebook's language model) */
+  (function () {
+    var WORDS = ["lovely","great","awful","dreadful","today","later","the","film","food","trip","day","was","warm","bright","sweet","calm","cold","grim","sour","harsh","and","."], CTX = {"today the film was":[-2.273,-2.423,-1.958,-1.877,-2.617,-2.354,-2.166,-2.095,-2.024,-1.982,-2.995,-3.718,4.774,4.861,4.724,4.743,4.524,4.569,4.523,4.508,-0.804,-3.168],"awful the film was":[-1.579,-2.247,-0.845,-1.331,-2.05,-1.611,-6.811,-2.013,-1.547,-1.126,-2.671,-3.861,2.246,2.518,2.441,2.232,8.04,8.217,8.133,8.166,0.536,-3.917],"lovely the film was":[-4.599,-4.16,-4.536,-3.606,-4.427,-4.86,1.76,-2.233,-2.64,-2.6,-3.872,-2.296,7.596,7.611,7.616,7.65,0.206,0.014,0.197,0.302,-1.089,-1.635],"awful the film":[-4.979,-7.347,-8.616,-7.106,-7.677,-8.203,-0.444,-2.417,-0.681,-0.895,-2.318,28.021,-1.666,-3.109,-0.258,-2.703,-9.057,-8.756,-8.993,-6.15,11.486,-2.273],"awful the film was cold":[-6.064,-6.924,-8.414,-5.699,-6.528,-9.247,-15.744,-7.179,-6.97,-3.034,-8.927,12.609,0.306,0.359,1.183,0.355,6.21,6.064,6.132,6.802,21.811,-5.845]}, DIR = [-2.948,-1.978,-3.713,-2.309,-2.424,-3.261,8.423,-0.452,-1.252,-1.677,-1.383,1.723,5.354,5.1,5.169,5.423,-7.572,-7.942,-7.673,-7.597,-1.372,2.105], RAND = [-2.674,-0.753,-1.039,-3.423,-1.969,1.424,2.636,2.251,1.422,2.594,2.573,-0.635,-2.144,-2.639,-3.95,-4.145,-5.638,-6.278,-3.444,-6.034,-0.986,0.373], GOOD = [12, 13, 14, 15], BAD = [16, 17, 18, 19], NAMES = Object.keys(CTX);
+    /* the word class that is grammatical after each prompt */
+    var OK = { 'awful the film': [11], 'awful the film was cold': [20] }, OKN = { 'awful the film': '“was”', 'awful the film was cold': '“and”' };
+    function probs(name, a, rnd) { var d = rnd ? RAND : DIR; return VZ.softmax(CTX[name].map(function (v, i) { return v + a * d[i]; })); }
+    function mass(p, ids) { return VZ.sum(ids.map(function (i) { return p[i]; })); }
+    VZ.stage('#v-steer', {
+      height: function (w) { return w < 620 ? 640 : 410; },
+      state: {},
+      controls: [
+        { type: 'select', key: 'ctx', label: 'Prompt', options: NAMES.map(function (n) { return [n, n]; }) },
+        { type: 'slider', key: 'a', label: 'Strength α', min: -2, max: 6, step: 0.1, value: 0, fmt: function (v) { return (v > 0 ? '+' : '') + v.toFixed(1); } },
+        { type: 'toggle', key: 'rnd', label: 'Use a random direction' }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, p = probs(st.ctx, st.a, st.rnd), ord = VZ.range(WORDS.length).sort(function (a, b) { return p[b] - p[a]; }).slice(0, 8);
+        var col = function (i) { return GOOD.indexOf(i) >= 0 ? C.green : BAD.indexOf(i) >= 0 ? C.rose : C.faint; };
+        VZ.text(ctx, st.ctx + ' …', 16, 22, { size: 15, weight: 700, mono: true });
+        VZ.legend(ctx, [{ label: 'pleasant', color: C.green }, { label: 'unpleasant', color: C.rose }, { label: 'other words', color: C.faint }], 16, 50, { size: 12 });
+        var L = narrow ? { x: 12, y: 72, w: s.w - 24, h: 232 } : { x: 12, y: 76, w: s.w * 0.44, h: s.h - 92 };
+        VZ.bars(ctx, ord.map(function (i) { return p[i]; }), L, { max: 1, labels: ord.map(function (i) { return WORDS[i]; }), labelW: 74, color: function (j) { return col(ord[j]); } });
+        var R = narrow ? { x: 4, y: 352, w: s.w - 8, h: s.h - 358 } : { x: s.w * 0.44 + 34, y: 76, w: s.w * 0.56 - 44, h: s.h - 84 }, as = VZ.linspace(-2, 6, 81), ok = OK[st.ctx];
+        var P = VZ.plot(ctx, R, { xmin: -2, xmax: 6, ymin: 0, ymax: 1.02, xlabel: 'strength α', ylabel: 'probability', yticks: [0, 0.5, 1] });
+        var all = as.map(function (a) { return probs(st.ctx, a, st.rnd); });
+        VZ.curve(ctx, P, as, all.map(function (q) { return mass(q, GOOD); }), { color: C.green, width: 3 }); VZ.curve(ctx, P, as, all.map(function (q) { return mass(q, BAD); }), { color: C.rose, width: 3 });
+        if (ok) VZ.curve(ctx, P, as, all.map(function (q) { return mass(q, ok); }), { color: C.blue, width: 3 });
+        VZ.line(ctx, P.X(st.a), P.y, P.X(st.a), P.y + P.h, { color: C.white, width: 1.5, dash: [4, 4] });
+        var gram = ok ? mass(p, ok) : mass(p, GOOD.concat(BAD));
+        VZ.text(ctx, ok ? 'grammatical next word is ' + OKN[st.ctx] + ' (blue): ' + VZ.fmt(gram, 2) : 'an adjective is grammatical here: ' + VZ.fmt(gram, 2), narrow ? 16 : Math.min(R.x + 50, s.w - 284), R.y - (narrow ? 14 : 26), { size: narrow ? 12 : 13, weight: 600, color: gram > 0.5 ? C.blue : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A toy model has 2 hidden dimensions and 5 equally useful features. Which change makes it store all five?',
+      options: ['Making every feature present in every input', 'Making each feature rare', 'Removing the ReLU from the readout', 'Training for longer on dense features'],
+      answer: 1, why: 'Interference hurts only when features occur together. With rare features that seldom happens, so sharing space costs little. The ReLU is needed to cut the leaks. See “More features than dimensions”.' },
+    { q: 'You train a sparse autoencoder with penalty 0. It reconstructs perfectly. Why are its latents probably not the true features?',
+      options: ['Because perfect reconstruction means the decoder is broken', 'Because it has too few latents', 'Because the ReLU is missing', 'Because many different sets of directions can rebuild the data, and only the penalty favors the set that needs few at a time'],
+      answer: 3, why: 'In the notebook penalty 0 left 0.0% unexplained and matched 1 of 12 features. Sparsity is the clue that singles out the true directions. See “Sparse autoencoders”.' },
+    { q: 'The sequence so far is <code>p k d r m p k</code>. An induction head at the last position attends mostly to which token, and what does it predict?',
+      options: ['To the first “k”, predicting “k”', 'To the “p” just before it, predicting “p”', 'To the “d”, predicting “d”', 'To the “m”, predicting “r”'],
+      answer: 2, why: 'The current token is “k”. The head looks at the place right after the earlier “k”, which holds “d”, and copies it. See “An induction circuit, end to end”.' },
+    { q: 'Removing layer 1 raises the loss on repeated tokens from 0.01 to 6.15, although layer 1’s head only looks one step back. Why?',
+      options: ['Layer 2’s keys are built from what layer 1 writes, so without it layer 2 cannot find the right place', 'Layer 1 makes the final prediction', 'Every layer holds part of the vocabulary', 'The readout is attached to layer 1'],
+      answer: 0, why: 'The heads compose. Layer 1 labels each position with its previous token and layer 2 matches on that label. See “Circuits: where to look, what to copy”.' },
+    { q: 'Adding a “politeness” direction at strength 8 makes a model polite, and its answers become partly ungrammatical. What is the best next step?',
+      options: ['Report that the politeness feature was found', 'Conclude that the direction has nothing to do with politeness', 'Increase the strength', 'Sweep the strength, measuring politeness, general quality and a random direction of equal length'],
+      answer: 3, why: 'Steering works in a window. You need the effect, the side effects and a control to say what the direction does. See “Steering with a feature direction”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

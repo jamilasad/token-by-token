@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 16 · Recurrent networks and the road to attention · Token by Token</title>
+<meta name="description" content="Networks with memory: the recurrent update, backpropagation through time, vanishing gradients, LSTM and GRU gates, encoder-decoder models, the fixed-vector bottleneck and the first attention mechanism.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w16">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Recurrent networks and the road to attention</h1>
+  <p class="lede">Last week’s model forgot everything outside a small window. This week you build networks that carry a memory along the text, find out why that memory leaks, and follow the two repairs that led to the transformer: gates, and then attention.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>The model of week 15 looks at a fixed number of tokens. Making the window larger adds weights for every new position, and there is always something outside it. A person reading a sentence does not work with a window. You read one word at a time and keep a running idea of what has been said. A <span class="term">recurrent neural network</span> (RNN) does the same. In the years before the transformer, networks of this kind were the standard neural tool for text and speech.</p>
+  <p>Why study them now, when most language models are transformers? Because every part of the transformer answers a problem that you can feel here first. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Compute a recurrent network’s hidden state step by step.</li>
+    <li>Explain, with numbers, why gradients vanish or explode when they travel back through many steps.</li>
+    <li>Say what each gate of an LSTM does, and why the cell state protects information.</li>
+    <li>Describe an encoder-decoder model and its bottleneck.</li>
+    <li>Compute Bahdanau attention for one output step, and read an alignment matrix.</li>
+  </ul>
+</section>
+
+<section id="rnn">
+  <h2>A network with a memory</h2>
+  <p>An RNN keeps a vector called the <span class="term">hidden state</span>, written \(h_t\). It starts as zeros. At every step the network combines the new input \(x_t\) with the previous state \(h_{t-1}\) and produces the next state:</p>
+  <div class="math-block">\[ h_t = \tanh(W_x x_t + W_h h_{t-1} + b) \]</div>
+  <p>\(W_x\) decides what the new token contributes, \(W_h\) decides what is kept from the past and how it is transformed, and tanh keeps every number between −1 and 1. The important detail is what does <em>not</em> have a subscript \(t\): the weights. The same \(W_x\), \(W_h\) and \(b\) are used at every step. So the number of parameters does not depend on the length of the text, and what is learned about a token at one position holds at all others. These were exactly the two complaints we had about the fixed window.</p>
+  <p>To predict the next token, put an output layer and a softmax on top of \(h_t\), as you did last week. Drawing the network once per time step, as in the figure, is called <span class="term">unrolling</span> it. There is still only one set of weights.</p>
+
+  <figure class="viz" id="v-rnn">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Reading a word, one letter at a time.</strong> The three numbers in each column are the hidden state after that letter. Press Next to read on. The weights are random and fixed, so the states carry no meaning, but every number is computed from the ones before it. The bars at the bottom compare the two words “water” and “later”, which differ only in their first letter: they show how far apart the two hidden states are after each letter.</figcaption>
+  </figure>
+
+  <p>Look at the bars when you reach the last letter. After the first letter the states are far apart, as they should be. After five letters, four of them equal, the difference has mostly faded. If a prediction at the end depended on that first letter, the network would have very little to go on. Hold on to that observation: the same fading happens to the learning signal.</p>
+<pre><code class="language-python">h = torch.zeros(hidden_size)
+for x in inputs:                          # one vector per token, in order
+    h = torch.tanh(W_x @ x + W_h @ h + b)  # the same weights every time
+logits = W_out @ h</code></pre>
+</section>
+
+<section id="bptt">
+  <h2>Backpropagation through time</h2>
+  <p>How do we train it? Unroll the network over the sequence, and it is an ordinary deep network with one layer per token. Run backpropagation on that. The gradient flows from the loss at the end back through every step, and because the weights are shared, the contributions of all steps are added up. This is called <span class="term">backpropagation through time</span>.</p>
+  <p>Follow the signal on its way back. To see how the loss depends on an early state \(h_k\), the chain rule (week 4) multiplies one factor per step in between:</p>
+  <div class="math-block">\[ \frac{\partial L}{\partial h_k} = \frac{\partial L}{\partial h_T} \prod_{t=k+1}^{T} \frac{\partial h_t}{\partial h_{t-1}}, \qquad \frac{\partial h_t}{\partial h_{t-1}} = \operatorname{diag}(1 - h_t^2)\, W_h \]</div>
+  <p>Ignore the matrices for a moment and think of a hidden state with a single number and a recurrent weight \(w\). Each step back multiplies by \(w\) (times the slope of tanh, which is at most 1). After \(k\) steps, the factor is about \(w^k\). Repeated multiplication is merciless:</p>
+  <ul>
+    <li>with \(w = 0.9\), fifty steps give \(0.9^{50} \approx 0.005\): the signal has almost gone. This is a <span class="term">vanishing gradient</span>;</li>
+    <li>with \(w = 1.1\), fifty steps give \(1.1^{50} \approx 117\): the signal has blown up. This is an <span class="term">exploding gradient</span>.</li>
+  </ul>
+  <p>Only a very narrow band around 1 is stable. The same is true with matrices, where the typical stretch of \(W_h\) plays the role of \(w\).</p>
+
+  <figure class="viz" id="v-grad">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The size of the gradient as it travels back in time.</strong> The vertical axis is logarithmic: each line up or down is a factor of ten or more. Each thin curve is a real backward pass through a network with 16 hidden units and its own random recurrent matrix. The matrices are adjusted so that at scale 1.00 they neither grow nor shrink a vector in the long run, and are then multiplied by the scale you set. The dashed line is scale to the power of the distance. Switch tanh on to include its slope, which only ever makes the gradient smaller.</figcaption>
+  </figure>
+
+  <p>With tanh off, move the slider to 1.0: the curves wander, and roughly keep their size. Now 0.8, and then 1.2. Small changes to one number give differences of many powers of ten. Then switch tanh on at 1.2. The explosion is tamed, because the units saturate, but the curves now tend to bend down.</p>
+  <p>The two failures need different care. An exploding gradient is loud. The loss jumps or becomes “not a number”, and there is a blunt repair that works: if the length of the gradient exceeds a limit, scale it down to the limit. This is <span class="term">gradient clipping</span>, and it is still used when large language models are trained. A vanishing gradient is silent. Training runs smoothly, the loss falls, and the network never learns anything that depends on the distant past. Clipping does not help there. The architecture has to change.</p>
+</section>
+
+<section id="lstm">
+  <h2>LSTM: a protected memory with gates</h2>
+  <p>The trouble with the plain RNN is that its whole memory is rewritten at every step. It passes through \(W_h\) and tanh every time, whether there is something new to store or not. The <span class="term">long short-term memory</span> network (LSTM), proposed by Hochreiter and Schmidhuber in 1997, adds a second vector, the <span class="term">cell state</span> \(c_t\), which by default is <em>copied</em> to the next step. Small neural layers called <span class="term">gates</span> decide what may change. A gate is a vector of numbers between 0 (closed) and 1 (open), produced by a sigmoid from \(x_t\) and \(h_{t-1}\).</p>
+  <table>
+    <thead><tr><th>Part</th><th>Formula</th><th>The question it answers</th></tr></thead>
+    <tbody>
+      <tr><td>Forget gate</td><td>\(f_t = \sigma(W_f [x_t, h_{t-1}] + b_f)\)</td><td>How much of the old memory do I keep?</td></tr>
+      <tr><td>Input gate</td><td>\(i_t = \sigma(W_i [x_t, h_{t-1}] + b_i)\)</td><td>How much of the new candidate do I write?</td></tr>
+      <tr><td>Candidate</td><td>\(g_t = \tanh(W_g [x_t, h_{t-1}] + b_g)\)</td><td>What could I write?</td></tr>
+      <tr><td>Cell state</td><td>\(c_t = f_t \odot c_{t-1} + i_t \odot g_t\)</td><td>What do I remember now?</td></tr>
+      <tr><td>Output gate</td><td>\(o_t = \sigma(W_o [x_t, h_{t-1}] + b_o)\)</td><td>How much of my memory do I show?</td></tr>
+      <tr><td>Hidden state</td><td>\(h_t = o_t \odot \tanh(c_t)\)</td><td>What do the other layers see?</td></tr>
+    </tbody>
+  </table>
+  <p>The square brackets mean “laid end to end”, and \(\odot\) means multiplying entry by entry. The name “forget gate” is a little misleading: a value of 1 means <em>keep</em>. The key line is the one for \(c_t\). There is no matrix and no tanh between \(c_{t-1}\) and \(c_t\), only a multiplication by \(f_t\) and an addition. Going back along the cell state, the gradient is multiplied by \(f_t\) at each step. When the network keeps the forget gate near 1, the signal survives for as long as it is needed. You have seen this trick before: it is the residual connection of week 11, laid out along time.</p>
+
+  <figure class="viz" id="v-lstm">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One memory cell, with the gates in your hands.</strong> The sequence offers one important value (0.9, at step 3) and thirteen distracting ones. The rows show what is offered, what the cell stores, and what it lets out. The sliders set the gates to the same value at every step, and the switch opens the input gate only at step 3. In a real LSTM the network computes the gates itself, separately for each unit and each step.</figcaption>
+  </figure>
+
+  <p>First try to preserve the 0.9 until the end with constant gates only. If you open the input gate, the distractions get in. If you close it, nothing gets in at all. If you lower the forget gate to clear out the noise, the value you wanted fades with it. Now turn on the switch and set the forget gate to 1. The value is written once and stays, unchanged, to the last step. That is what a trained LSTM can learn to do, because its gates depend on what it is reading.</p>
+  <h3>GRU: fewer gates</h3>
+  <p>The <span class="term">gated recurrent unit</span> (GRU), published by Cho and colleagues in 2014, keeps the idea and drops some parts. There is no separate cell state. One <em>update gate</em> \(z_t\) does the work of both forgetting and writing, by blending the old state with a candidate:</p>
+  <div class="math-block">\[ h_t = (1 - z_t) \odot h_{t-1} + z_t \odot \tilde{h}_t \]</div>
+  <p>A second gate, the <em>reset gate</em>, decides how much of the old state is used when the candidate \(\tilde{h}_t\) is computed. A GRU has three weight blocks where the LSTM has four, so it is about a quarter smaller. In practice the two perform similarly, and which is better depends on the task.</p>
+</section>
+
+<section id="seq2seq">
+  <h2>From one sequence to another</h2>
+  <p>Many tasks turn one sequence into another of a different length: a German sentence into an English one, a recording into text. In 2014, two groups (Sutskever and colleagues, and Cho and colleagues) solved this with two recurrent networks:</p>
+  <ul>
+    <li>The <span class="term">encoder</span> reads the input. Its last hidden state is meant to summarize everything it has read.</li>
+    <li>The <span class="term">decoder</span> is a language model that starts from that summary. It produces the output one token at a time, and each token it produces becomes its next input, until it emits an end token.</li>
+  </ul>
+  <p>This is called an <span class="term">encoder-decoder</span> or <span class="term">sequence-to-sequence</span> model. During training, the decoder receives the <em>correct</em> previous token at each step, even if its own guess was wrong. This is known as <span class="term">teacher forcing</span>, and it keeps one early mistake from spoiling the rest of the lesson.</p>
+  <h3>The bottleneck</h3>
+  <p>Look at what connects the two halves: one vector. A sentence of 5 words and a sentence of 50 words must both fit into, say, 512 numbers. The longer the input, the more must be thrown away, and the early words suffer most, for the reasons you saw above. Measured translation quality did fall as sentences grew longer. Making the vector larger only moves the problem a little further out.</p>
+</section>
+
+<section id="attention">
+  <h2>The first attention mechanism</h2>
+  <p>The encoder computed a hidden state for every input word, and then all but the last were discarded. Bahdanau, Cho and Bengio proposed in 2014 to keep them. When the decoder is about to write a word, let it look back over <em>all</em> encoder states, decide which ones matter for this word, and take a weighted average of those. For the output step \(t\), with decoder state \(s_{t-1}\) and encoder states \(h_1, \dots, h_n\):</p>
+  <ol>
+    <li><strong>Score</strong> every input position: \(e_{tj} = v^{\top} \tanh(W s_{t-1} + U h_j)\). This is a tiny neural network with learned \(W\), \(U\) and \(v\) that answers “how well does input \(j\) fit what I need now?” Because it adds the two projected vectors, it is called <span class="term">additive attention</span>.</li>
+    <li><strong>Normalize</strong> with softmax: \(a_{tj} = \operatorname{softmax}(e_t)_j\). These are positive weights that sum to 1.</li>
+    <li><strong>Average</strong>: the <span class="term">context vector</span> is \(c_t = \sum_j a_{tj} h_j\). The decoder uses it, together with its own state, to produce the next word.</li>
+  </ol>
+  <p>A small example. Three input words get the scores \([2, 0, 1]\). Softmax gives the weights \([0.665, 0.090, 0.245]\). The context vector is then two thirds of \(h_1\), a little of \(h_2\) and a quarter of \(h_3\). At the next output step the decoder state is different, so the scores, the weights and the context vector are all computed again. There is no longer a single summary: each output word gets its own.</p>
+  <p>Nobody labels which input word belongs to which output word. The weights are part of the computation, gradients flow through them, and the alignment is learned because it lowers the loss. Watch it appear:</p>
+
+  <figure class="viz" id="v-align">
+    <div class="viz-stage"></div>
+    <figcaption><strong>An alignment, learned in your browser.</strong> The model reads six letters and must write six letters: reversed, copied, or with neighbors swapped. Row \(t\) of the grid shows the attention weights when output \(t\) is written, and the letter on the right is the model’s output, green if correct. The attention is Bahdanau’s additive form with weights trained live. To train within seconds, learned position vectors stand in for the encoder and decoder states of the recurrent networks. The notebook trains the full model.</figcaption>
+  </figure>
+
+  <p>At the start all rows look alike: the model spreads its attention in the same random way for every output. Then cells light up, and within a few thousand examples the pattern is clear: a diagonal for copying, the opposite diagonal for reversal. Press “New letters” after training. The letters change and the pattern does not, because in these tasks the alignment depends on position alone. In translation it depends on the words as well, and the grid shows, for example, where two languages put the adjective and the noun in a different order.</p>
+<pre><code class="language-python">def additive_attention(s, H, W, U, v):          # s: (ds,)   H: (n, dh)
+    scores = torch.tanh(W @ s + H @ U.T) @ v    # (n,)  one score per input position
+    weights = torch.softmax(scores, dim=0)      # (n,)  positive, sums to 1
+    return weights @ H, weights                 # context vector (dh,), weights</code></pre>
+</section>
+
+<section id="road">
+  <h2>What was still wrong</h2>
+  <p>Attention removed the bottleneck, and it also gave the gradient a shortcut: from any output straight to any input state, without passing through all the steps in between. Translation of long sentences improved at once. Yet the recurrent networks were still there, and they brought two costs:</p>
+  <ul>
+    <li><strong>They are sequential.</strong> \(h_{100}\) cannot be computed before \(h_{99}\). A graphics processor can do thousands of multiplications side by side, but only if they do not wait for each other. A sequence of 1,000 tokens needs 1,000 steps, one after another.</li>
+    <li><strong>Inside the encoder, distance still hurts.</strong> Attention connects the decoder to the encoder. Two words of the <em>same</em> sentence are still related only through the chain of states between them.</li>
+  </ul>
+  <p>Now the question almost asks itself. If looking directly at every position works so well between two sequences, why not use it <em>within</em> one sequence, so that each word looks at the others in its own sentence? And if we do that, do we still need the recurrent network at all? In 2017 the answer turned out to be no. Next week you derive that mechanism from the start, with one simplification: the small scoring network is replaced by a dot product, which is much faster to compute for all pairs at once.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“An unrolled RNN has separate weights for each step.”</strong> The drawing shows many copies of one set of weights. That is why the gradients of all steps are added.</li>
+    <li><strong>“Vanishing gradients mean that the total gradient is zero.”</strong> The recent steps still contribute normally. It is the share that comes from distant steps that disappears, so the network learns short-range patterns and misses long-range ones.</li>
+    <li><strong>“A forget gate of 1 means forget everything.”</strong> It is the other way round: 1 keeps, 0 erases.</li>
+    <li><strong>“LSTMs solve the vanishing gradient problem.”</strong> They make it much milder. The gradient along the cell state is still a product of forget gates, and \(0.95^{100}\) is about 0.006.</li>
+    <li><strong>“Attention was invented with the transformer.”</strong> It came three years earlier, as an addition to recurrent translation models. The transformer’s step was to remove everything else.</li>
+    <li><strong>“The hidden state and the cell state are the same thing.”</strong> The cell state is the private memory. The hidden state is the part of it that the output gate lets the rest of the network see.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Recurrence did not disappear. A state of fixed size means that each new token costs the same however long the text already is, while attention gets more expensive with length. State-space models and other modern recurrent designs try to keep that advantage and still train in parallel. When you read such a paper, ask this week’s two questions: how does the gradient travel far back, and what must be squeezed into a state of fixed size?</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Small recurrent networks remain a sensible choice where data arrives one value at a time and memory is tight: keyword spotting on a phone, sensor monitoring, simple forecasting. They process a stream with constant memory. For most text products you will use a transformer. You will still meet this week’s vocabulary there: gradient clipping, teacher forcing and encoder-decoder are everyday terms.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>An RNN updates a hidden state with the same weights at every step, so it can read text of any length.</li>
+    <li>Gradients through time are products of many factors, so they vanish or explode unless the factors stay close to 1.</li>
+    <li>Clipping handles explosions; LSTM and GRU gates reduce vanishing by letting memory pass from step to step almost unchanged.</li>
+    <li>An encoder-decoder squeezes the whole input into one vector, which fails for long inputs.</li>
+    <li>Bahdanau attention gives each output step its own weighted average of all encoder states: score, normalize, average.</li>
+    <li>Recurrence is sequential, and removing it leads to self-attention.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>These five questions cover the ideas that next week builds on. Make sure of them before you go on.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: the unrolled network */
+  (function () {
+    var r = VZ.rng(12), d = 3, Wx = VZ.range(d).map(function () { return VZ.range(26).map(function () { return r.normal() * 0.9; }); });
+    var Wh = VZ.range(d).map(function () { return VZ.range(d).map(function () { return r.normal() * 0.42; }); }), b = VZ.range(d).map(function () { return r.normal() * 0.1; });
+    function read(w) { var h = [0, 0, 0], out = [{ h: h }]; w.split('').forEach(function (c) { var a = Wx.map(function (row) { return row[c.charCodeAt(0) - 97]; }), m = VZ.matvec(Wh, h); h = a.map(function (v, i) { return Math.tanh(v + m[i] + b[i]); }); out.push({ h: h, a: a, m: m }); }); return out; }
+    var R = { water: read('water'), later: read('later') }, gap = R.water.map(function (q, i) { return VZ.norm(VZ.sub(q.h, R.later[i].h)); });
+    VZ.stage('#v-rnn', {
+      height: function (w) { return w < 620 ? 440 : 450; },
+      state: { step: 0, word: 'water' },
+      controls: [
+        { type: 'steps', key: 'step', captions: ['Before reading: the hidden state is three zeros.', 'Letter 1 enters. The state is all zeros, so only the letter and the bias count.', 'Letter 2 enters, and is combined with the state left by letter 1.', 'Letter 3: the same weights again. The state now depends on three letters.', 'Letter 4: letter 1 has now passed through the recurrent weights and tanh three times.', 'Letter 5: the last state is all the network has left of the whole word.'] },
+        { type: 'seg', key: 'word', label: 'Word', options: ['water', 'later'] }
+      ],
+      draw: function (ctx, s, st) {
+        var H = R[st.word], n = 6, cw = (s.w - 20) / n, cell = Math.min(38, cw - 18), y0 = 44, k = VZ.prog(s.stepT, 0.6, 0);
+        for (var t = 0; t < n; t++) {
+          var x = 10 + cw * t + (cw - cell) / 2 - (t === 0 ? 0 : 0), on = t <= st.step, al = t === st.step ? (t ? k : 1) : 1;
+          VZ.text(ctx, 'h' + t, x + cell / 2, 22, { size: 13, mono: true, align: 'center', weight: 700, color: t === st.step ? C.amber : C.dim });
+          if (on) VZ.vec(ctx, H[t].h, x, y0, { cell: cell, gap: 3, vertical: true, values: true, scale: 1, digits: 2, alpha: al });
+          else for (var i = 0; i < d; i++) VZ.rrect(ctx, x, y0 + i * (cell + 3), cell, cell, 6, { stroke: C.grid, width: 1.5 });
+          if (t === st.step) VZ.rrect(ctx, x - 4, y0 - 4, cell + 8, d * (cell + 3) + 5, 8, { stroke: C.amber, width: 2 });
+          if (t) {
+            var ym = y0 + 1.5 * cell + 3, yl = y0 + d * (cell + 3) + 34;
+            VZ.arrow(ctx, x - (cw - cell) + 5, ym, x - 6, ym, { color: on ? C.green : C.grid, width: 2, head: 7 });
+            VZ.arrow(ctx, x + cell / 2, yl - 3, x + cell / 2, yl - 24, { color: on ? C.blue : C.grid, width: 2, head: 7 });
+            VZ.rrect(ctx, x + cell / 2 - 16, yl, 32, 32, 7, { fill: on ? VZ.mix(C.panel, C.blue, 0.55) : C.panel }); VZ.text(ctx, st.word[t - 1], x + cell / 2, yl + 16, { size: 17, mono: true, weight: 700, align: 'center', color: on ? C.ink : C.faint });
+          }
+        }
+        var y = y0 + 3 * (cell + 3) + 90, q = H[st.step], f = function (v) { return VZ.fmt(v, 2); };
+        VZ.wrap(ctx, st.step ? 'top number of h' + st.step + ' = tanh( ' + f(q.a[0]) + ' from “' + st.word[st.step - 1] + '” + (' + f(q.m[0]) + ') from h' + (st.step - 1) + ' + (' + f(b[0]) + ') bias ) = ' + f(q.h[0]) : 'No letter has been read yet.', 14, y - 8, s.w - 28, { size: 12.5, color: C.amber, mono: true });
+        var by = y + 44; VZ.text(ctx, 'Distance between the states of “water” and “later”', 14, by, { size: s.w < 400 ? 12.5 : 13, weight: 700 });
+        var bh = s.h - by - 34, mx = VZ.max(gap);
+        for (t = 1; t < n; t++) { var bx = 10 + cw * t + cw * 0.2, h = gap[t] / mx * (bh - 18), sh = t <= st.step; if (sh) { VZ.rrect(ctx, bx, by + 18 + bh - h, cw * 0.6, h, 4, { fill: C.rose, alpha: t === st.step ? k : 1 }); VZ.text(ctx, f(gap[t]), bx + cw * 0.3, by + 10 + bh - h, { size: 12, mono: true, align: 'center', color: C.dim }); } }
+        VZ.line(ctx, 10 + cw, s.h - 15, s.w - 10, s.h - 15, { color: C.axis, width: 1 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: gradients through time */
+  (function () {
+    var N = 16, T = 40, M = [], G0 = [], XS = [];
+    for (var q = 0; q < 6; q++) (function () { var r = VZ.rng(100 + q); M.push(VZ.range(N).map(function () { return VZ.range(N).map(function () { return r.normal() / Math.sqrt(N); }); })); G0.push(VZ.range(N).map(function () { return r.normal(); })); XS.push(VZ.range(T).map(function () { return VZ.range(N).map(function () { return r.normal() * 0.5; }); })); })();
+    /* rescale each matrix so that repeated multiplication neither grows nor shrinks in the long run (spectral radius 1) */
+    M = M.map(function (W) { var v = VZ.range(N).map(function (i) { return i + 1; }), L = 0; for (var k = 0; k < 600; k++) { v = VZ.matvec(W, v); var z = VZ.norm(v); v = VZ.scale(v, 1 / z); if (k >= 200) L += Math.log(z); } return W.map(function (row) { return VZ.scale(row, Math.exp(-L / 400)); }); });
+    var curves;
+    function compute(st) {
+      curves = M.map(function (W, q) {
+        var A = W.map(function (row) { return VZ.scale(row, st.g); }), At = VZ.transpose(A), h = VZ.range(N).map(function () { return 0; }), hs = [];
+        for (var t = 0; t < T; t++) { var m = VZ.matvec(A, h); h = m.map(function (v, i) { return st.tanh ? Math.tanh(v + XS[q][t][i]) : v; }); hs.push(h); }
+        var g = VZ.scale(G0[q], 1 / VZ.norm(G0[q])), out = [0];
+        for (t = T - 1; t >= 0; t--) { var gg = st.tanh ? g.map(function (v, i) { return v * (1 - hs[t][i] * hs[t][i]); }) : g; g = VZ.matvec(At, gg); out.push(Math.log10(Math.max(1e-30, VZ.norm(g)))); }
+        return out;
+      });
+    }
+    VZ.stage('#v-grad', {
+      height: function (w) { return w < 620 ? 400 : 400; },
+      state: { g: 0.8, tanh: false },
+      controls: [
+        { type: 'slider', key: 'g', label: 'Scale of the recurrent weights', min: 0.5, max: 1.5, step: 0.05, value: 0.8, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'toggle', key: 'tanh', label: 'Include tanh' }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var end = VZ.mean(curves.map(function (c) { return c[T]; })), state = end < -2 ? ['vanishing', C.rose] : end > 2 ? ['exploding', C.orange] : ['roughly stable', C.green];
+        var sup = function (v) { return '10' + String(v).split('').map(function (c) { return c === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[+c]; }).join(''); };
+        VZ.text(ctx, 'Gradient after ' + T + ' steps back: × ' + (Math.abs(end) < 2 ? VZ.fmt(Math.pow(10, end), 2) : sup(Math.round(end))) + ' (typical run)', 14, 18, { size: 13, weight: 700 });
+        VZ.label(ctx, state[0], s.w < 620 ? 14 : s.w - 14, s.w < 620 ? 42 : 18, { align: s.w < 620 ? 'left' : 'right', color: state[1], size: 12.5 });
+        var top = s.w < 620 ? 58 : 36, P = VZ.plot(ctx, { x: 8, y: top, w: s.w - 12, h: s.h - top - 4 }, { xmin: 0, xmax: T, ymin: -12, ymax: 8, yticks: [-12, -8, -4, 0, 4, 8], yfmt: sup, xlabel: 'steps back in time' });
+        VZ.line(ctx, P.x, P.Y(0), P.x + P.w, P.Y(0), { color: C.axis, width: 1.5 });
+        curves.forEach(function (c) { VZ.curve(ctx, P, VZ.range(T + 1), c, { color: state[1], width: 1.6, alpha: 0.75 }); });
+        VZ.curve(ctx, P, [0, T], [0, T * Math.log10(st.g)], { color: C.white, width: 2, dash: [6, 5] });
+        VZ.line(ctx, P.x + 12, P.y + P.h - 16, P.x + 40, P.y + P.h - 16, { color: C.white, width: 2, dash: [6, 5] }); VZ.text(ctx, VZ.fmt(st.g, 2) + ' to the power of the distance', P.x + 48, P.y + P.h - 16, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: LSTM cell */
+  (function () {
+    var T = 14, KEY = 2, r = VZ.rng(6), g = VZ.range(T).map(function (t) { return t === KEY ? 0.9 : Math.round((r() * 1.2 - 0.6) * 10) / 10; }), S;
+    function compute(st) { var c = 0; S = g.map(function (v, t) { var i = st.cue && t !== KEY ? 0 : st.i; c = st.f * c + i * v; return { i: i, c: c, h: st.o * Math.tanh(c) }; }); }
+    VZ.stage('#v-lstm', {
+      height: function (w) { return w < 620 ? 520 : 460; },
+      state: { f: 0.8, i: 0.5, o: 1, cue: false },
+      controls: [
+        { type: 'slider', key: 'f', label: 'Forget gate (1 = keep)', min: 0, max: 1, step: 0.05, value: 0.8, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'i', label: 'Input gate', min: 0, max: 1, step: 0.05, value: 0.5, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'o', label: 'Output gate', min: 0, max: 1, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'toggle', key: 'cue', label: 'Open the input gate only at step 3' }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, foot = narrow ? 78 : 56, rowH = (s.h - foot) / 3, x0 = 14, cw = (s.w - 28) / T, mx = Math.max(1, VZ.max(S.map(function (q) { return Math.abs(q.c); })));
+        [['Offered: the candidate g at each step', g, 1, C.blue], ['Stored: the cell state c', S.map(function (q) { return q.c; }), mx, C.amber], ['Shown: the hidden state h', S.map(function (q) { return q.h; }), 1, C.green]].forEach(function (row, ri) {
+          var y = ri * rowH, mid = y + rowH * 0.58, half = rowH * 0.58 - 38 + 6;
+          VZ.text(ctx, row[0], x0, y + 15, { size: 13, weight: 700, color: row[3] });
+          VZ.line(ctx, x0, mid, s.w - 14, mid, { color: C.axis, width: 1 });
+          row[1].forEach(function (v, t) {
+            var h = v / row[2] * half, x = x0 + t * cw + cw * 0.16, dim = ri === 0 ? 0.25 + 0.75 * S[t].i : 1;
+            VZ.rrect(ctx, x, h >= 0 ? mid - h : mid, cw * 0.68, Math.max(1.5, Math.abs(h)), 3, { fill: v >= 0 ? row[3] : C.rose, alpha: dim });
+            if (t === KEY && ri === 0) VZ.rrect(ctx, x - 3, mid - h - 4, cw * 0.68 + 6, h + 8, 5, { stroke: C.white, width: 1.5 });
+            if (cw > 40) VZ.text(ctx, VZ.fmt(v, 2), x + cw * 0.34, h >= 0 ? mid + 11 : mid - 10, { size: 11, mono: true, color: C.dim, align: 'center' });
+          });
+        });
+        var last = S[T - 1], n = T - 1 - KEY, part = Math.pow(st.f, n) * S[KEY].i * 0.9, y = s.h - foot + 8;
+        VZ.wrap(ctx, 'Last step: c = ' + VZ.fmt(last.c, 2) + '. Of this, ' + VZ.fmt(part, 2) + ' comes from the important value (0.9 × ' + VZ.fmt(S[KEY].i, 2) + ' × ' + VZ.fmt(st.f, 2) + ' to the power ' + n + ') and ' + VZ.fmt(Math.abs(last.c - part) < 0.005 ? 0 : last.c - part, 2) + ' from the others.', 14, y, s.w - 28, { size: 12.5, color: C.ink });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: alignment, trained live */
+  /* Additive attention trained on a toy task, all gradients by hand.
+     annotation j = position vector P[j] (stands in for the encoder state); decoder state t = D[t].
+     score e[t][j] = v . tanh(D[t] + P[j] + b), a = softmax(e[t]), c = sum_j a[j] * onehot(x[j]), output = softmax(O c) */
+  function Aligner(task, L, K, d, seed) {
+    var r = VZ.rng(seed), g = function (n, k) { return VZ.range(n).map(function () { return r.normal() * k; }); }, mat = function (a, b, k) { return VZ.range(a).map(function () { return g(b, k); }); };
+    var P = mat(L, d, 0.5), D = mat(L, d, 0.5), v = g(d, 0.5), O = mat(K, K, 0.1), m = { seen: 0, loss: Math.log(K) };
+    function attend(t) { var h = P.map(function (p) { return p.map(function (q, i) { return Math.tanh(q + D[t][i]); }); }), e = h.map(function (q) { return VZ.dot(q, v); }); return { h: h, a: VZ.softmax(e) }; }
+    m.weights = function () { return VZ.range(L).map(function (t) { return attend(t).a; }); };
+    m.predict = function (x) { return VZ.range(L).map(function (t) { var a = attend(t).a, c = VZ.zeros(1, K)[0]; x.forEach(function (s, j) { c[s] += a[j]; }); return VZ.argmax(O.map(function (o) { return VZ.dot(o, c); })); }); };
+    m.step = function (n, lr) {
+      for (var q = 0; q < n; q++) {
+        var x = VZ.range(L).map(function () { return r.int(K); }), t = r.int(L), y = x[task(t, L)], z = attend(t), c = VZ.zeros(1, K)[0], i, j;
+        for (j = 0; j < L; j++) c[x[j]] += z.a[j];
+        var p = VZ.softmax(O.map(function (o) { return VZ.dot(o, c); })), dc = VZ.zeros(1, K)[0];
+        m.loss += (-Math.log(Math.max(1e-9, p[y])) - m.loss) * 0.002; m.seen++;
+        for (i = 0; i < K; i++) { var gi = p[i] - (i === y ? 1 : 0); for (j = 0; j < K; j++) { dc[j] += gi * O[i][j]; O[i][j] -= lr * gi * c[j]; } }
+        var da = x.map(function (s) { return dc[s]; }), mean = VZ.dot(da, z.a), dv = VZ.zeros(1, d)[0];
+        for (j = 0; j < L; j++) { var de = z.a[j] * (da[j] - mean); for (i = 0; i < d; i++) { var gh = de * v[i] * (1 - z.h[j][i] * z.h[j][i]); dv[i] += de * z.h[j][i]; P[j][i] -= lr * gh; D[t][i] -= lr * gh; } }
+        for (i = 0; i < d; i++) v[i] -= lr * dv[i];
+      }
+    };
+    return m;
+  }
+  (function () {
+    var L = 6, K = 8, TOT = 6000, TASK = { rev: function (t) { return L - 1 - t; }, copy: function (t) { return t; }, swap: function (t) { return t % 2 ? t - 1 : t + 1; } }, m, A, rs = VZ.rng(21), x, names = 'ABCDEFGH';
+    function fresh() { var bag = VZ.range(K); x = VZ.range(L).map(function () { return bag.splice(rs.int(bag.length), 1)[0]; }); }
+    function reset(st) { m = Aligner(TASK[st.task], L, K, 12, 1); A = m.weights(); }
+    function work(n) { n = Math.min(n, TOT - m.seen); if (n > 0) { m.step(n, 0.12); A = m.weights(); } }
+    VZ.stage('#v-align', {
+      height: function (w) { return w < 620 ? 500 : 400; },
+      animate: true, state: { task: 'rev' },
+      controls: [
+        { type: 'seg', key: 'task', label: 'Task', options: [['rev', 'Reverse'], ['copy', 'Copy'], ['swap', 'Swap neighbors']] },
+        { type: 'button', label: 'Train again', onClick: function (st, stage) { reset(st); if (!VZ.reduced) stage.play(); } },
+        { type: 'button', label: 'Finish training', testClicks: 1, onClick: function () { work(TOT); } },
+        { type: 'button', label: 'New letters', onClick: fresh }
+      ],
+      init: function (st) { fresh(); reset(st); },
+      onChange: function (k, v, st, stage) { reset(st); if (!VZ.reduced) stage.play(); },
+      tick: function () { work(m.seen < 1500 ? 8 : 20); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, size = narrow ? Math.min(s.w - 130, 260) : Math.min(300, s.w - 360), gx = narrow ? 14 : Math.max(14, s.w / 2 - 380), box = { x: gx, y: 52, w: 58 + size, h: size + 22 }, out = m.predict(x);
+        VZ.text(ctx, 'input letters', box.x + 58 + size / 2, 20, { size: 12.5, color: C.blue, align: 'center', weight: 700 });
+        var H = VZ.heatmap(ctx, A, box, { min: 0, max: 1, color: C.amber, rowLabels: VZ.range(L).map(function (i) { return 'out ' + (i + 1); }), colLabels: x.map(function (q) { return names[q]; }), labelW: 58, fmt: function (v) { return VZ.fmt(v, 2); } });
+        VZ.text(ctx, 'output', H.x + H.w + 28, box.y + 10, { size: 12.5, color: C.dim, align: 'center' });
+        out.forEach(function (o, t) { var q = H.rect(t, 0), ok = o === x[TASK[st.task](t)]; VZ.rrect(ctx, H.x + H.w + 12, q.cy - 15, 32, 30, 6, { fill: ok ? C.green : C.rose }); VZ.text(ctx, names[o], H.x + H.w + 28, q.cy, { size: 16, mono: true, weight: 700, align: 'center', color: '#0E1320' }); });
+        var tx = narrow ? 14 : H.x + H.w + 84, ty = narrow ? box.y + box.h + 28 : 90, W = s.w - tx - 14, right = out.filter(function (o, t) { return o === x[TASK[st.task](t)]; }).length;
+        VZ.text(ctx, m.seen.toLocaleString('en-US') + ' training examples', tx, ty, { size: 13, weight: 700 });
+        VZ.text(ctx, 'loss (running average): ' + VZ.fmt(m.loss, 2), tx, ty + 24, { size: 12.5, color: C.rose });
+        VZ.text(ctx, right + ' of 6 outputs correct', tx, ty + 46, { size: 12.5, color: right === 6 ? C.green : C.dim });
+        VZ.wrap(ctx, 'Each example asks for one output letter. Guessing among 8 letters gives a loss of ' + VZ.fmt(Math.log(8), 2) + '.', tx, ty + 66, Math.min(W, 330), { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A plain RNN has 100 hidden units and inputs of size 50. You train it on sequences of length 20 and then on sequences of length 200. What happens to the number of parameters?',
+      options: ['It stays the same, because the same weights are used at every step', 'It grows tenfold', 'It grows by 180 hidden states', 'It grows with the square of the length'],
+      answer: 0, why: 'The parameters are \\(W_x\\) (100 × 50), \\(W_h\\) (100 × 100) and \\(b\\) (100). None of them depends on the length. See “A network with a memory”.' },
+    { q: 'In a simple RNN each step back multiplies the gradient by about 0.8. Roughly what is left after 20 steps?',
+      options: ['About 0.8', 'About 0.4', 'About 0.01', 'Exactly 0'],
+      answer: 2, why: '\\(0.8^{20} \\approx 0.0115\\). The factors multiply, they do not add, so even a mild shrinking becomes severe. See “Backpropagation through time”.' },
+    { q: 'An LSTM unit has stored a number that it will need 30 steps later. Which gate values protect it in the meantime?',
+      options: ['Forget gate 0, input gate 1', 'Forget gate 1, input gate 1', 'Forget gate 0, input gate 0', 'Forget gate 1, input gate 0'],
+      answer: 3, why: 'With \\(f = 1\\) the old value is copied, and with \\(i = 0\\) nothing is written on top of it, so \\(c_t = c_{t-1}\\). See “LSTM: a protected memory with gates”.' },
+    { q: 'What is the bottleneck of an encoder-decoder model without attention?',
+      options: ['The decoder can produce only one word', 'The whole input must pass through one vector of fixed size, whatever its length', 'The encoder needs a separate network for each word', 'Softmax is slow for large vocabularies'],
+      answer: 1, why: 'The decoder receives only the encoder’s final state. Long inputs do not fit, and early words are the first to be lost. See “From one sequence to another”.' },
+    { q: 'A decoder writes 7 words from an input of 10 words, using Bahdanau attention. How many context vectors are computed, and what is the shape of the matrix of attention weights?',
+      options: ['1 context vector; weights 10 × 10', '10 context vectors; weights 10 × 7', '7 context vectors; weights 7 × 10, with each row summing to 1', '7 context vectors; weights 7 × 7, with each row summing to 1'],
+      answer: 2, why: 'Every output step gets its own scores over all 10 inputs, its own softmax and its own weighted average. That gives one row of 10 weights for each of the 7 outputs. See “The first attention mechanism”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

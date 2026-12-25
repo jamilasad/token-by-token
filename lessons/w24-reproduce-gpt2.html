@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 24 · Reproducing GPT-2 · Token by Token</title>
+<meta name="description" content="Every detail of a real pretraining run, using GPT-2 as the example: parameter budget, weight tying, initialization, AdamW groups, warmup and cosine decay, clipping, accumulation and mixed precision.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w24">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Reproducing GPT-2</h1>
+  <p class="lede">In week 21 you built a small GPT and it learned. A model a hundred times larger, trained for days, needs more care: small choices about starting values, step sizes and number formats decide whether the run works at all. This week you go through the full recipe, using a model that is small enough to understand and famous enough to check yourself against.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>Last week you turned raw text into shards of tokens. This week you build the thing that reads them. GPT-2 was released by OpenAI in 2019 in four sizes. The smallest has 124 million parameters, its weights are public, and its structure is documented, so it has become the standard exercise: if your code can load those weights and give the same outputs, your architecture is right.</p>
+  <p>Everything on this page works for a model of any size. The notebook runs it on a tiny one. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Write down the GPT-2 configuration and compute its parameter count by hand.</li>
+    <li>Explain what weight tying is, what it saves, and why it makes sense.</li>
+    <li>Predict the loss of an untrained model and use it to catch a bad initialization.</li>
+    <li>Set up AdamW with weight decay on the right parameters, a warmup, a cosine decay and gradient clipping.</li>
+    <li>Imitate a large batch with gradient accumulation, and prove that the gradients are equal.</li>
+    <li>Say what mixed precision, compilation and fused attention change, and what they leave alone.</li>
+  </ul>
+</section>
+
+<section id="architecture">
+  <h2>The model in five numbers</h2>
+  <p>The architecture is the decoder-only transformer from week 21. Five numbers fix its size, and together they are called the <span class="term">configuration</span>.</p>
+  <table>
+    <thead><tr><th>Setting</th><th>GPT-2 small</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>vocabulary \(V\)</td><td>50,257</td><td>50,000 byte-pair merges, 256 bytes and one end-of-text token</td></tr>
+      <tr><td>context \(T\)</td><td>1,024</td><td>the longest input, one learned position vector per slot</td></tr>
+      <tr><td>layers \(L\)</td><td>12</td><td>transformer blocks</td></tr>
+      <tr><td>heads</td><td>12</td><td>attention heads per block, each of size 64</td></tr>
+      <tr><td>width \(d\)</td><td>768</td><td>size of the residual stream</td></tr>
+    </tbody>
+  </table>
+  <p>Three details matter if you want to match the original. Layer normalization comes <em>before</em> attention and before the feed-forward network (pre-norm, week 20), with one extra normalization after the last block. The feed-forward network widens to \(4d\) and uses the GELU activation from week 9. Positions are learned vectors added to the token embeddings, not rotary ones.</p>
+  <p>Now count. An attention layer has matrices for queries, keys, values and output, \(4d^2\) weights, plus \(4d\) biases. A feed-forward layer has \(d \times 4d\) and \(4d \times d\), so \(8d^2\) weights plus \(5d\) biases. Two layer norms add \(4d\). With \(d = 768\) one block has 7,087,872 parameters, and twelve have 85,054,464. The figure adds up the rest.</p>
+
+  <figure class="viz" id="v-budget">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Where the parameters are.</strong> Each bar is one component of a GPT-2 model, computed from the formulas in the text. Choose one of the four published sizes and switch weight tying on and off. The total for the smallest size with tying is 124,439,808.</figcaption>
+  </figure>
+
+  <p>Compare the smallest and the largest size. The embedding grows in proportion to \(d\), and the blocks grow in proportion to \(L d^2\). So in the small model the vocabulary takes almost a third of the budget, and in the large one it hardly matters. In every size, the feed-forward layers hold twice as many parameters as attention.</p>
+</section>
+
+<section id="tying">
+  <h2>Weight tying</h2>
+  <p>The model uses the vocabulary twice. At the bottom, the embedding table turns a token id into a vector: a matrix of shape \(V \times d\). At the top, the output layer turns the final vector \(h\) into one score per token: \(\text{logit}_i = h \cdot w_i\), and those \(w_i\) form another matrix of shape \(V \times d\). <span class="term">Weight tying</span> means using one matrix for both jobs.</p>
+  <p>The saving is easy to compute: \(50{,}257 \times 768 = 38{,}597{,}376\) parameters, about a quarter of what the untied model would have. The idea also makes sense. If “cat” and “dog” have similar input vectors because they behave alike, they should also receive similar scores as predictions, because they fit in the same places. One table can hold that knowledge for both ends. The price is some flexibility, and many larger models leave the two matrices separate because the saving no longer matters to them.</p>
+  <p>In code it is one assignment. Both names then point to the same tensor, and gradients from the two uses add up in it.</p>
+<pre><code class="language-python">self.tok  = nn.Embedding(vocab_size, d_model)
+self.head = nn.Linear(d_model, vocab_size, bias=False)
+self.head.weight = self.tok.weight        # one tensor, two jobs</code></pre>
+</section>
+
+<section id="init">
+  <h2>Initialization, and a free test</h2>
+  <p>Week 11 showed that starting values can kill a deep network. The GPT-2 recipe has two rules.</p>
+  <p><strong>Rule one: draw all weights from a normal distribution with standard deviation 0.02</strong>, and set biases to zero. This keeps the first activations and, above all, the first logits small.</p>
+  <p><strong>Rule two: shrink the layers that write into the residual stream.</strong> Each block adds two outputs to the stream, one from attention and one from the feed-forward network. Adding \(2L\) independent random vectors of the same spread makes the spread grow by \(\sqrt{2L}\), because variances add. For 12 layers that is nearly 5 times. So the last linear layer of each attention and feed-forward part starts at \(0.02 / \sqrt{2L}\), which cancels the growth.</p>
+  <p>Now the free test. A model that knows nothing should spread its probability evenly: \(1/V\) for every token. The cross-entropy loss from week 5 is then</p>
+  <div class="math-block">\[ -\ln \frac{1}{V} = \ln V, \qquad \ln 50257 \approx 10.82. \]</div>
+  <p>Look at the loss before the first update. Near 10.8, good. Much larger, and the model starts out confident about wrong answers, so the first few hundred steps will be spent undoing the initialization.</p>
+
+  <figure class="viz" id="v-init">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The loss at step zero.</strong> The curve is ln V. The dot is the average loss of an untrained model whose logits are random numbers with the chosen spread, computed from real random draws. With a spread near zero, the dot sits on the curve. Raise the spread to see what a careless initialization costs. The bars show the probabilities the model gives to twelve of the tokens.</figcaption>
+  </figure>
+
+  <p>Set the spread to 0.3 and move the vocabulary: the dot follows the curve. Now set the spread to 5. The model has learned nothing, but it already has strong opinions, and it is punished for them. With PyTorch’s default embedding (spread 1.0 per number) tied to the output layer, the notebook measures a first loss above 60.</p>
+</section>
+
+<section id="optimizer">
+  <h2>The optimizer recipe</h2>
+  <h3>Weight decay, but not for everything</h3>
+  <p>AdamW (week 11) shrinks weights a little at each step, apart from the gradient update. For matrices this discourages solutions that lean on a few huge weights. A bias or a layer-norm gain is different. There is one per channel, it sets a scale or an offset, and pulling it toward zero fights its purpose. So parameters are split into two <span class="term">parameter groups</span>: tensors with two or more dimensions are decayed, and the rest are not.</p>
+<pre><code class="language-python">params   = [p for p in model.parameters() if p.requires_grad]
+decay    = [p for p in params if p.dim() &gt;= 2]     # matrices and embeddings
+no_decay = [p for p in params if p.dim() &lt; 2]      # biases and layer-norm gains
+opt = torch.optim.AdamW([
+    {"params": decay,    "weight_decay": 0.1},
+    {"params": no_decay, "weight_decay": 0.0},
+], lr=6e-4, betas=(0.9, 0.95))</code></pre>
+
+  <h3>Warm up, then cool down</h3>
+  <p>The learning rate changes during the run according to a <span class="term">schedule</span> with two phases.</p>
+  <ul>
+    <li><strong>Warmup.</strong> Start near zero and rise in a straight line to the peak. Adam divides each step by a running estimate of the gradient’s size, and during the first steps that estimate rests on very few noisy gradients. Small steps limit the damage while it settles.</li>
+    <li><strong>Cosine decay.</strong> Follow half a cosine wave from the peak down to a low floor, often a tenth of the peak. Large steps cover ground early. Small steps at the end let the weights settle, because a step that is too long keeps jumping over the bottom of the valley (week 6).</li>
+  </ul>
+  <p>With \(t\) running from 0 at the end of warmup to 1 at the end of training, the second phase is</p>
+  <div class="math-block">\[ \eta(t) = \eta_{\min} + \tfrac{1}{2}\left(1 + \cos \pi t\right)\left(\eta_{\max} - \eta_{\min}\right). \]</div>
+
+  <figure class="viz" id="v-schedule">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Schedule designer, and what warmup did in a real tiny run.</strong> Shape the schedule on the first chart with the sliders. The second chart does not react to them: it shows measured training losses from this week’s lesson notebook (a 4-layer model on a short story, peak learning rate 0.003, clipping off, mean of two seeds over blocks of 6 steps). The dotted line at 2.90 is the loss of a model that knows letter frequencies and ignores context.</figcaption>
+  </figure>
+
+  <p>Look at the second chart. Without warmup the loss drops sooner and then stays near the dotted line, so the model makes little use of context. With warmup it starts slower and ends lower. Two seeds of a tiny model are an illustration, not a law. How much warmup helps depends on depth, learning rate and normalization, but it costs little.</p>
+
+  <h3>Clip the gradient</h3>
+  <p>Now and then a batch produces a huge gradient, and one huge step can undo hours of progress. <span class="term">Gradient clipping</span> treats all gradients of the model as one long vector \(g\) and measures its length, the <span class="term">global norm</span>. If the length exceeds a limit \(c\), often 1.0, the whole vector is multiplied by \(c / \lVert g \rVert\). The step gets shorter and its direction stays the same.</p>
+</section>
+
+<section id="accumulation">
+  <h2>A big batch from small ones</h2>
+  <p>Large models are trained with batches of hundreds of thousands of tokens, because a gradient averaged over more examples is less noisy. Such a batch does not fit in the memory of one GPU. The way out uses a property you have relied on since week 10: calling <code>backward()</code> <em>adds</em> to the stored gradients. So run several small <span class="term">micro-batches</span>, let their gradients add up, and update the weights once. This is <span class="term">gradient accumulation</span>.</p>
+  <p>One line is easy to forget. The loss is a mean over the batch. The mean of a batch of 32 is the <em>average</em> of the means of four batches of 8, not their sum. So divide each micro-batch loss by the number of micro-batches.</p>
+<pre><code class="language-python">opt.zero_grad(set_to_none=True)
+for x, y in micro_batches:                    # for example 4 of them
+    _, loss = model(x, y)
+    (loss / len(micro_batches)).backward()    # gradients add up
+torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+opt.step()                                    # one update</code></pre>
+
+  <figure class="viz" id="v-accum">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Four micro-batches, one step.</strong> The model here has two weights, so its gradient is an arrow you can see. Each amber arrow is one micro-batch gradient divided by four, laid tip to tail. The green arrow is the gradient of the four micro-batches taken as one batch. The dashed blue arrow is the gradient over all 512 examples. The second chart shows how gradient noise shrinks with batch size. All numbers come from a small linear regression computed in the page.</figcaption>
+  </figure>
+
+  <p>Step through once. The chain of amber arrows ends exactly where the green arrow ends: accumulation is not an approximation. Then set the micro-batch size to 2 and press “New examples” a few times. Single arrows point all over the place, and their average is much steadier. The second chart measures this: the noise falls like \(1/\sqrt{B}\), so four times the batch halves it. Accumulation saves memory. It does not save time, since every example is still processed.</p>
+  <p>When the batch is spread over several GPUs, the same averaging happens across machines. That is next week’s topic.</p>
+</section>
+
+<section id="speed">
+  <h2>Making it fast without changing the model</h2>
+  <p>Three tools together can make training several times faster on a modern GPU. None of them changes what is being learned.</p>
+  <h3>Mixed precision</h3>
+  <p>A normal PyTorch number (<code>float32</code>) uses 32 bits: some for its size, called the exponent, and the rest for its digits. Two 16-bit formats halve the memory traffic, in different ways. <code>float16</code> keeps more digits and a narrow range. <code>bfloat16</code> keeps the full range of <code>float32</code> and has few digits. Try both on small and large values.</p>
+
+  <figure class="viz" id="v-float">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Three number formats.</strong> The top row of each format shows how its bits are divided. Below that is what the format stores when you ask for the chosen number, and what it gives for 1 plus that number. The rounding is computed from each format’s rules. Rose marks a value that was lost: rounded to zero, overflowed to infinity, or absorbed when added to 1.</figcaption>
+  </figure>
+
+  <p>Slide to \(10^{-8}\), a normal size for a gradient. <code>float16</code> rounds it to zero, so runs in that format multiply the loss by a large factor first and divide the gradients by it later, which is called <span class="term">loss scaling</span>. <code>bfloat16</code> stores it fine. Then try \(10^{-3}\): in <code>bfloat16</code>, 1 + 0.001 is still 1. A weight of size 1 would ignore small updates for ever. The solution to both problems is <span class="term">mixed precision</span>: keep the weights and the optimizer in <code>float32</code>, and do the big matrix multiplications in 16 bits.</p>
+  <h3>Compilation</h3>
+  <p>Normally PyTorch runs one operation at a time, sending each to the GPU and writing the result back to memory. <span class="term">Compilation</span> (<code>torch.compile(model)</code>) looks at the whole computation first and fuses neighboring steps, so that intermediate results stay on the chip. The first step is slow because compiling takes time. Later steps are faster.</p>
+  <h3>Fused attention</h3>
+  <p>Written out, attention builds a \(T \times T\) table of scores for each head, masks it, applies softmax and multiplies. <code>F.scaled_dot_product_attention</code> gives the same numbers from one optimized routine. On a GPU it can work through the table in blocks and never store all of it. In the notebook you check that both versions agree.</p>
+</section>
+
+<section id="validate">
+  <h2>Is it working?</h2>
+  <p>A long run deserves tests before it starts and instruments while it runs.</p>
+  <ol>
+    <li><strong>Before:</strong> the first loss is close to \(\ln V\).</li>
+    <li><strong>Before:</strong> the model can drive the loss on one fixed batch to nearly zero. If it cannot memorize 4 sequences, it has a bug.</li>
+    <li><strong>During:</strong> plot training loss, <span class="term">held-out loss</span> (the loss on validation text), learning rate, and the gradient norm before clipping. A norm that climbs steadily is a warning.</li>
+    <li><strong>During:</strong> generate from the same few prompts every so often, and read the results. Loss is an average. Samples show repetition, broken tokenization or a missing mask at a glance.</li>
+    <li><strong>Always:</strong> save checkpoints with the optimizer state and the position in the data, so that a crash costs minutes.</li>
+  </ol>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Weight tying copies the embedding into the output layer.”</strong> There is one tensor. If you copy values at the start and leave two tensors, they drift apart at the first update and nothing is saved.</li>
+    <li><strong>“Gradient accumulation makes training faster.”</strong> It lets a large batch fit into small memory. The number of examples processed per second is the same or slightly lower.</li>
+    <li><strong>“Clipping cuts each gradient entry at 1.”</strong> Clipping by global norm rescales the whole vector by one factor. Cutting each entry separately would change the direction of the step.</li>
+    <li><strong>“bfloat16 is more precise than float16.”</strong> It is less precise: it has 7 bits for the digits and float16 has 10. It is popular because of its range, which avoids overflow and vanishing gradients.</li>
+    <li><strong>“A first loss of 10.8 is bad.”</strong> For a vocabulary of 50,257 it is exactly right. The number to worry about is one far above \(\ln V\), or one far below it, which means that the targets are leaking into the input.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>A reproduction is a scientific instrument. When a paper’s result depends on an unstated detail (which parameters are decayed, how the residual layers are scaled), rebuilding the model is how that comes to light. Change one ingredient at a time, use several seeds, and compare at equal tokens and equal compute. The warmup chart on this page used two seeds, and they ended 0.1 and 0.26 apart. That spread is why one pair of curves proves little.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>You will rarely pretrain from zero, but the recipe returns whenever you fine-tune (weeks 28 to 31): parameter groups, warmup, clipping, accumulation and 16-bit formats are the arguments of every training library. Knowing what each does turns a list of settings into decisions. The cheapest habit on this page is the pair of tests before launch, the first loss and one memorized batch. They take a minute and catch most of the bugs that would otherwise waste a week of rented GPUs.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Five numbers define GPT-2 small, and they give 124,439,808 parameters, mostly in the feed-forward layers.</li>
+    <li>Weight tying uses one \(V \times d\) matrix for input and output and saves 38.6 million parameters at this size.</li>
+    <li>Small initial weights, with residual layers scaled by \(1/\sqrt{2L}\), make the first loss land on \(\ln V\), which is a free test.</li>
+    <li>The optimizer recipe is AdamW with decay on matrices only, a linear warmup, a cosine decay and clipping by global norm.</li>
+    <li>Accumulated micro-batch gradients equal the large-batch gradient if each loss is divided by the number of micro-batches.</li>
+    <li>Mixed precision, compilation and fused attention change the speed and the memory use, not the model.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* ---------------------------------------------------------------- figure 1: parameter budget */
+  (function () {
+    var SIZES = { small: [12, 768, 12], medium: [24, 1024, 16], large: [36, 1280, 20], xl: [48, 1600, 25] }, V = 50257, T = 1024;
+    function parts(st) {
+      var L = SIZES[st.size][0], d = SIZES[st.size][1];
+      return [['token embedding', V * d], ['positions', T * d], ['attention', L * (4 * d * d + 4 * d)], ['feed-forward', L * (8 * d * d + 5 * d)], ['layer norms', L * 4 * d + 2 * d], ['output layer', st.tie ? 0 : V * d]];
+    }
+    function commas(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+    var cur = null, cols = [C.blue, C.teal, C.amber, C.green, C.violet, C.orange];
+    VZ.stage('#v-budget', {
+      height: function (w) { return w < 620 ? 410 : 370; },
+      controls: [
+        { type: 'seg', key: 'size', label: 'Size', options: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['xl', 'XL']] },
+        { type: 'toggle', key: 'tie', label: 'Weight tying', value: true }],
+      draw: function (ctx, s, st) {
+        var p = parts(st), total = VZ.sum(p.map(function (q) { return q[1]; })), nar = s.w < 620, c = SIZES[st.size], lw = nar ? 122 : 130, rw = nar ? 64 : 150, full = s.w - 28 - lw - rw;
+        var target = p.map(function (q) { return q[1] / total; }); if (!cur) cur = target.slice(); cur = cur.map(function (v, i) { return VZ.follow(v, target[i], s); });
+        VZ.text(ctx, c[0] + ' layers, width ' + c[1] + ', ' + c[2] + ' heads', 14, 20, { size: 13, color: C.dim });
+        VZ.text(ctx, commas(total) + ' parameters', 14, 46, { size: nar ? 18 : 22, weight: 700 });
+        var x = 14; cur.forEach(function (v, i) { var w = v * (s.w - 28); if (w > 0.5) VZ.rrect(ctx, x, 66, Math.max(1, w - 2), 26, 4, { fill: cols[i] }); x += w; });
+        var y0 = 112, rh = nar ? 36 : 34;
+        p.forEach(function (q, i) {
+          var y = y0 + i * rh, off = i === 5 && st.tie;
+          VZ.rrect(ctx, 14, y + rh / 2 - 5, 10, 10, 3, { fill: cols[i] });
+          VZ.text(ctx, q[0], 30, y + rh / 2, { size: 12.5, color: off ? C.faint : C.ink });
+          VZ.rrect(ctx, 14 + lw, y + 7, full, rh - 14, 4, { fill: C.panel }); if (cur[i] > 0.0005) VZ.rrect(ctx, 14 + lw, y + 7, Math.max(1.5, full * cur[i]), rh - 14, 4, { fill: cols[i] });
+          VZ.text(ctx, off ? 'shared' : nar ? (q[1] / 1e6).toFixed(q[1] < 1e6 ? 2 : 1) + 'M' : commas(q[1]) + '  ' + (100 * q[1] / total).toFixed(1) + '%', s.w - 14, y + rh / 2, { size: 12, mono: true, align: 'right', color: off ? C.faint : C.ink });
+        });
+        VZ.wrap(ctx, 'As float32 numbers: ' + (total * 4 / 1e9).toFixed(2) + ' GB.  ' + (st.tie ? 'Tying saves ' : 'The untied output layer costs ') + commas(V * c[1]) + ' parameters.', 14, y0 + 6 * rh + 12, s.w - 28, { size: 12.5, color: C.amber, weight: 600 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: loss at step zero */
+  (function () {
+    var N = 50257, z = null, R = null;
+    function run(st) {
+      if (!z) { var r = VZ.rng(5); z = []; for (var i = 0; i < N; i++) z.push(r.normal()); }
+      var V = Math.round(Math.exp(st.lv)); V = VZ.clamp(V, 50, N);
+      var m = -Infinity, k, sum = 0, mean = 0; for (k = 0; k < V; k++) if (z[k] > m) m = z[k];
+      for (k = 0; k < V; k++) { sum += Math.exp(st.sd * (z[k] - m)); mean += z[k]; }
+      var lse = st.sd * m + Math.log(sum); R = { V: V, loss: lse - st.sd * mean / V, p: VZ.range(12).map(function (q) { return Math.exp(st.sd * z[q] - lse) * V; }) };
+    }
+    VZ.stage('#v-init', {
+      height: function (w) { return w < 620 ? 520 : 370; },
+      controls: [
+        { type: 'slider', key: 'lv', label: 'Vocabulary', min: Math.log(50), max: Math.log(N), step: 0.01, value: Math.log(N), fmt: function (v) { return String(VZ.clamp(Math.round(Math.exp(v)), 50, N)); } },
+        { type: 'slider', key: 'sd', label: 'Spread of the first logits', min: 0, max: 5, step: 0.1, value: 0.3, fmt: function (v) { return v.toFixed(1); } }],
+      init: run, onChange: function (k, v, st) { run(st); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, L = nar ? { x: 4, y: 24, w: s.w - 10, h: 250 } : { x: 4, y: 24, w: s.w * 0.58, h: s.h - 32 };
+        var P = VZ.plot(ctx, L, { xmin: Math.log(50), xmax: Math.log(60000), ymin: 0, ymax: 24, xlabel: 'vocabulary size V (log scale)', ylabel: 'loss at step zero', xticks: [100, 1000, 10000, 50257].map(Math.log), xfmt: function (v) { var n = Math.round(Math.exp(v)); return n >= 1000 ? Math.round(n / 1000) + 'k' : String(n); } });
+        VZ.fn(ctx, P, function (x) { return x; }, { color: C.blue });
+        VZ.text(ctx, 'ln V', P.X(Math.log(300)), P.Y(Math.log(300)) + 16, { size: 13, color: C.blue, weight: 600 });
+        var x = P.X(Math.log(R.V)), y0 = P.Y(Math.log(R.V)), y1 = P.Y(Math.min(24, R.loss)), bad = R.loss - Math.log(R.V) > 0.5;
+        VZ.line(ctx, x, y0, x, y1, { color: C.rose, width: 2, dash: [4, 4] }); VZ.circle(ctx, x, y1, 7, { fill: bad ? C.rose : C.green, stroke: C.white });
+        VZ.label(ctx, 'ln V = ' + Math.log(R.V).toFixed(2), P.x + 10, P.y + 18, { color: C.blue }); VZ.label(ctx, 'first loss = ' + R.loss.toFixed(2), P.x + 10, P.y + 44, { color: bad ? C.rose : C.green });
+        var B = nar ? { x: 14, y: 322, w: s.w - 28, h: s.h - 330 } : { x: s.w * 0.58 + 24, y: 74, w: s.w * 0.42 - 40, h: s.h - 96 };
+        VZ.text(ctx, 'Probability of 12 tokens,', B.x, B.y - (nar ? 30 : 48), { size: 12.5, weight: 600 }); VZ.text(ctx, 'blue line: an even share, 1/V', B.x, B.y - (nar ? 13 : 30), { size: 12.5, color: C.dim });
+        var mx = Math.max(2, VZ.max(R.p)); VZ.bars(ctx, R.p, B, { vertical: true, max: mx, values: false, color: function (i) { return R.p[i] > 2 ? C.rose : C.green; } });
+        var yy = B.y + B.h - (B.h - 16) / mx; VZ.line(ctx, B.x, yy, B.x + B.w, yy, { color: C.blue, dash: [5, 4] });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: schedule */
+  (function () {
+    /* measured in notebooks_src/w24/lesson.py, last experiment: mean of two seeds over blocks of 6 steps */
+    var COLD = [4.12, 3.53, 3.03, 2.95, 2.93, 2.91, 2.88, 2.88, 2.90, 2.91, 2.89, 2.90, 2.87, 2.87, 2.84, 2.85, 2.85, 2.83, 2.84, 2.83];
+    var WARM = [4.62, 4.19, 3.70, 3.21, 3.22, 2.91, 2.89, 2.89, 2.86, 2.86, 2.81, 2.78, 2.76, 2.70, 2.65, 2.63, 2.59, 2.57, 2.56, 2.54], FREQ = 2.90;
+    function lr(step, st) { var pk = st.peak, w = st.warm / 100 * 1000, mn = pk * st.floor; if (step < w) return pk * (step + 1) / w; var t = (step - w) / (1000 - w); return mn + 0.5 * (1 + Math.cos(Math.PI * t)) * (pk - mn); }
+    VZ.stage('#v-schedule', {
+      height: function (w) { return w < 620 ? 540 : 340; },
+      controls: [
+        { type: 'slider', key: 'peak', label: 'Peak learning rate', min: 1, max: 10, step: 0.5, value: 6, fmt: function (v) { return v.toFixed(1) + 'e-4'; } },
+        { type: 'slider', key: 'warm', label: 'Warmup', min: 0, max: 40, step: 1, value: 10, fmt: function (v) { return v + '%'; } },
+        { type: 'slider', key: 'floor', label: 'Floor', min: 0, max: 1, step: 0.05, value: 0.1, fmt: function (v) { return Math.round(v * 100) + '% of peak'; } },
+        { type: 'slider', key: 'at', label: 'Look at step', min: 0, max: 999, step: 1, value: 100 },
+        { type: 'seg', key: 'show', label: 'Measured runs', options: [['both', 'Both'], ['cold', 'No warmup'], ['warm', 'Warmup']] }],
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, h = nar ? 262 : s.h - 30, L = { x: 4, y: 26, w: nar ? s.w - 10 : s.w / 2 - 8, h: nar ? 230 : h }, R = nar ? { x: 4, y: 292, w: s.w - 10, h: 240 } : { x: s.w / 2 + 6, y: 26, w: s.w / 2 - 12, h: h };
+        VZ.text(ctx, 'Your schedule, 1000 steps', L.x + 50, 14, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, L, { xmin: 0, xmax: 1000, ymin: 0, ymax: 11, xlabel: 'step', ylabel: 'learning rate (1e-4)' }), xs = VZ.linspace(0, 999, 334);
+        VZ.curve(ctx, P, xs, xs.map(function (x) { return lr(x, st); }), { color: C.amber, fill: VZ.alpha(C.amber, 0.12) });
+        if (st.warm > 0) VZ.line(ctx, P.X(st.warm * 10), P.y, P.X(st.warm * 10), P.y + P.h, { color: C.axis, dash: [4, 4] });
+        var v = lr(st.at, st); VZ.circle(ctx, P.X(st.at), P.Y(v), 6, { fill: C.blue, stroke: C.white });
+        VZ.label(ctx, 'step ' + st.at + ': ' + v.toFixed(2) + 'e-4  (' + (st.at < st.warm * 10 ? 'warmup' : 'cosine') + ')', P.x + P.w - 8, P.y + 14, { align: 'right', color: C.blue });
+        VZ.text(ctx, 'Measured in the notebook', R.x + 50, R.y - 12, { size: 13, weight: 600 });
+        var Q = VZ.plot(ctx, R, { xmin: 0, xmax: 120, ymin: 2.4, ymax: 4.8, xlabel: 'step', ylabel: 'training loss' }), bx = COLD.map(function (_, i) { return i * 6 + 3; });
+        VZ.line(ctx, Q.x, Q.Y(FREQ), Q.x + Q.w, Q.Y(FREQ), { color: C.dim, dash: [3, 5] });
+        if (st.show !== 'warm') { VZ.curve(ctx, Q, bx, COLD, { color: C.rose }); VZ.dots(ctx, Q, bx, COLD, { color: C.rose, r: 2.5 }); }
+        if (st.show !== 'cold') { VZ.curve(ctx, Q, bx, WARM, { color: C.green }); VZ.dots(ctx, Q, bx, WARM, { color: C.green, r: 2.5 }); }
+        VZ.text(ctx, 'no warmup', Q.x + Q.w - 10, Q.y + 16, { size: 12, color: C.rose, align: 'right', weight: 600 }); VZ.text(ctx, '30 steps of warmup', Q.x + Q.w - 10, Q.y + 34, { size: 12, color: C.green, align: 'right', weight: 600 }); VZ.text(ctx, 'dotted: letter frequencies only', Q.x + Q.w - 10, Q.y + 52, { size: 12, color: C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: accumulation */
+  (function () {
+    var N = 512, r = VZ.rng(21), X = [], Y = [], w = [0, 0], G = [], full = [0, 0], CLIP = 1, noise = [], BS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+    for (var i = 0; i < N; i++) { var a = r.normal(), b = r.normal(); X.push([a, b]); Y.push(1.1 * a + 0.8 * b + 0.8 * r.normal()); }
+    for (i = 0; i < N; i++) { var e = w[0] * X[i][0] + w[1] * X[i][1] - Y[i]; G.push([e * X[i][0], e * X[i][1]]); full[0] += G[i][0] / N; full[1] += G[i][1] / N; }
+    BS.forEach(function (B) { var t = 0; for (var q = 0; q < 300; q++) { var g = [0, 0]; for (var k = 0; k < B; k++) { var z = G[r.int(N)]; g[0] += z[0] / B; g[1] += z[1] / B; } t += Math.pow(g[0] - full[0], 2) + Math.pow(g[1] - full[1], 2); } noise.push(Math.sqrt(t / 300)); });
+    var mg = null, big = null;
+    function run(st) { var rr = VZ.rng(st.seed * 101 + 9), m = Math.pow(2, st.e); mg = []; big = [0, 0]; for (var k = 0; k < 4; k++) { var g = [0, 0]; for (var q = 0; q < m; q++) { var z = G[rr.int(N)]; g[0] += z[0] / m; g[1] += z[1] / m; } mg.push([g[0] / 4, g[1] / 4]); big[0] += g[0] / 4; big[1] += g[1] / 4; } }
+    VZ.stage('#v-accum', {
+      height: function (w) { return w < 620 ? 610 : 390; }, state: { seed: 3 },
+      controls: [
+        { type: 'steps', key: 'step', captions: [
+          'Micro-batch 1: forward, loss divided by 4, backward. The first quarter of the gradient is stored.',
+          'Micro-batch 2: its gradient is added to what is already there. The weights have not moved.',
+          'Micro-batch 3: added on top.',
+          'Micro-batch 4: added. The stored gradient is now complete, and it equals the gradient of all four taken as one batch.',
+          'Clip: if the stored gradient is longer than 1, shrink it to length 1 (the dotted circle). The direction stays.',
+          'One optimizer step moves the weights against the gradient. Then the stored gradients are cleared for the next round.'] },
+        { type: 'slider', key: 'e', label: 'Micro-batch size', min: 0, max: 6, step: 1, value: 2, fmt: function (v) { return String(Math.pow(2, v)); } },
+        { type: 'button', label: 'New examples', onClick: function (st) { st.seed++; run(st); } }],
+      init: run, onChange: function (k, v, st) { run(st); },
+      draw: function (ctx, s, st) {
+        var nar = s.w < 620, sz = nar ? 300 : Math.min(s.h - 20, s.w * 0.5), ox = nar ? (s.w - sz) / 2 : 10, oy = 10, B = Math.pow(2, st.e), k = VZ.prog(s.stepT, 0.5, 0), pts = [[0, 0]];
+        mg.forEach(function (g) { var l = pts[pts.length - 1]; pts.push([l[0] + g[0], l[1] + g[1]]); });
+        var ext = 1.7; pts.forEach(function (p) { ext = Math.max(ext, -p[0] + 0.2, -p[1] + 0.2); }); var lo = -ext, hi = Math.max(0.9, VZ.max(pts.map(function (p) { return Math.max(p[0], p[1]); })) + 0.2);
+        var P = { X: function (v) { return ox + (v - lo) / (hi - lo) * sz; }, Y: function (v) { return oy + sz - (v - lo) / (hi - lo) * sz; } };
+        VZ.rrect(ctx, ox, oy, sz, sz, 8, { stroke: C.grid, width: 1 });
+        VZ.line(ctx, P.X(0), oy, P.X(0), oy + sz, { color: C.grid }); VZ.line(ctx, ox, P.Y(0), ox + sz, P.Y(0), { color: C.grid });
+        VZ.text(ctx, 'gradient for weight 1', ox + 8, oy + sz - 10, { size: 11.5, color: C.faint }); VZ.text(ctx, 'gradient for weight 2', ox + 12, oy + sz / 2 , { size: 11.5, color: C.faint, rotate: -Math.PI / 2, align: 'center' });
+        VZ.arrow(ctx, P.X(0), P.Y(0), P.X(full[0]), P.Y(full[1]), { color: C.blue, dash: [6, 5], width: 2 });
+        var upto = Math.min(4, st.step + 1);
+        for (var i = 0; i < upto; i++) { var f = i === st.step ? k : 1, a = pts[i], g = mg[i]; VZ.arrow(ctx, P.X(a[0]), P.Y(a[1]), P.X(a[0] + g[0] * f), P.Y(a[1] + g[1] * f), { color: C.amber, width: 3 }); }
+        var nrm = VZ.norm(big), fac = Math.min(1, CLIP / nrm);
+        if (st.step >= 3) { var sc = st.step === 4 ? 1 + (fac - 1) * k : st.step > 4 ? fac : 1, al = st.step === 3 ? VZ.prog(s.stepT, 0.4, 0.5) : 1; if (al > 0.02) { ctx.save(); ctx.globalAlpha = al; VZ.arrow(ctx, P.X(0), P.Y(0), P.X(big[0] * sc), P.Y(big[1] * sc), { color: C.green, width: 3.5 }); ctx.restore(); } }
+        if (st.step === 4 && hi > 0) { ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, sz, sz); ctx.clip(); ctx.setLineDash([2, 5]); ctx.strokeStyle = C.dim; ctx.beginPath(); ctx.arc(P.X(0), P.Y(0), sz * CLIP / (hi - lo), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+        var rx = nar ? 14 : ox + sz + 24, ry = nar ? oy + sz + 18 : 16, rw = s.w - rx - 12;
+        VZ.legend(ctx, [{ label: 'micro-batches ÷ 4', color: C.amber }, { label: 'one batch', color: C.green }, { label: 'all 512', color: C.blue }], rx, ry, { size: 11.5 });
+        var msg = st.step < 4 ? 'stored after ' + upto + ': (' + VZ.fmt(pts[upto][0]) + ', ' + VZ.fmt(pts[upto][1]) + ')' : st.step === 4 ? 'length ' + VZ.fmt(nrm) + (fac < 1 ? ' → 1.00' : ', below 1: unchanged') : 'weights (0, 0) → (' + VZ.fmt(-0.1 * big[0] * fac, 3) + ', ' + VZ.fmt(-0.1 * big[1] * fac, 3) + ')';
+        VZ.text(ctx, msg, rx, ry + 26, { size: 13, mono: true, weight: 600, color: C.green });
+        VZ.text(ctx, st.step === 5 ? 'plain step with learning rate 0.1' : 'one batch of ' + 4 * B + ': (' + VZ.fmt(big[0]) + ', ' + VZ.fmt(big[1]) + ')', rx, ry + 46, { size: 12, mono: true, color: C.dim });
+        var Q = VZ.plot(ctx, { x: rx - 10, y: ry + 62, w: rw + 14, h: s.h - ry - 68 }, { xmin: -0.3, xmax: 8.3, ymin: -4.2, ymax: 1.6, xlabel: 'examples in the batch', ylabel: 'gradient noise', xticks: [0, 2, 4, 6, 8], xfmt: function (v) { return String(Math.pow(2, v)); }, yticks: [-4, -2, 0], yfmt: function (v) { return VZ.fmt(Math.pow(2, v), v < -2 ? 2 : v < 0 ? 2 : 0); }, zero: false });
+        var lx = VZ.range(9), ly = noise.map(function (v) { return Math.log(v) / Math.LN2; }); VZ.curve(ctx, Q, lx, ly, { color: C.dim, width: 1.5 }); VZ.dots(ctx, Q, lx, ly, { color: C.dim, r: 3 });
+        VZ.circle(ctx, Q.X(st.e), Q.Y(ly[st.e]), 6, { fill: C.amber }); VZ.circle(ctx, Q.X(st.e + 2), Q.Y(ly[st.e + 2]), 6, { fill: C.green });
+        VZ.label(ctx, 'one: ' + VZ.fmt(noise[st.e]) + ',  four: ' + VZ.fmt(noise[st.e + 2]), Q.x + Q.w - 6, Q.y + 14, { align: 'right', size: 12 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: number formats */
+  (function () {
+    var F = [['float32', 8, 23, 127], ['bfloat16', 8, 7, 127], ['float16', 5, 10, 15]];
+    function store(v, f) {
+      if (v === 0) return 0; var m = f[2], emax = f[3], emin = 1 - emax, e = Math.max(emin, Math.floor(Math.log(Math.abs(v)) / Math.LN2 + 1e-12)), q = Math.pow(2, e - m), x = v / q, fl = Math.floor(x), d = x - fl;
+      var n = d > 0.5 || (d === 0.5 && fl % 2) ? fl + 1 : fl, out = n * q; return Math.abs(out) >= Math.pow(2, emax + 1) ? Infinity : out;
+    }
+    function sh(v) { return v === 0 ? '0' : v === Infinity ? 'infinity' : (Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3) ? v.toExponential(4) : String(+v.toPrecision(7)); }
+    VZ.stage('#v-float', {
+      height: function (w) { return w < 620 ? 470 : 380; },
+      controls: [
+        { type: 'slider', key: 'e', label: 'Size of the number', min: -10, max: 6, step: 1, value: -8, fmt: function (v) { return '1.2345 × 10^' + v; } }],
+      draw: function (ctx, s, st) {
+        var v = +('1.2345e' + st.e), nar = s.w < 620, y = 44, H = (s.h - 56) / 3, bw = (s.w - 28) / 32;
+        VZ.text(ctx, 'The number: ' + sh(v), 14, 20, { size: 14, weight: 600, mono: true, color: C.amber });
+        F.forEach(function (f, i) {
+          var yy = y + i * H, a = store(v, f), b = store(1 + a, f), lost = a === 0 || a === Infinity, abs = !lost && b === 1;
+          VZ.text(ctx, f[0], 14, yy + 10, { size: 13.5, weight: 700 }); VZ.text(ctx, '1 sign bit, ' + f[1] + ' for the size, ' + f[2] + ' for the digits', nar ? 92 : 110, yy + 10, { size: nar ? 11 : 12, color: C.dim });
+          for (var k = 0; k < 1 + f[1] + f[2]; k++) VZ.rrect(ctx, 14 + k * bw + 1, yy + 24, bw - 2, 18, 2, { fill: k === 0 ? C.dim : k <= f[1] ? C.blue : C.green });
+          VZ.text(ctx, 'stored as', 14, yy + 60, { size: 12, color: C.dim }); VZ.text(ctx, sh(a) + (a === 0 ? '  (lost)' : a === Infinity ? '  (overflow)' : ''), nar ? 84 : 110, yy + 60, { size: 13, mono: true, weight: 600, color: lost ? C.rose : C.ink });
+          var x2 = nar ? 14 : s.w * 0.52, y2 = nar ? yy + 82 : yy + 60;
+          VZ.text(ctx, '1 + it =', x2, y2, { size: 12, color: C.dim }); VZ.text(ctx, a === Infinity ? 'infinity' : (b < 1000 ? String(+b.toFixed(7)) : sh(b)) + (abs || a === 0 ? '  (absorbed)' : ''), x2 + 62, y2, { size: 13, mono: true, weight: 600, color: abs || lost ? C.rose : C.ink });
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'You start training a model with a vocabulary of 1,000 tokens. The first logged loss is 6.9. What do you conclude?',
+      options: ['The loss is too high, so the learning rate must be lowered', 'The initialization is fine: \\(\\ln 1000 \\approx 6.9\\) is what an evenly guessing model scores', 'The model has already learned something', 'The targets are leaking into the input'],
+      answer: 1, why: 'A model that spreads its probability evenly gives each token \\(1/V\\), and the loss is \\(\\ln V\\). A leak would show as a loss far below that. See “Initialization, and a free test”.' },
+    { q: 'You accumulate over 8 micro-batches and forget to divide the loss by 8. What happens to the stored gradient compared with one large batch?',
+      options: ['It has the right direction and is 8 times too long', 'It is identical', 'It points in a random direction', 'It is 8 times too short'],
+      answer: 0, why: 'The sum of 8 means is 8 times their average. With clipping and Adam the mistake is partly hidden, which makes it harder to notice. See “A big batch from small ones”.' },
+    { q: 'Which of these parameters would normally <em>not</em> receive weight decay?',
+      options: ['The token embedding', 'The query matrix of block 3', 'The second matrix of a feed-forward layer', 'The gain vector of a layer norm'],
+      answer: 3, why: 'The rule decays tensors with two or more dimensions. A layer-norm gain is a vector with one number per channel, and pulling it to zero would switch the channel off. See “The optimizer recipe”.' },
+    { q: 'A gradient has global norm 5 and the clipping limit is 1. What does clipping by global norm do?',
+      options: ['Sets every entry larger than 1 to 1', 'Skips the update', 'Multiplies every entry by 0.2', 'Subtracts 4 from every entry'],
+      answer: 2, why: 'The whole vector is multiplied by \\(1/5\\), so its length becomes 1 and its direction is unchanged. Cutting entries one by one would change the direction.' },
+    { q: 'Why does mixed-precision training keep the weights in float32 even when the matrix products run in bfloat16?',
+      options: ['Because GPUs cannot store 16-bit weights', 'Because bfloat16 cannot represent numbers smaller than 0.001', 'Because float32 products are faster', 'Because an update that is small compared with the weight would be rounded away in bfloat16'],
+      answer: 3, why: 'bfloat16 has a wide range and few digits: near 1 its steps are about 0.008, so adding 0.001 changes nothing. Tiny numbers on their own are stored fine. See “Making it fast without changing the model”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

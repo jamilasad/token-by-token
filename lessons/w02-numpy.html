@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 2 · NumPy and thinking in arrays · Token by Token</title>
+<meta name="description" content="Work with whole tables of numbers at once: shape, axis and dtype, slicing and masks, broadcasting, vectorization, and reproducible random numbers.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w02">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>NumPy and thinking in arrays</h1>
+  <p class="lede">Inside a language model there are no words, only tables of numbers. This week you learn to pick out, combine and summarize whole tables with one line of code, and to ask the question that prevents most mistakes: what is the shape?</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 1 you counted words with a loop: visit one word, update one number, repeat. That is clear, and it is slow. Python spends far more time on the bookkeeping around each addition than on the addition. A language model does billions of additions and multiplications for every word it writes, so it cannot be written that way.</p>
+  <p><span class="term">NumPy</span> is a Python library (a collection of ready-made functions) that holds many numbers in one object and works on all of them in one instruction. The tool used for real models, PyTorch, which you meet in week 10, copied almost all of NumPy’s way of doing things. What you learn this week you will use every week.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>State the shape, the axes and the dtype of an array, and predict the shape a line of code will produce.</li>
+    <li>Select rows, columns, blocks and individual items with slices and masks.</li>
+    <li>Summarize a table along a chosen axis.</li>
+    <li>Say whether two shapes can be combined, and what the result looks like.</li>
+    <li>Rewrite a loop over numbers as a whole-array operation, and measure the difference.</li>
+    <li>Make random numbers that come out the same on every run.</li>
+  </ul>
+</section>
+
+<section id="shape">
+  <h2>An array is a block of numbers with a shape</h2>
+  <p>Take three short texts, a letter, a report and a story, and count four words in each, as in week 1. The result is a table. In NumPy a table, or any regular block of values, is called an <span class="term">array</span>:</p>
+<pre><code class="language-python">import numpy as np
+
+counts = np.array([[ 6, 3, 1, 0],     # letter
+                   [ 4, 0, 3, 3],     # report
+                   [10, 4, 2, 0]])    # story
+#                   the river bank loan
+print(counts.shape)    # (3, 4)
+print(counts.dtype)    # int64</code></pre>
+  <p>The first line loads the library and gives it the short name <code>np</code>, which everyone uses. Then come three facts to know about any array.</p>
+  <ul>
+    <li>The <span class="term">shape</span> says how many items there are in each direction. Here it is <code>(3, 4)</code>: 3 rows, 4 columns. Rows always come first.</li>
+    <li>Each direction is called an <span class="term">axis</span>, and axes are numbered from 0. Axis 0 runs down the rows (letter, report, story). Axis 1 runs across the columns (the four words). The shape has one number per axis.</li>
+    <li>The <span class="term">dtype</span> (data type) is the type of every item. Unlike a Python list, an array holds one type only. That is what makes it fast.</li>
+  </ul>
+  <p>An array with one axis, such as <code>np.array([6, 3, 1, 0])</code>, has shape <code>(4,)</code>. The comma is Python’s way of writing a list of one thing. An array can have three axes or more. In a model, text usually travels in a block of shape <code>(32, 128, 512)</code> or similar: 32 texts, 128 tokens (pieces of text) in each, and 512 numbers describing each token. You read such a shape from left to right as “32 of (128 of (512 numbers))”.</p>
+  <p>The dtype has practical consequences. <code>int64</code> is a whole number stored in 64 bits, which is 8 bytes of memory. <code>float32</code> is a decimal number stored in 4 bytes, with about 7 significant digits. If you put a decimal into an array of whole numbers, the part after the point is dropped without any message. Writing <code>counts[0, 0] = 6.9</code> stores <code>6</code>.</p>
+</section>
+
+<section id="indexing">
+  <h2>Picking things out: indexes, slices and masks</h2>
+  <p>To get one item, give its row and column: <code>counts[0, 1]</code> is 3, the number of times “river” is in the letter. As with lists, counting starts at 0.</p>
+  <p>To get a range, use a <span class="term">slice</span>, written <code>start:stop:step</code>. It begins at <code>start</code>, ends <em>before</em> <code>stop</code>, and moves by <code>step</code>. Any part you leave out has a sensible default: the beginning, the end, and 1. A lone colon means “all of them”. An array with two axes takes one slice for each:</p>
+<pre><code class="language-python">counts[0]          # row 0, all columns         shape (4,)
+counts[:, 1]       # all rows, column 1         shape (3,)
+counts[0:2, 1:3]   # rows 0 and 1, columns 1 and 2     shape (2, 2)
+counts[:, ::2]     # every second column        shape (3, 2)
+counts[-1]         # the last row               shape (4,)</code></pre>
+  <p>Notice what happens to the shape. A single number removes its axis. A slice keeps the axis, even when it selects one row: <code>counts[0]</code> has shape <code>(4,)</code> and <code>counts[0:1]</code> has shape <code>(1, 4)</code>.</p>
+  <p>The third way to select is by a question. <code>counts &gt; 3</code> compares every item with 3 and gives an array of the same shape filled with <code>True</code> and <code>False</code>. This is called a <span class="term">boolean mask</span>. Put it inside the square brackets and you get the items where the mask is <code>True</code>: <code>counts[counts &gt; 3]</code> is <code>[6, 4, 10, 4]</code>.</p>
+
+  <figure class="viz" id="v-slice">
+    <div class="viz-stage"></div>
+    <figcaption><strong>What does this slice select?</strong> The array has 6 rows and 8 columns, and each number spells its own position: 25 sits in row 2, column 5. Move the sliders to set the start, stop and step for rows and columns, and read the code and the shape of the result. Switch to “Mask” to select by a condition.</figcaption>
+  </figure>
+
+  <p>Try to select the four corner items: rows 0 and 5, columns 0 and 7. (A step of 5 for the rows does it. What do the columns need?) Then set a stop smaller than its start. You get an empty result with a 0 in its shape, and no error, which is worth remembering when a program quietly does nothing. In mask mode the result is always a flat row, because the selected items need not form a rectangle.</p>
+  <div class="callout warn"><span class="callout-title">A slice is a window, not a copy</span>
+    <p>Remember aliasing from week 1: two names for one list. A NumPy slice does the same on purpose, to save memory. After <code>row = counts[0]</code>, writing <code>row[0] = 99</code> changes <code>counts</code> as well. When you want separate numbers, write <code>counts[0].copy()</code>. Selecting with a mask always makes a copy.</p>
+  </div>
+</section>
+
+<section id="axis">
+  <h2>Summaries along an axis</h2>
+  <p>How many words did we count in each text? How often does each word occur overall? Both are sums over the same table, in different directions. The <code>axis</code> argument chooses the direction:</p>
+<pre><code class="language-python">counts.sum()          # 36                  every item
+counts.sum(axis=0)    # [20  7  6  3]       one total per word
+counts.sum(axis=1)    # [10 10 16]          one total per text</code></pre>
+  <p>People mix these up for years, so use this rule: <strong>the axis you name is the axis that disappears.</strong> The shape is <code>(3, 4)</code>. Sum over axis 0 and the 3 goes, leaving <code>(4,)</code>. Sum over axis 1 and the 4 goes, leaving <code>(3,)</code>. The same rule holds for <code>mean</code>, <code>max</code> and every other summary, and for arrays with any number of axes.</p>
+
+  <figure class="viz" id="v-axis">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The axis you name disappears.</strong> Choose an axis and watch the numbers slide together along it. Choose what to compute, and compare the shape of the result with the shape of the table. “Keep dimensions” leaves a 1 where the axis used to be.</figcaption>
+  </figure>
+
+  <p>Turn on “Keep dimensions” with axis 1. The result has the same three numbers and the shape <code>(3, 1)</code>: a column, standing next to the table it came from. In code this is <code>counts.sum(axis=1, keepdims=True)</code>. It looks like a detail. In two sections it saves you from a bug.</p>
+</section>
+
+<section id="vectorize">
+  <h2>Whole arrays at once</h2>
+  <p>Arithmetic on arrays works item by item. If <code>a</code> and <code>b</code> have the same shape, <code>a + b</code> adds each pair of items in matching positions, and <code>a * b</code> multiplies them. Functions such as <code>np.sqrt(a)</code> and <code>np.exp(a)</code> are applied to every item. So a loop such as this one</p>
+<pre><code class="language-python">total = 0.0
+for i in range(len(a)):
+    total = total + a[i] * b[i]</code></pre>
+  <p>becomes <code>total = (a * b).sum()</code>. Replacing a Python loop by an array operation is called <span class="term">vectorization</span>. It is shorter, and it is much faster. The work is the same: the same multiplications and the same additions. The difference is who does it. In the Python version the interpreter handles each item separately: it looks up its type, chooses the right kind of multiplication and creates a new object for the answer. In the NumPy version all of this is settled once, because every item has the same dtype, and a compiled loop then runs through a tight block of memory. You will time both in the notebook. Expect a factor of tens to hundreds on a million numbers.</p>
+  <p>The habit to build is to stop asking “what do I do with each item?” and to start asking “what do I do with this block, and what shape comes out?”. When you read array code, write the shape beside every line as a comment. Experienced people do this too.</p>
+</section>
+
+<section id="broadcasting">
+  <h2>Broadcasting: combining different shapes</h2>
+  <p>The three texts have different lengths, so raw counts are not a fair comparison. The story uses “the” 10 times and the letter 6 times, but the story also has more counted words, 16 against 10. We would like to divide each row by its own total. The table has shape <code>(3, 4)</code> and the totals are only three numbers. Can you divide one by the other?</p>
+  <p>NumPy allows it when the shapes are compatible, by behaving as if the smaller array were repeated to fit. This is called <span class="term">broadcasting</span>. The rule has two steps:</p>
+  <ol>
+    <li><strong>Line up the shapes from the right.</strong> If one shape is shorter, put 1s on its left.</li>
+    <li><strong>Compare each pair of numbers.</strong> They are compatible if they are equal or if one of them is 1. An axis of size 1 is stretched to match the other. If neither is true, you get an error.</li>
+  </ol>
+
+  <figure class="viz" id="v-broadcast">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Broadcasting, step by step.</strong> Choose a pair of shapes, predict whether it works and what shape comes out, then press Next. Pale cells are the repeats that NumPy acts as if it had made; no memory is used for them. The last two pairs show a shape that fails and the fix for it.</figcaption>
+  </figure>
+
+  <p>Now back to the question. <code>counts.sum(axis=1)</code> has shape <code>(3,)</code>. Lined up from the right against <code>(3, 4)</code>, the 3 meets the 4 and it fails, as in the figure. We need a column, shape <code>(3, 1)</code>, and that is what <code>keepdims=True</code> gives:</p>
+<pre><code class="language-python">totals = counts.sum(axis=1, keepdims=True)   # (3, 1)    [[10], [10], [16]]
+shares = counts / totals                     # (3, 4) / (3, 1)  ->  (3, 4)
+# [[0.6    0.3    0.1    0.    ]
+#  [0.4    0.     0.3    0.3   ]
+#  [0.625  0.25   0.125  0.    ]]
+print(shares.sum(axis=1))                    # [1. 1. 1.]</code></pre>
+  <p>Every row now sums to 1, and we can compare. “The” makes up 60% of the letter’s counted words and 62.5% of the story’s. Turning rows into shares that sum to 1 is called <span class="term">normalizing</span>, and a language model does a version of it to every prediction it makes. That version is called softmax, and it is in week 5.</p>
+  <div class="callout warn"><span class="callout-title">The silent version of this bug</span>
+    <p>An error is the lucky case. Suppose the table were square, 4 texts by 4 words. Then the totals would have shape <code>(4,)</code>, the shapes would line up, and NumPy would divide each <em>column</em> by a row’s total. No error, wrong numbers. This is why you use <code>keepdims=True</code> and then check that the rows sum to 1.</p>
+  </div>
+</section>
+
+<section id="random">
+  <h2>Random numbers you can repeat</h2>
+  <p>Models start from random numbers, are shown their training examples in random order, and choose each word partly at random. So random numbers are everywhere in this course. That creates a problem: if a program gives a different answer on each run, how do you know whether your change helped or you got lucky?</p>
+  <p>The way out is that a computer’s random numbers are not really random. A <span class="term">random number generator</span> is a fixed recipe that produces a long sequence of numbers with no visible pattern. The <span class="term">seed</span> is a whole number that says where the sequence starts. Same seed, same sequence, every time:</p>
+<pre><code class="language-python">rng = np.random.default_rng(seed=0)    # a generator, started at seed 0
+rng.integers(0, 10, size=5)            # five whole numbers from 0 to 9
+rng.random(size=(2, 3))                # a (2, 3) array of decimals between 0 and 1
+rng.normal(size=1000)                  # 1000 draws from the bell curve</code></pre>
+  <p>The last one draws from the <span class="term">normal distribution</span>, or bell curve: most values are close to 0, few are beyond 2 or below −2. You will learn why it is so common in week 5. For now it is enough to know the picture.</p>
+
+  <figure class="viz" id="v-seed">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The seed decides the numbers.</strong> The bars count how many draws from a normal distribution fall in each interval, and the curve is the shape they approach. Change the seed to get different draws, then go back to a seed you had before. Raise the number of draws and compare two seeds again. (The numbers come from a generator written for this page, so NumPy’s will differ.)</figcaption>
+  </figure>
+
+  <p>With 20 draws, two seeds look like two different worlds. With several thousand they look alike. Keep that in mind whenever someone shows a result from a single small run. Set a seed so that you can repeat an experiment, and try several seeds before you believe it.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“<code>axis=0</code> means one result per row.”</strong> It is the other way round. Axis 0 is the axis that is summed away, so you get one result per column.</li>
+    <li><strong>“<code>(4,)</code>, <code>(1, 4)</code> and <code>(4, 1)</code> are the same thing.”</strong> They hold the same four numbers and behave differently. The first has one axis. The second is a table with one row, the third a table with one column. Broadcasting treats them differently.</li>
+    <li><strong>“<code>a[1:4]</code> includes item 4.”</strong> The stop is left out. The advantage is that <code>stop - start</code> is the number of items, and <code>a[:3]</code> and <code>a[3:]</code> split an array with nothing lost or repeated.</li>
+    <li><strong>“Broadcasting lines shapes up from the left.”</strong> From the right. That is why <code>(3, 4)</code> works with <code>(4,)</code> and not with <code>(3,)</code>.</li>
+    <li><strong>“No error means the shapes were right.”</strong> <code>(4,) + (4, 1)</code> runs happily and gives a <code>(4, 4)</code> table. Print shapes, and check something you know must be true, such as rows summing to 1.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Papers state a method in formulas, and the first step in reproducing one is to write the shape of every symbol in the margin. Many reported “failures to reproduce” turn out to be a wrong axis, a silent broadcast or an unlucky seed. Careful researchers report results over several seeds for the reason you saw in the last figure.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Shape times dtype is memory, and memory is cost. A model with 7 billion parameters stored as <code>float32</code> needs 7 billion × 4 bytes, about 28 gigabytes, before it has processed a single word. Stored in 2 bytes per number it needs 14. That one multiplication decides which machine you must rent, and week 33 is about pushing it further.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>An array is a block of values with a shape (one number per axis) and a single dtype.</li>
+    <li>Slices select ranges and leave out the stop; masks select by a condition; slices share memory with the original.</li>
+    <li>In a summary, the axis you name is the axis that disappears, unless you keep it as a 1 with <code>keepdims=True</code>.</li>
+    <li>Vectorization does the same arithmetic in compiled code, which is why it is so much faster than a Python loop.</li>
+    <li>Broadcasting lines shapes up from the right and stretches axes of size 1; anything else that does not match is an error.</li>
+    <li>A seed makes random numbers repeatable, and several seeds make a conclusion trustworthy.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Write the shapes down before you choose. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  function cell(ctx, x, y, w, h, txt, o) {
+    o = o || {}; var a = o.alpha == null ? 1 : o.alpha;
+    VZ.rrect(ctx, x + 1.5, y + 1.5, w - 3, h - 3, 5, { fill: o.fill || C.panel, stroke: o.stroke || null, width: o.width || 1.5, dash: o.dash, alpha: a });
+    if (txt != null) VZ.text(ctx, txt, x + w / 2, y + h / 2 + 0.5, { size: o.size || VZ.clamp(w / 3.6, 11, 14), mono: true, weight: 600, align: 'center', color: o.color || VZ.on(o.fill || C.panel), alpha: o.talpha == null ? a : o.talpha });
+  }
+  function shp(a) { return '(' + a.join(', ') + (a.length === 1 ? ',' : '') + ')'; }
+
+  /* ---------------------------------------------------------------- figure 1: slicing explorer */
+  (function () {
+    var R = 6, K = 8, M = VZ.range(R).map(function (r) { return VZ.range(K).map(function (c) { return 10 * r + c; }); });
+    function pick(start, stop, step, n) { var o = []; for (var i = start; i < Math.min(stop, n); i += step) o.push(i); return o; }
+    function part(start, stop, step, n) { return (start ? start : '') + ':' + (stop < n ? stop : '') + (step > 1 ? ':' + step : ''); }
+    function sl(key, label, min, max, v) { return { type: 'slider', key: key, label: label, min: min, max: max, step: 1, value: v }; }
+    VZ.stage('#v-slice', {
+      height: function (w) { return w < 620 ? 490 : 310; },
+      state: { mode: 'slice', r0: 1, r1: 5, r2: 2, c0: 2, c1: 7, c2: 1, th: 34 },
+      controls: [
+        { type: 'seg', key: 'mode', label: 'Select by', options: [['slice', 'Slices'], ['mask', 'Mask']] },
+        sl('r0', 'Row start', 0, 6, 1), sl('r1', 'Row stop', 0, 6, 5), sl('r2', 'Row step', 1, 5, 2),
+        sl('c0', 'Column start', 0, 8, 2), sl('c1', 'Column stop', 0, 8, 7), sl('c2', 'Column step', 1, 7, 1),
+        sl('th', 'Mask: greater than', 0, 57, 34)
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, mask = st.mode === 'mask', rows = pick(st.r0, st.r1, st.r2, R), cols = pick(st.c0, st.c1, st.c2, K);
+        var gw = narrow ? s.w - 20 : s.w * 0.54, cw = (gw - 26) / K, ch = narrow ? 26 : 34, x0 = (narrow ? 8 : 14) + 26, y0 = 66;
+        var expr = mask ? 'a[a > ' + st.th + ']' : 'a[' + part(st.r0, st.r1, st.r2, R) + ', ' + part(st.c0, st.c1, st.c2, K) + ']';
+        VZ.text(ctx, 'a', x0, 18, { size: 14, mono: true, weight: 700, color: C.blue });
+        VZ.text(ctx, 'shape (6, 8)', x0 + 16, 18, { size: 12.5, color: C.dim });
+        var hits = [];
+        VZ.range(K).forEach(function (c) { var on = !mask && cols.indexOf(c) >= 0; VZ.text(ctx, String(c), x0 + c * cw + cw / 2, y0 - 12, { size: 11.5, mono: true, align: 'center', color: on ? C.amber : C.faint, weight: on ? 700 : 500 }); });
+        VZ.range(R).forEach(function (r) {
+          var on = !mask && rows.indexOf(r) >= 0; VZ.text(ctx, String(r), x0 - 10, y0 + r * ch + ch / 2, { size: 11.5, mono: true, align: 'right', color: on ? C.amber : C.faint, weight: on ? 700 : 500 });
+          VZ.range(K).forEach(function (c) {
+            var sel = mask ? M[r][c] > st.th : on && cols.indexOf(c) >= 0; if (sel) hits.push(M[r][c]);
+            cell(ctx, x0 + c * cw, y0 + r * ch, cw, ch, String(M[r][c]), { fill: sel ? C.amber : C.panel, color: sel ? C.bg : C.dim, size: 12 });
+          });
+        });
+        var bx = narrow ? 14 : x0 + K * cw + 30, by = narrow ? y0 + R * ch + 30 : 18, bw = s.w - bx - 12;
+        VZ.text(ctx, expr, bx, by, { size: 15, mono: true, weight: 700, color: C.amber });
+        var shape = mask ? [hits.length] : [rows.length, cols.length];
+        VZ.text(ctx, 'result, shape ' + shp(shape), bx, by + 26, { size: 12.5, color: C.green, weight: 600 });
+        var n = mask ? hits.length : rows.length * cols.length, top = by + 46;
+        if (!n) { VZ.text(ctx, 'empty: nothing was selected', bx, top + 14, { size: 13, color: C.dim }); return; }
+        if (mask) {
+          var per = Math.floor(bw / 30), small = narrow ? 24 : 26; hits.forEach(function (v, i) { cell(ctx, bx + (i % per) * 30, top + Math.floor(i / per) * small, 30, small, String(v), { fill: C.green, size: 12 }); });
+        } else {
+          var w = Math.min(bw / cols.length, 40), h = narrow ? 24 : 30;
+          rows.forEach(function (r, i) { cols.forEach(function (c, j) { cell(ctx, bx + j * w, top + i * h, w, h, String(M[r][c]), { fill: C.green, size: 12 }); }); });
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: axis explorer */
+  (function () {
+    var M = [[6, 3, 1, 0], [4, 0, 3, 3], [10, 4, 2, 0]], RL = ['letter', 'report', 'story'], CL = ['the', 'river', 'bank', 'loan'];
+    var F = { sum: VZ.sum, mean: VZ.mean, max: VZ.max };
+    function f(v) { return Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : VZ.fmt(v, 2); }
+    var k = 1;
+    VZ.stage('#v-axis', {
+      height: function (w) { return w < 620 ? 330 : 350; }, settle: 1.6,
+      state: { axis: 1, op: 'sum', keep: false },
+      controls: [
+        { type: 'seg', key: 'axis', label: 'Axis', options: [[0, 'axis=0'], [1, 'axis=1'], [-1, 'no axis']], value: 1 },
+        { type: 'seg', key: 'op', label: 'Compute', options: ['sum', 'mean', 'max'] },
+        { type: 'toggle', key: 'keep', label: 'Keep dimensions' }
+      ],
+      onChange: function (key) { if (key !== 'keep') k = 0; },
+      draw: function (ctx, s, st) {
+        k = s.reduced ? 1 : Math.min(1, k + s.rdt * 0.95); var e = VZ.ease(k), fn = F[st.op], ax = st.axis;
+        var lab = 56, res = 66, cw = Math.min(96, (s.w - lab - res - 26) / 4), ch = s.w < 620 ? 44 : 48, x0 = (s.w - lab - res - 10 - cw * 4) / 2 + lab, y0 = 92, rx = x0 + 4 * cw + 10, ry = y0 + 3 * ch + 10;
+        var args = (ax < 0 ? [] : ['axis=' + ax]).concat(st.keep ? ['keepdims=True'] : []), shape = ax === 0 ? (st.keep ? [1, 4] : [4]) : ax === 1 ? (st.keep ? [3, 1] : [3]) : (st.keep ? [1, 1] : []);
+        VZ.text(ctx, 'counts.' + st.op + '(' + args.join(', ') + ')', 14, 20, { size: s.w < 620 ? 12 : 15, mono: true, weight: 700, color: C.amber });
+        VZ.text(ctx, 'shape (3, 4)  →  ' + (shape.length ? shp(shape) : '()  a single number'), 14, 44, { size: 13, color: C.green, weight: 600 });
+        CL.forEach(function (t, c) { VZ.text(ctx, t, x0 + (c + 0.5) * cw, y0 - 13, { size: 12.5, mono: true, align: 'center', color: C.dim }); });
+        RL.forEach(function (t, r) { VZ.text(ctx, t, x0 - 8, y0 + (r + 0.5) * ch, { size: 12.5, mono: true, align: 'right', color: C.dim }); });
+        M.forEach(function (row, r) { row.forEach(function (v, c) { cell(ctx, x0 + c * cw, y0 + r * ch, cw, ch, String(v), { fill: VZ.mix(C.panel, C.blue, 0.28), color: C.ink }); }); });
+        /* the numbers travel along the chosen axis into the result */
+        if (e < 1) M.forEach(function (row, r) { row.forEach(function (v, c) {
+          var tx = ax === 0 ? x0 + c * cw : rx, ty = ax === 1 ? y0 + r * ch : ry;
+          cell(ctx, VZ.lerp(x0 + c * cw, tx, e), VZ.lerp(y0 + r * ch, ty, e), cw, ch, null, { fill: C.blue, alpha: 0.55 * (1 - e * 0.5) });
+        }); });
+        var a = VZ.clamp((e - 0.7) / 0.3, 0, 1), rw = 62;
+        if (ax === 0) CL.forEach(function (_, c) { cell(ctx, x0 + c * cw, ry, cw, ch, f(fn(M.map(function (row) { return row[c]; }))), { fill: C.green, alpha: a }); });
+        else if (ax === 1) M.forEach(function (row, r) { cell(ctx, rx, y0 + r * ch, rw, ch, f(fn(row)), { fill: C.green, alpha: a }); });
+        else cell(ctx, rx, ry, rw, ch, f(fn([].concat.apply([], M))), { fill: C.green, alpha: a });
+        var note = ax === 0 ? 'one result per word' : ax === 1 ? 'one result per text' : 'one result for the whole table';
+        VZ.text(ctx, note, x0, ry + ch + 18, { size: 12.5, color: C.dim });
+        VZ.text(ctx, 'axis 0 ↓', x0 - 8, y0 - 13, { size: 11.5, color: ax === 0 ? C.amber : C.faint, align: 'right', weight: 600 });
+        VZ.text(ctx, 'axis 1 →', x0 + 4 * cw, y0 - 33, { size: 11.5, color: ax === 1 ? C.amber : C.faint, align: 'right', weight: 600 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: broadcasting */
+  (function () {
+    function table(r, c, f) { return VZ.range(r).map(function (i) { return VZ.range(c).map(function (j) { return f(i, j); }); }); }
+    var A34 = table(3, 4, function (i, j) { return 10 * (i + 1) + j; });
+    /* every operand is kept as a table (r x c) next to the shape NumPy would report */
+    var CASES = {
+      row: { a: A34, as: [3, 4], b: [[100, 200, 300, 400]], bs: [4] },
+      col: { a: A34, as: [3, 4], b: [[100], [200], [300]], bs: [3, 1] },
+      both: { a: [[10], [20], [30]], as: [3, 1], b: [[1, 2, 3, 4]], bs: [1, 4] },
+      scalar: { a: A34, as: [3, 4], b: [[100]], bs: [] },
+      bad: { a: A34, as: [3, 4], b: [[100, 200, 300]], bs: [3] },
+      fix: { a: A34, as: [3, 4], b: [[100], [200], [300]], bs: [3, 1] }
+    };
+    function pad(sh) { return sh.length === 2 ? sh : sh.length === 1 ? [1, sh[0]] : [1, 1]; }
+    function info(k) { var c = CASES[k], p = pad(c.as), q = pad(c.bs), ok = p.map(function (v, i) { return v === q[i] || v === 1 || q[i] === 1; }); return { p: p, q: q, ok: ok, good: ok[0] && ok[1], out: p.map(function (v, i) { return Math.max(v, q[i]); }) }; }
+    function captions(k) {
+      var c = CASES[k], f = info(k), bad = !f.good, stretched = [];
+      [0, 1].forEach(function (i) { if (f.p[i] !== f.q[i]) stretched.push('axis ' + i + ' of ' + (f.p[i] === 1 ? 'a' : 'b')); });
+      return [
+        'Two arrays: a has shape ' + shp(c.as) + ' and b has shape ' + (c.bs.length ? shp(c.bs) : '(), a single number') + '. Can they be added?',
+        c.bs.length === 2 && c.as.length === 2 ? 'Line up the shapes from the right. Both have two axes, so nothing is missing.' : 'Line up the shapes from the right. b has fewer axes, so 1s are put on its left: it counts as ' + shp(f.q) + '.',
+        bad ? 'Compare axis by axis. On axis 1 the sizes are 4 and 3. They are not equal and neither is 1, so this fails.' : 'Compare axis by axis. Each pair is equal or contains a 1, so the shapes are compatible.',
+        bad ? 'Nothing can be stretched: with four columns and three numbers, NumPy cannot know which number goes where. You get a ValueError.' : 'Stretch every axis of size 1 by repeating it: ' + stretched.join(' and ') + '.',
+        bad ? 'If the three numbers were meant as one per row, they must be a column of shape (3, 1). That is the last choice in the list.' : 'Now both have shape ' + shp(f.out) + '. Add item by item.'
+      ];
+    }
+    var caps = captions('row');
+    VZ.stage('#v-broadcast', {
+      height: function (w) { return w < 620 ? 510 : 340; },
+      state: { step: 0, pair: 'row' },
+      controls: [
+        { type: 'select', key: 'pair', label: 'Shapes', options: [['row', '(3, 4) + (4,)'], ['col', '(3, 4) + (3, 1)'], ['both', '(3, 1) + (1, 4)'], ['scalar', '(3, 4) + one number'], ['bad', '(3, 4) + (3,)'], ['fix', '(3, 4) + (3, 1), the fix']] },
+        { type: 'steps', key: 'step', captions: caps }
+      ],
+      onChange: function (key, value, st) { if (key === 'pair') { st.step = 0; captions(st.pair).forEach(function (t, i) { caps[i] = t; }); } },
+      draw: function (ctx, s, st) {
+        var c = CASES[st.pair], f = info(st.pair), narrow = s.w < 620, k = VZ.prog(s.stepT, 0.7), sp = st.step;
+        /* the shapes, lined up from the right */
+        var tx = narrow ? 58 : s.w / 2 - 60, gap = 56, ty = 34;
+        VZ.text(ctx, 'axis 0', tx + 24, 14, { size: 11, color: C.faint, align: 'center' }); VZ.text(ctx, 'axis 1', tx + 24 + gap, 14, { size: 11, color: C.faint, align: 'center' });
+        [['a', c.as, f.p, C.blue], ['b', c.bs, f.q, C.amber]].forEach(function (row, i) {
+          var y = ty + 4 + i * 32; VZ.text(ctx, row[0], tx - 20, y + 10, { size: 14, mono: true, weight: 700, color: row[3], align: 'center' });
+          var miss = 2 - row[1].length;
+          [0, 1].forEach(function (d) {
+            var added = d < miss, shift = sp === 0 ? -miss * gap : sp === 1 ? -miss * gap * (1 - k) : 0;
+            if (added && sp === 0) return;
+            var clash = sp >= 2 && !f.ok[d], fine = sp >= 2 && f.ok[d];
+            cell(ctx, tx + d * gap + (added ? 0 : shift), y - 4, 48, 28, String(row[2][d]), { fill: C.panel, color: added ? C.dim : row[3], stroke: clash ? C.rose : fine ? C.green : C.axis, dash: added ? [4, 3] : null, alpha: added && sp === 1 ? k : 1, size: 14 });
+          });
+        });
+        if (sp >= 2) VZ.text(ctx, f.good ? 'compatible' : 'not compatible', tx + 2 * gap + 8, ty + 26, { size: 12.5, weight: 700, color: f.good ? C.green : C.rose });
+        if (sp >= 3 && f.good) VZ.text(ctx, 'result ' + shp(f.out), tx + 2 * gap + 8, ty + 46, { size: 12.5, color: C.green });
+        /* the arrays */
+        var cw = narrow ? 44 : Math.min(48, (s.w - 110) / 12), ch = narrow ? 28 : 38, y0 = narrow ? 136 : 160, bw = 4 * cw, sepw = narrow ? 0 : 34;
+        var xs = narrow ? [58, 58, 58] : [0, 1, 2].map(function (i) { return (s.w - 3 * bw - 2 * sepw) / 2 + i * (bw + sepw); }), ys = narrow ? [0, 1, 2].map(function (i) { return y0 + i * (3 * ch + 38); }) : [y0, y0, y0];
+        function grid(T, sh, x, y, color, name) {
+          var g = sp >= 3 && f.good, r = T.length, cc = T[0].length, rr = g ? f.out[0] : r, cn = g ? f.out[1] : cc, kk = sp === 3 ? k : 1;
+          VZ.text(ctx, name, x + 2, y - 14, { size: 13, mono: true, weight: 700, color: color });
+          for (var i = 0; i < rr; i++) for (var j = 0; j < cn; j++) {
+            var si = Math.min(i, r - 1), sj = Math.min(j, cc - 1), ghost = i >= r || j >= cc;
+            cell(ctx, x + VZ.lerp(sj, j, kk) * cw, y + VZ.lerp(si, i, kk) * ch, cw, ch, String(T[si][sj]), { fill: ghost ? VZ.mix(C.panel, color, 0.28) : VZ.mix(C.panel, color, 0.85), color: ghost ? C.ink : C.bg, stroke: ghost ? VZ.alpha(color, 0.7) : null, dash: ghost ? [3, 3] : null, size: 12.5, talpha: ghost ? kk : 1 });
+          }
+        }
+        grid(c.a, c.as, xs[0], ys[0], C.blue, 'a'); grid(c.b, c.bs, xs[1], ys[1], C.amber, 'b');
+        VZ.text(ctx, '+', narrow ? 30 : xs[1] - sepw / 2, narrow ? ys[1] + 14 : y0 + 1.5 * ch, { size: 20, weight: 700, align: 'center' });
+        VZ.text(ctx, '=', narrow ? 30 : xs[2] - sepw / 2, narrow ? ys[2] + 14 : y0 + 1.5 * ch, { size: 20, weight: 700, align: 'center' });
+        VZ.text(ctx, 'a + b', xs[2] + 2, ys[2] - 14, { size: 13, mono: true, weight: 700, color: C.green });
+        if (f.good) {
+          for (var i = 0; i < f.out[0]; i++) for (var j = 0; j < f.out[1]; j++) {
+            var v = c.a[Math.min(i, c.a.length - 1)][Math.min(j, c.a[0].length - 1)] + c.b[Math.min(i, c.b.length - 1)][Math.min(j, c.b[0].length - 1)];
+            var al = sp < 4 ? 0 : VZ.prog(s.stepT, 0.35, (i * 4 + j) * 0.06);
+            cell(ctx, xs[2] + j * cw, ys[2] + i * ch, cw, ch, null, { stroke: C.grid, fill: C.bg });
+            if (al > 0) cell(ctx, xs[2] + j * cw, ys[2] + i * ch, cw, ch, String(v), { fill: C.green, alpha: al, size: 12.5 });
+          }
+        } else if (sp >= 3) {
+          VZ.rrect(ctx, xs[2], ys[2], bw, 3 * ch, 8, { stroke: C.rose, dash: [5, 4] });
+          VZ.wrap(ctx, 'ValueError: operands could not be broadcast together with shapes (3,4) (3,)', xs[2] + 10, ys[2] + 9, bw - 16, { size: 12, color: C.rose, weight: 600 });
+        } else VZ.rrect(ctx, xs[2], ys[2], bw, 3 * ch, 8, { stroke: C.grid });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: seeds */
+  (function () {
+    VZ.stage('#v-seed', {
+      height: function (w) { return w < 620 ? 350 : 360; },
+      state: { seed: 0, e: 1 },
+      controls: [
+        { type: 'slider', key: 'seed', label: 'Seed', min: 0, max: 9, step: 1, value: 0 },
+        { type: 'seg', key: 'n', label: 'Number of draws', options: [[20, '20'], [200, '200'], [5000, '5000']] }
+      ],
+      draw: function (ctx, s, st) {
+        var r = VZ.rng(1000 + st.seed * 77), xs = VZ.range(st.n).map(function () { return r.normal(); }), lo = -4, hi = 4, bins = 16, bw = (hi - lo) / bins, h = VZ.range(bins).map(function () { return 0; });
+        xs.forEach(function (v) { var b = Math.floor((v - lo) / bw); if (b >= 0 && b < bins) h[b]++; });
+        var share = h.map(function (v) { return v / st.n; }), narrow = s.w < 620;
+        VZ.text(ctx, 'First draws:', 14, 20, { size: 12.5, color: C.dim });
+        VZ.chips(ctx, xs.slice(0, narrow ? 4 : 7).map(function (v) { return VZ.fmt(v, 2); }), narrow ? 14 : 96, narrow ? 34 : 7, { size: 12, h: 26, padX: 8, fill: VZ.mix(C.panel, C.blue, 0.35) });
+        var P = VZ.plot(ctx, { x: 6, y: narrow ? 72 : 46, w: s.w - 12, h: s.h - (narrow ? 78 : 52) }, { xmin: lo, xmax: hi, ymin: 0, ymax: 0.45, xlabel: 'value', ylabel: 'share of the draws', yfmt: function (v) { return Math.round(v * 100) + '%'; } });
+        share.forEach(function (v, i) { var x = P.X(lo + i * bw), y = P.Y(Math.min(0.45, v)); if (v) VZ.rrect(ctx, x + 1.5, y, P.w / bins - 3, P.y + P.h - y, 2, { fill: C.blue }); });
+        VZ.fn(ctx, P, function (x) { return bw * Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI); }, { color: C.amber, width: 2.5 });
+        VZ.label(ctx, 'average ' + VZ.fmt(VZ.mean(xs), 3), P.x + P.w - 8, P.y + 16, { align: 'right', color: C.blue });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'An array <code>x</code> has shape <code>(32, 128, 512)</code>. What is the shape of <code>x.mean(axis=1)</code>?',
+      options: ['<code>(128,)</code>', '<code>(32, 128)</code>', '<code>(32, 512)</code>', '<code>(32, 1, 512)</code>'],
+      answer: 2, why: 'The axis you name disappears. Axis 1 is the 128, so 32 and 512 remain. You would get <code>(32, 1, 512)</code> only with <code>keepdims=True</code>. See “Summaries along an axis”.' },
+    { q: 'Which of these pairs of shapes <strong>cannot</strong> be broadcast together?',
+      options: ['<code>(5, 3)</code> and <code>(5,)</code>', '<code>(5, 3)</code> and <code>(3,)</code>', '<code>(5, 1)</code> and <code>(1, 3)</code>', '<code>(5, 3)</code> and <code>(5, 1)</code>'],
+      answer: 0, why: 'Shapes are lined up from the right, so <code>(5,)</code> puts its 5 against the 3. They differ and neither is 1. The other pairs all give <code>(5, 3)</code>. See “Broadcasting”.' },
+    { q: '<code>a</code> has 10 items. How many does <code>a[2:9:3]</code> select?',
+      options: ['7', '3', '2', '4'],
+      answer: 1, why: 'Start at 2 and move by 3: positions 2, 5 and 8. The next would be 11, which is past the stop. See “Picking things out”.' },
+    { q: 'You want every row of a <code>(4, 4)</code> table <code>t</code> to sum to 1, and you write <code>t / t.sum(axis=1)</code>. What happens?',
+      options: ['A <code>ValueError</code>, because the shapes differ', 'It works as intended', 'Every column sums to 1', 'It runs, but each column is divided by the total of a row, so the rows do not sum to 1 in general'],
+      answer: 3, why: 'The totals have shape <code>(4,)</code>, which lines up with the columns. Total number \\(j\\) divides column \\(j\\). With <code>keepdims=True</code> the totals form a column of shape <code>(4, 1)</code>, and each row is divided by its own total. See “Broadcasting”.' },
+    { q: 'A colleague reports that a change improved a model, from one run before and one run after, with different random seeds. What is the best response?',
+      options: ['The result is certain, because seeds make runs repeatable', 'Run each version with several seeds and compare the spread of results with the size of the improvement', 'Remove all randomness from the model', 'Choose the seed that gives the best result and report that one'],
+      answer: 1, why: 'A seed makes one run repeatable. It does not make it typical. If results vary between seeds by as much as the improvement, the change may have done nothing. See “Random numbers you can repeat”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

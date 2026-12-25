@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research week 46 · Training dynamics and theory · Token by Token</title>
+<meta name="description" content="What theory can and cannot say about training: double descent, grokking, in-context learning as an algorithm, lottery tickets, flat minima and fitting scaling laws to your own runs.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="r46">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Training dynamics and theory</h1>
+  <p class="lede">Neural networks work far better than the textbooks once said they should. This week you reproduce five results that forced people to rethink, and practice the harder skill: saying exactly how much each one proves.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You have trained many models by now, and you know recipes that work. <em>Why</em> they work is a different question. A complete theory would tell you in advance how large a model to use, how long to train and what it will be able to do. No such theory exists. What exists is a set of well-documented phenomena, explanations that are solid in simple settings, and educated guesses beyond them.</p>
+  <p>Research week 41 gave you the tools for judging evidence. You need them here, because the phenomena are striking and the stories told about them often run ahead of the data. By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Predict where test error peaks in a simple model, and remove the peak.</li>
+    <li>Describe grokking, name conditions under which it appears, and spot claims that go beyond them.</li>
+    <li>Show that one gradient step on a prompt’s examples can be written as an attention layer.</li>
+    <li>Run iterative magnitude pruning with rewinding, and the control that gives it meaning.</li>
+    <li>Fit a power law to small runs and test it on larger ones before trusting it.</li>
+  </ul>
+</section>
+
+<section id="status">
+  <h2>What a theory of training can say today</h2>
+  <p>It helps to sort statements into three bins before reading any paper on this subject.</p>
+  <table>
+    <thead><tr><th>Bin</th><th>What it looks like</th><th>Example from this week</th></tr></thead>
+    <tbody>
+      <tr><td>Proved in a simplified model</td><td>Linear models, very wide networks, infinite data</td><td>The error peak in least squares when weights equal examples</td></tr>
+      <tr><td>Observed again and again</td><td>Many groups, many settings, no full explanation</td><td>Loss falling as a power of data and model size</td></tr>
+      <tr><td>Interpretation</td><td>A story that fits the observations</td><td>“Weight decay slowly moves the network from memorizing to understanding”</td></tr>
+    </tbody>
+  </table>
+  <p>All three are useful. Trouble starts when something from the third bin is quoted as if it came from the first. For each phenomenon below, ask yourself which bin each sentence belongs to.</p>
+</section>
+
+<section id="double-descent">
+  <h2>Double descent</h2>
+  <p>Week 9 taught the classical picture. A model that is too small misses the pattern, a model that is too flexible fits the noise, and test error traces a U between them. The advice that follows is to stop well before the model can fit every training point.</p>
+  <p>Large networks ignore that advice. They have more weights than examples, they often reach almost zero training error, and they still predict well. To see how both can be true, take a model simple enough to solve exactly. Its inputs have five numbers, and the true rule is linear, with some noise added. The model has \(p\) hidden units whose weights are random and never trained. Such units are called <span class="term">random features</span>. Only the \(p\) output weights are fitted, by least squares. There are \(n = 20\) training examples.</p>
+  <p>When \(p\) reaches \(n\), the model has exactly enough freedom to pass through every training point. That place is called the <span class="term">interpolation threshold</span>.</p>
+
+  <figure class="viz" id="v-dd">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Double descent, solved live.</strong> For each number of features the page fits 24 random problems exactly and plots the median training error (blue), median test error (rose) and the size of the fitted weights (amber). The dashed line marks as many features as training examples. Turn the noise down to zero, add examples, then raise the ridge penalty and watch the peak go.</figcaption>
+  </figure>
+
+  <p>Read the rose curve from left to right: down, up to a sharp peak at the threshold, and then down again, below the best small model. This second fall is <span class="term">double descent</span>. The amber panel shows what happens at the peak. With exactly as many weights as points there is one solution that fits everything, noise included, and it usually needs enormous weights that cancel each other on the training points and nowhere else.</p>
+  <p>Beyond the threshold there are infinitely many perfect fits. Our solver picks the one with the smallest weights, the <span class="term">minimum-norm solution</span>. More features mean more choice, and a gentler solution becomes available. The model is saved by <em>which</em> perfect fit is chosen. Gradient descent started from zero on this problem makes the same choice, one example of what is called <span class="term">implicit regularization</span>: a preference that comes from the training method and appears nowhere in the loss.</p>
+  <p>Now try two things. Raise the ridge penalty, which adds \(\lambda\) times the squared size of the weights to the loss: the peak melts away. Then change the number of examples to 30 and find the test error at 30 features. It is <em>worse</em> than it was with 20 examples, because the peak has moved there. More data hurt that particular model.</p>
+  <p>Double descent has also been reported for deep networks, as a function of width, of training time and of data. The size of the effect depends on label noise and regularization, and a well-regularized model may show no bump at all. So the lesson is modest: counting weights is a poor guide to overfitting. It is not that larger is always better.</p>
+</section>
+
+<section id="grokking">
+  <h2>Grokking: understanding that arrives late</h2>
+  <p>Now a real network and a strange learning curve. The task is addition modulo 47: given two numbers \(a\) and \(b\), output the remainder of \(a + b\) after division by 47. There are \(47 \times 47 = 2209\) possible questions. Half are used for training, the other half are never shown. Each number is only a name to the network, so it must discover the structure for itself.</p>
+
+  <figure class="viz" id="v-grok">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Memorized early, understood late.</strong> Training accuracy (blue) and test accuracy (green) on modular addition, on a logarithmic step axis. These are real runs, one per setting: a two-layer network, learning rate 0.001, 40,000 steps, trained once with the lesson notebook’s code for this page and pasted in as constants. Choose the weight decay, and move the slider to read both accuracies at any step.</figcaption>
+  </figure>
+
+  <p>Look at weight decay 1.0. By about step 200 the training questions are all answered correctly. At step 1,000 the test accuracy is still under one percent. If you had stopped there, you would have reported a hopeless case of memorization. By step 10,000 the network answers nearly every question it has never seen. This delayed jump in test accuracy, long after training accuracy has saturated, is called <span class="term">grokking</span>. It was first reported in 2022 by Power and colleagues, on small algorithmic tasks like this one.</p>
+  <p>With weight decay 0.3 the same thing happens later. With no weight decay it does not happen within 40,000 steps. A common reading is this: a memorizing solution is quick to find, a general one needs smaller weights to produce equally confident answers, and weight decay keeps pushing toward smaller weights after the loss has nothing more to teach. Researchers have opened up such networks and found that a structured algorithm forms gradually during the quiet period, before accuracy shows it.</p>
+  <div class="callout warn">
+    <span class="callout-title">How far does this reach?</span>
+    <p>This is a small, clean dataset, a large weight decay and a training half chosen so that the effect shows. Three runs are not a law. Delayed generalization in larger models on natural data is much harder to demonstrate. When your own model is stuck at chance on held-out data, look for a bug first, and do not wait for a miracle.</p>
+  </div>
+</section>
+
+<section id="icl">
+  <h2>In-context learning as an algorithm</h2>
+  <p>In week 36 you gave a model a few examples in the prompt and it picked up the task. No weights changed. So whatever “learning” took place was a computation inside one forward pass. Which computation?</p>
+  <p>To get a clean answer, researchers replaced language with a problem where good algorithms are known. Every prompt contains \(k\) examples \((x_i, y_i)\) of a hidden linear rule \(y = w \cdot x\) plus noise, with a <em>new</em> rule for every prompt, followed by a question \(x\). The model cannot memorize the rule. It must work it out from the examples each time.</p>
+  <p>What would a sensible algorithm do? One option is to start from \(w = 0\) and take a gradient step on the squared error of the examples (week 6). At \(w = 0\) the gradient is \(-\frac{1}{k} \sum_i y_i x_i\), so after a step of size \(\eta\) the prediction for the question is</p>
+  <div class="math-block">\[ \hat{y} \;=\; w \cdot x \;=\; \frac{\eta}{k} \sum_i (x \cdot x_i)\, y_i . \]</div>
+  <p>You have seen this shape before. The question \(x\) acts as a query, each \(x_i\) as a key, each \(y_i\) as a value. <strong>One gradient step on the examples is one attention layer, with the softmax left out.</strong> So the transformer has the right parts. Whether training uses them that way is a question for an experiment, and you run it in the notebook: a single attention layer without softmax, trained on many thousands of such prompts, ends up with an error of 1.39, against 1.37 for the best single gradient step, and its learned matrix is close to a multiple of the identity, as the formula predicts.</p>
+  <p>Figure three shows what these reference algorithms achieve as the prompt gets longer.</p>
+
+  <figure class="viz" id="v-icl">
+    <div class="viz-stage"></div>
+    <figcaption><strong>What an in-context learner could be doing.</strong> Average error on a new question after seeing k examples of a hidden rule with four weights, for three reference algorithms run in this page on 200 random prompts. No transformer is involved: these are the yardsticks against which a trained one is compared. Each gradient step uses a safe step size set from that prompt’s inputs. Change the number of steps and the noise.</figcaption>
+  </figure>
+
+  <p>Notice the green curve, ridge regression, which is the best possible method for this family of prompts. Set the noise to 0 and it reaches zero at four examples, as many as there are unknown weights. More gradient steps bring the amber curve closer to it, and one step stays far behind however many examples you add. (With heavy noise and few examples, many steps fit the noise and do worse than answering 0.) Published experiments compare trained transformers with curves like these. On such synthetic tasks, larger transformers come close to the best method, and small ones behave more like a few steps of gradient descent.</p>
+  <p>Keep the claim in its box. This shows that transformers <em>can</em> implement learning algorithms in the forward pass, and do so when trained on data that demands it. It does not show that a language model reading three examples of a translation is doing regression. The induction heads of research week 43 are another mechanism that produces in-context learning, and natural text probably involves several.</p>
+</section>
+
+<section id="lottery">
+  <h2>Lottery tickets and sparsity</h2>
+  <p>In week 33 you removed small weights from a trained network and lost little. That raises a puzzle. If ten percent of the weights are enough at the end, why not train only those from the beginning? People tried, by drawing sparse networks at random, and they usually trained worse.</p>
+  <p>In 2019 Frankle and Carbin found a way to pick them. Train the full network. Remove the smallest weights. Reset the survivors to the exact values they had <strong>before training</strong>, and train again. Repeat for several rounds. This is <span class="term">iterative magnitude pruning</span> with <span class="term">rewinding</span>. Step through one round, then look at the results.</p>
+
+  <figure class="viz" id="v-ticket">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Prune, rewind, retrain.</strong> The strips show one round on a toy linear model with twelve weights, really trained in this page: blue is positive, rose negative, and removed weights are crossed out. The last step plots test accuracy from the lesson notebook, averaged over three seeds and pasted in as constants: a three-layer network with 13,600 connection weights, pruned by half each round.</figcaption>
+  </figure>
+
+  <p>The <span class="term">lottery ticket hypothesis</span> says that a large random network contains small subnetworks whose starting values happen to be good ones, and that the large network succeeds partly because it holds so many tickets. The control in the last step matters most. Keep the same surviving connections and give them fresh random values. If only the structure counted, the two would tie.</p>
+  <p>In our small experiment they do tie, more or less, down to about ten percent of the weights. Below that the rewound ticket holds on and the control falls away: at 3 percent, 0.715 against 0.640. So the starting values carry information, and it shows when there is little else left. Later work on larger networks found that rewinding to the very beginning often fails, and that rewinding to a point early in training works better. The original statement needed amending.</p>
+  <h3>A note on flat minima</h3>
+  <p>You will also meet the idea that good solutions lie in wide, flat valleys of the loss, and brittle ones in sharp ravines. The intuition is appealing: if the test loss is a slightly shifted copy of the training loss, a shift costs little in a flat valley. There is evidence of a correlation between flatness and generalization. There is also a serious catch. In a network with ReLU units you can double the weights of one layer and halve those of the next without changing a single prediction, and that changes how sharp the minimum measures. So “flat” depends on how you measure, and the direction of cause is unsettled. Treat it as a useful suspicion.</p>
+</section>
+
+<section id="scaling">
+  <h2>Fitting a scaling law to your own runs</h2>
+  <p>In week 25 you met scaling laws: over a wide range, loss falls as a power of data, compute or model size, \(L(n) = a\, n^{-b}\). Taking logarithms gives \(\log L = \log a - b \log n\), a straight line with slope \(-b\). The practical appeal is large: fit a line to cheap runs and read off the result of an expensive one.</p>
+  <p>The danger is that <em>any</em> smooth curve looks straight over a short range. The figure uses real results from the lesson notebook, where the larger runs are cheap enough to check.</p>
+
+  <figure class="viz" id="v-scaling">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Extrapolation, checked.</strong> Test error against the number of training examples, on log-log axes, for ridge regression on 100 or 1,000 random features (measured in the lesson notebook, pasted in as constants). Blue points are used to fit the line, amber points are held out. Choose how many small runs to fit and compare the prediction with what really happened at 6,400 examples.</figcaption>
+  </figure>
+
+  <p>Fit the first five points of the narrow model. The line looks right, and the largest run misses it by a factor of about 1.6. With 100 features the model soon cannot use more data, so the curve bends toward a floor. The points in the fit did not say so clearly. Something else had become the bottleneck, and a line fitted while data was the limit cannot know that.</p>
+  <p>Three rules follow for real projects. Grow everything that could become the limit together. If you suspect a floor, fit \(a\,n^{-b} + c\), and accept that \(c\) will be poorly determined. And always hold out your largest run, predict it in writing, and only then train it. An extrapolation that has survived one such test deserves some trust over a similar distance, and no more.</p>
+<pre><code class="language-python">slope, intercept = np.polyfit(np.log(n[:5]), np.log(err[:5]), 1)   # fit the small runs
+predicted = np.exp(intercept) * n[-1] ** slope                     # write this down first
+print("actual / predicted:", err[-1] / predicted)                  # then look</code></pre>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“Double descent means overfitting does not exist.”</strong> The peak <em>is</em> overfitting, at its most extreme. The second descent depends on the fitting method choosing a gentle solution among many.</li>
+    <li><strong>“Grokking means that training longer eventually fixes any model.”</strong> It has been shown clearly under specific conditions. Most models that memorize go on memorizing.</li>
+    <li><strong>“In-context learning updates the weights a little.”</strong> The weights are fixed during a forward pass. If a gradient step takes place, it happens in the activations, on an implicit \(w\) that is gone when the prompt ends.</li>
+    <li><strong>“A lottery ticket makes training cheaper.”</strong> Finding it took several full training runs. The hypothesis is about what large networks contain.</li>
+    <li><strong>“A straight line on a log-log plot proves a power law.”</strong> Many curves look straight over one or two factors of ten. A held-out larger run is better evidence than a good fit.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Small models are the fruit flies of this field. Every result here fits on a laptop, which means you can vary one thing at a time and run enough seeds to know what you saw. The open question is always transfer: which observations survive at a larger scale and on natural data? A careful paper that shows where a famous effect <em>stops</em> is a real contribution, and well within reach of a four-week project.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>The scaling exercise is the one with a budget attached. Before a large training run, teams train a ladder of small ones and extrapolate, because a wrong guess costs real money. The habit to copy is the held-out rung: predict it, then check. The other lesson is about stopping rules. Curves can move late, so decide in advance how long is long enough, and what you will do when nothing has moved by then.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>Test error can peak where the model has as many weights as examples and fall again beyond it; a small penalty removes the peak.</li>
+    <li>Grokking is generalization that arrives long after memorization, shown clearly on small algorithmic tasks and sensitive to weight decay.</li>
+    <li>One gradient step on a prompt’s examples has the form of an attention layer without softmax, and a small trained layer finds it.</li>
+    <li>Sparse subnetworks rewound to their original starting values can outlast the same structure with new values.</li>
+    <li>A power law fitted to small runs is a hypothesis about larger ones, and a held-out run is its test.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>For each answer, also ask yourself which of the three bins the claim belongs to.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* solve A x = b for a symmetric positive definite A (Cholesky) */
+  function solve(A, b) {
+    var n = b.length, L = VZ.zeros(n, n), i, j, k, s;
+    for (i = 0; i < n; i++) for (j = 0; j <= i; j++) {
+      s = A[i][j]; for (k = 0; k < j; k++) s -= L[i][k] * L[j][k];
+      if (i === j) L[i][i] = Math.sqrt(Math.max(s, 1e-14)); else L[i][j] = s / L[j][j];
+    }
+    var y = [], x = new Array(n);
+    for (i = 0; i < n; i++) { s = b[i]; for (k = 0; k < i; k++) s -= L[i][k] * y[k]; y.push(s / L[i][i]); }
+    for (i = n - 1; i >= 0; i--) { s = y[i]; for (k = i + 1; k < n; k++) s -= L[k][i] * x[k]; x[i] = s / L[i][i]; }
+    return x;
+  }
+  function median(a) { var b = a.slice().sort(function (p, q) { return p - q; }), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
+  var lg = function (v) { return Math.log(v) / Math.LN10; };
+
+  /* ---------------------------------------------------------------- figure 1: double descent */
+  (function () {
+    var D = 5, TR = 24, NT = 80, sizes = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 30, 32, 36, 40, 50, 70, 100, 200], res = null;
+    function lamOf(st) { return st.lam <= -8 ? 1e-9 : Math.pow(10, st.lam); }
+    function one(p, n, noise, lam, seed) {
+      var r = VZ.rng(seed * 977 + 5), i, j, k, X = [], y = [], Xt = [], yt = [], w0 = 1 / Math.sqrt(D);
+      function pt() { var v = []; for (var q = 0; q < D; q++) v.push(r.normal()); return v; }
+      for (i = 0; i < 30; i++) { var x = pt(), e = r.normal(); if (i < n) { X.push(x); y.push(VZ.sum(x) * w0 + noise * e); } }
+      for (i = 0; i < NT; i++) { var xt = pt(); Xt.push(xt); yt.push(VZ.sum(xt) * w0); }
+      var W = [], b = []; for (j = 0; j < p; j++) { W.push(pt()); b.push(r() * 2 - 1); }
+      var sc = 1 / Math.sqrt(p), phi = function (v) { var o = new Array(p); for (var q = 0; q < p; q++) { var z = VZ.dot(W[q], v) + b[q]; o[q] = z > 0 ? z * sc : 0; } return o; };
+      var P = X.map(phi), w;
+      if (p < n) {
+        var G = VZ.zeros(p, p), h = []; for (i = 0; i < p; i++) { var s = 0; for (k = 0; k < n; k++) s += P[k][i] * y[k]; h.push(s); for (j = 0; j <= i; j++) { s = 0; for (k = 0; k < n; k++) s += P[k][i] * P[k][j]; G[i][j] = G[j][i] = s; } G[i][i] += lam; }
+        w = solve(G, h);
+      } else {
+        var K = VZ.zeros(n, n); for (i = 0; i < n; i++) { for (j = 0; j <= i; j++) K[i][j] = K[j][i] = VZ.dot(P[i], P[j]); K[i][i] += lam; }
+        var a = solve(K, y); w = []; for (j = 0; j < p; j++) { var t = 0; for (i = 0; i < n; i++) t += P[i][j] * a[i]; w.push(t); }
+      }
+      var tr = 0, te = 0; P.forEach(function (f, q) { tr += Math.pow(VZ.dot(f, w) - y[q], 2) / n; }); Xt.forEach(function (v, q) { te += Math.pow(VZ.dot(phi(v), w) - yt[q], 2) / NT; });
+      return [tr, te, VZ.norm(w)];
+    }
+    function run(st) {
+      res = sizes.map(function (p) { var a = [], b = [], c = []; for (var t = 0; t < TR; t++) { var o = one(p, st.n, st.noise, lamOf(st), t + 1); a.push(o[0]); b.push(o[1]); c.push(o[2]); } return [median(a), median(b), median(c)]; });
+    }
+    VZ.stage('#v-dd', {
+      height: function (w) { return w < 620 ? 560 : 410; },
+      state: { noise: 0.2, lam: -8, n: 20, k: 9 },
+      controls: [
+        { type: 'slider', key: 'k', label: 'Read off at features p', min: 0, max: sizes.length - 1, step: 1, value: 9, fmt: function (v) { return String(sizes[Math.round(v)]); } },
+        { type: 'slider', key: 'n', label: 'Training examples n', min: 10, max: 30, step: 5, value: 20 },
+        { type: 'slider', key: 'noise', label: 'Noise', min: 0, max: 0.6, step: 0.1, value: 0.2, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'lam', label: 'Ridge penalty λ', min: -8, max: 0, step: 1, value: -8, fmt: function (v) { return v <= -8 ? 'none' : v > -3.5 ? String(+Math.pow(10, v).toFixed(3)) : '10^' + v; } }
+      ],
+      init: run,
+      onChange: function (key, v, st) { st.k = Math.round(st.k); if (key !== 'k') run(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, k = VZ.clamp(Math.round(st.k), 0, sizes.length - 1), xs = sizes.map(lg), xt = [2, 5, 10, 20, 50, 100, 200].map(lg);
+        var L = narrow ? { x: 4, y: 56, w: s.w - 8, h: 280 } : { x: 6, y: 56, w: s.w * 0.6, h: s.h - 64 }, R = narrow ? { x: 4, y: 372, w: s.w - 8, h: s.h - 378 } : { x: s.w * 0.62, y: 56, w: s.w * 0.38 - 8, h: s.h - 64 };
+        var xf = function (v) { return String(Math.round(Math.pow(10, v))); };
+        VZ.text(ctx, 'Error at p = ' + sizes[k], L.x + 52, 16, { size: 13, weight: 600 });
+        VZ.text(ctx, 'train ' + VZ.fmt(res[k][0], 3), L.x + 52, 38, { size: 12.5, weight: 600, color: C.blue }); VZ.text(ctx, 'test ' + VZ.fmt(res[k][1], 3), L.x + 160, 38, { size: 12.5, weight: 600, color: C.rose });
+        var P = VZ.plot(ctx, L, { xmin: lg(2), xmax: lg(200), ymin: -2, ymax: 1.5, xlabel: 'number of features p (log scale)', ylabel: 'squared error', xticks: xt, xfmt: xf, yticks: [-2, -1, 0, 1], yfmt: function (v) { return String(+Math.pow(10, v).toFixed(2)); } });
+        var cl = function (v, a, b) { return VZ.clamp(lg(Math.max(v, 1e-12)), a, b); };
+        VZ.line(ctx, P.X(lg(st.n)), P.y, P.X(lg(st.n)), P.y + P.h, { color: C.dim, dash: [5, 4] }); VZ.text(ctx, 'p = n', P.X(lg(st.n)) + 6, P.y + P.h - 12, { size: 11.5, color: C.dim });
+        VZ.curve(ctx, P, xs, res.map(function (o) { return cl(o[0], -2.5, 1.5); }), { color: C.blue }); VZ.curve(ctx, P, xs, res.map(function (o) { return cl(o[1], -2.5, 1.5); }), { color: C.rose, width: 3 });
+        VZ.circle(ctx, P.X(xs[k]), P.Y(cl(res[k][1], -2, 1.5)), 6, { fill: C.rose, stroke: C.white, width: 1.5 }); VZ.circle(ctx, P.X(xs[k]), P.Y(cl(res[k][0], -2, 1.5)), 5, { fill: C.blue, stroke: C.white, width: 1.5 });
+        VZ.text(ctx, 'Size of the weights: ' + VZ.fmt(res[k][2], 1), R.x + 40, R.y - (narrow ? 10 : 18), { size: 12.5, weight: 600, color: C.amber });
+        var Q = VZ.plot(ctx, R, { xmin: lg(2), xmax: lg(200), ymin: 0, ymax: 2.2, xlabel: 'number of features p', xticks: narrow ? xt : [2, 10, 50, 200].map(lg), xfmt: xf, yticks: [0, 1, 2], yfmt: function (v) { return String(Math.pow(10, v)); } });
+        VZ.line(ctx, Q.X(lg(st.n)), Q.y, Q.X(lg(st.n)), Q.y + Q.h, { color: C.dim, dash: [5, 4] });
+        VZ.curve(ctx, Q, xs, res.map(function (o) { return cl(o[2], 0, 2.2); }), { color: C.amber }); VZ.circle(ctx, Q.X(xs[k]), Q.Y(cl(res[k][2], 0, 2.2)), 5, { fill: C.amber, stroke: C.white, width: 1.5 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: grokking (measured constants) */
+  (function () {
+    /* measured: 47 x 47 modular addition, half for training, embedding 64, hidden 128, AdamW learning rate 0.001, seed 0 */
+    var STEP = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 18, 22, 27, 33, 41, 51, 63, 78, 97, 121, 151, 188, 235, 293, 366, 457, 571, 713, 891, 1113, 1391, 1738, 2172, 2715, 3393, 4241, 5301, 6626, 8282, 10352, 12940, 16175, 20218, 25272, 31590, 39487, 40000];
+    var TRAIN = {
+      '0': [0.023, 0.031, 0.038, 0.044, 0.049, 0.059, 0.061, 0.06, 0.067, 0.076, 0.085, 0.095, 0.111, 0.137, 0.179, 0.231, 0.267, 0.337, 0.456, 0.628, 0.838, 0.983, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      '0.3': [0.023, 0.031, 0.038, 0.044, 0.049, 0.059, 0.061, 0.06, 0.067, 0.075, 0.085, 0.095, 0.111, 0.136, 0.177, 0.228, 0.266, 0.32, 0.44, 0.608, 0.81, 0.966, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      '1': [0.023, 0.031, 0.038, 0.044, 0.049, 0.059, 0.061, 0.06, 0.068, 0.075, 0.085, 0.096, 0.109, 0.136, 0.174, 0.222, 0.255, 0.305, 0.408, 0.56, 0.752, 0.926, 0.996, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    };
+    var TEST = {
+      '0': [0.012, 0.012, 0.011, 0.011, 0.009, 0.008, 0.006, 0.005, 0.004, 0.003, 0.003, 0.002, 0.002, 0.002, 0.001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001, 0.002, 0.001, 0.001, 0.002, 0.002, 0.002, 0.001, 0.001, 0.002, 0.004, 0.004, 0.004, 0.003, 0.003, 0.004, 0.004, 0.005, 0.003, 0.004],
+      '0.3': [0.012, 0.012, 0.011, 0.011, 0.009, 0.008, 0.006, 0.005, 0.004, 0.003, 0.003, 0.002, 0.002, 0.002, 0.001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001, 0.002, 0.002, 0.002, 0.002, 0.003, 0.003, 0.004, 0.004, 0.007, 0.017, 0.032, 0.083, 0.16, 0.344, 0.668, 0.96, 1, 1, 1, 1],
+      '1': [0.012, 0.012, 0.011, 0.011, 0.009, 0.008, 0.006, 0.006, 0.004, 0.003, 0.003, 0.002, 0.002, 0.001, 0.001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001, 0.001, 0.001, 0.002, 0.002, 0.004, 0.013, 0.033, 0.078, 0.195, 0.37, 0.608, 0.858, 0.974, 0.997, 1, 1, 1, 1, 1, 1, 1]
+    };
+    var wds = ['0', '0.3', '1'];
+    VZ.stage('#v-grok', {
+      height: function (w) { return w < 620 ? 400 : 420; },
+      state: { wd: '1', k: 27 },
+      controls: [
+        { type: 'seg', key: 'wd', label: 'Weight decay', options: [['1', '1.0'], ['0.3', '0.3'], ['0', 'none']] },
+        { type: 'slider', key: 'k', label: 'Step', min: 0, max: STEP.length - 1, step: 1, value: 27, fmt: function (v) { return STEP[Math.round(v)].toLocaleString('en-US'); } }
+      ],
+      draw: function (ctx, s, st) {
+        var k = VZ.clamp(Math.round(st.k), 0, STEP.length - 1), xs = STEP.map(lg), box = { x: 4, y: 58, w: s.w - 10, h: s.h - 64 };
+        VZ.text(ctx, 'After ' + STEP[k].toLocaleString('en-US') + ' steps', 56, 16, { size: 13, weight: 600 });
+        VZ.text(ctx, 'train ' + VZ.fmt(100 * TRAIN[st.wd][k], 1) + '%', 56, 40, { size: 13, weight: 600, color: C.blue }); VZ.text(ctx, 'test ' + VZ.fmt(100 * TEST[st.wd][k], 1) + '%', 170, 40, { size: 13, weight: 600, color: C.green });
+        var P = VZ.plot(ctx, box, { xmin: 0, xmax: lg(40000), ymin: 0, ymax: 1.04, xlabel: 'training step (log scale)', ylabel: 'accuracy', xticks: [0, 1, 2, 3, 4], xfmt: function (v) { return Math.pow(10, v).toLocaleString('en-US'); }, yticks: [0, 0.25, 0.5, 0.75, 1] });
+        wds.forEach(function (w) { if (w !== st.wd) VZ.curve(ctx, P, xs, TEST[w], { color: C.green, width: 1.5, dash: [3, 5], alpha: 0.45 }); });
+        VZ.curve(ctx, P, xs, TRAIN[st.wd], { color: C.blue, width: 2.5 }); VZ.curve(ctx, P, xs, TEST[st.wd], { color: C.green, width: 3 });
+        VZ.line(ctx, P.X(xs[k]), P.y, P.X(xs[k]), P.y + P.h, { color: C.amber, dash: [4, 4], width: 1.5 });
+        VZ.circle(ctx, P.X(xs[k]), P.Y(TRAIN[st.wd][k]), 5, { fill: C.blue, stroke: C.white }); VZ.circle(ctx, P.X(xs[k]), P.Y(TEST[st.wd][k]), 5, { fill: C.green, stroke: C.white });
+        VZ.text(ctx, 'dotted: test accuracy', P.x + 10, P.y + 40, { size: 11.5, color: C.dim }); VZ.text(ctx, 'at the other settings', P.x + 10, P.y + 56, { size: 11.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: reference in-context algorithms */
+  (function () {
+    var D = 4, B = 200, KM = 20, res = null;
+    function run(st) {
+      var r = VZ.rng(11), one = [], few = [], best = [], zero = 0, i, j, a, b, k;
+      for (k = 0; k <= KM; k++) { one.push(0); few.push(0); best.push(0); }
+      for (var p = 0; p < B; p++) {
+        var w = VZ.range(D).map(r.normal), G = VZ.zeros(D, D), h = [0, 0, 0, 0];
+        zero += VZ.dot(w, w) / B;
+        for (k = 0; k <= KM; k++) {
+          if (k) { var x = VZ.range(D).map(r.normal), y = VZ.dot(x, w) + st.noise * r.normal(); for (a = 0; a < D; a++) { h[a] += x[a] * y; for (b = 0; b < D; b++) G[a][b] += x[a] * x[b]; } }
+          /* error on a fresh question, averaged exactly over questions with unit spread: |estimate - w|^2 */
+          var est = [0, 0, 0, 0], e1 = null, tr = 0; for (a = 0; a < D; a++) tr += G[a][a];
+          if (k) for (i = 0; i < Math.max(1, st.steps); i++) { var ne = []; for (a = 0; a < D; a++) ne.push(est[a] + (h[a] - VZ.dot(G[a], est)) / tr); est = ne; if (i === 0) e1 = est.slice(); }
+          else e1 = est.slice();
+          var A = G.map(function (row, q) { return row.map(function (v, z) { return v + (q === z ? Math.max(st.noise * st.noise, 1e-6) : 0); }); }), rd = k ? solve(A, h) : [0, 0, 0, 0];
+          function er(v) { var d = VZ.sub(v, w); return VZ.dot(d, d) / B; }
+          one[k] += er(e1); few[k] += er(est); best[k] += er(rd);
+        }
+      }
+      res = { one: one, few: few, best: best, zero: zero };
+    }
+    VZ.stage('#v-icl', {
+      height: function (w) { return w < 620 ? 540 : 400; },
+      state: { k: 8, steps: 8, noise: 0.5 },
+      controls: [
+        { type: 'slider', key: 'k', label: 'Examples in the prompt', min: 0, max: KM, step: 1, value: 8 },
+        { type: 'slider', key: 'steps', label: 'Gradient steps', min: 1, max: 40, step: 1, value: 8 },
+        { type: 'slider', key: 'noise', label: 'Noise in the examples', min: 0, max: 1.5, step: 0.1, value: 0.5, fmt: function (v) { return v.toFixed(1); } }
+      ],
+      init: run,
+      onChange: function (key, v, st) { if (key !== 'k') run(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, k = VZ.clamp(Math.round(st.k), 0, KM), xs = VZ.range(KM + 1), top = Math.ceil(res.zero + 0.5);
+        var L = narrow ? { x: 4, y: 30, w: s.w - 8, h: 310 } : { x: 6, y: 30, w: s.w * 0.6, h: s.h - 38 }, R = narrow ? { x: 12, y: 388, w: s.w - 24, h: 136 } : { x: s.w * 0.62 + 10, y: 84, w: s.w * 0.38 - 24, h: 190 };
+        VZ.text(ctx, 'Average squared error on a new question', L.x + 52, 16, { size: 13, weight: 600 });
+        var P = VZ.plot(ctx, L, { xmin: 0, xmax: KM, ymin: 0, ymax: top, xlabel: 'examples in the prompt', ylabel: 'error' });
+        VZ.line(ctx, P.x, P.Y(res.zero), P.x + P.w, P.Y(res.zero), { color: C.dim, dash: [5, 4] }); VZ.text(ctx, 'always answer 0', P.x + P.w - 6, P.Y(res.zero) - 10, { size: 11.5, color: C.dim, align: 'right' });
+        VZ.line(ctx, P.X(4), P.y, P.X(4), P.y + P.h, { color: C.faint, dash: [3, 5] });
+        VZ.curve(ctx, P, xs, res.one, { color: C.blue }); VZ.curve(ctx, P, xs, res.few, { color: C.amber }); VZ.curve(ctx, P, xs, res.best, { color: C.green, width: 3 });
+        VZ.line(ctx, P.X(k), P.y, P.X(k), P.y + P.h, { color: C.white, width: 1.5, alpha: 0.6 });
+        [[res.one, C.blue], [res.few, C.amber], [res.best, C.green]].forEach(function (q) { VZ.circle(ctx, P.X(k), P.Y(q[0][k]), 5, { fill: q[1], stroke: C.white }); });
+        VZ.text(ctx, 'After ' + k + (k === 1 ? ' example' : ' examples'), R.x, R.y - 20, { size: 13, weight: 600 });
+        VZ.bars(ctx, [res.one[k], res.few[k], res.best[k]], R, { labels: ['1 step', st.steps + (st.steps === 1 ? ' step' : ' steps'), 'ridge'], max: top, labelW: 72, color: function (i) { return [C.blue, C.amber, C.green][i]; } });
+        if (!narrow) VZ.wrap(ctx, 'The faint line marks 4 examples: as many as the hidden rule has weights.', R.x, R.y + R.h + 18, R.w, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: lottery ticket */
+  (function () {
+    /* measured in the lesson notebook, section 4: mean over 3 seeds */
+    var LEFT = [100, 50, 25, 12.5, 6.2, 3.1, 1.6], TICK = [0.726, 0.732, 0.741, 0.750, 0.743, 0.715, 0.620], RAND = [0.728, 0.745, 0.749, 0.749, 0.735, 0.640, 0.517];
+    /* one round on a 12-weight linear model, trained here by gradient descent; half of the true weights are zero */
+    var r = VZ.rng(8), n = 12, truth = VZ.range(n).map(function (i) { return i % 2 ? 0 : (r() < 0.5 ? -1 : 1) * (0.5 + r()); }), init = VZ.range(n).map(function () { return r.normal() * 0.6; }), fresh = VZ.range(n).map(function () { return r.normal() * 0.6; });
+    var X = VZ.range(40).map(function () { return VZ.range(n).map(r.normal); }), Y = X.map(function (x) { return VZ.dot(x, truth) + 0.2 * r.normal(); });
+    function train(w0, mask) {
+      var w = w0.map(function (v, i) { return v * mask[i]; });
+      for (var t = 0; t < 80; t++) { var g = VZ.range(n).map(function () { return 0; }); X.forEach(function (x, q) { var e = VZ.dot(x, w) - Y[q]; for (var i = 0; i < n; i++) g[i] += e * x[i] / X.length; }); w = w.map(function (v, i) { return (v - 0.15 * g[i]) * mask[i]; }); }
+      return w;
+    }
+    var full = VZ.range(n).map(function () { return 1; }), trained = train(init, full);
+    var cut = trained.map(Math.abs).sort(function (a, b) { return a - b; })[n / 2 - 1], mask = trained.map(function (v) { return Math.abs(v) > cut ? 1 : 0; });
+    var ROWS = [
+      { t: '1. Starting values', v: init, m: full }, { t: '2. After training', v: trained, m: full }, { t: '3. Smallest half removed', v: trained, m: mask },
+      { t: '4. Survivors rewound to their starting values', v: init, m: mask }, { t: 'Control: same survivors, new random values', v: fresh, m: mask }];
+    VZ.stage('#v-ticket', {
+      height: function (w) { return w < 620 ? 440 : 430; },
+      state: { step: 0 },
+      controls: [{ type: 'steps', key: 'step', captions: [
+        'Draw random starting values and keep a copy of them.',
+        'Train the full network.',
+        'Remove the weights that ended up smallest. What is left is a mask: which connections survive.',
+        'Throw the trained values away. Put the survivors back to the values they started from, then train this sparse network.',
+        'The control: the same surviving connections, with fresh random values. If only the structure mattered, it would do equally well.',
+        'The result in the lesson notebook, over seven rounds: the two tie at first, and the rewound ticket lasts longer at high sparsity.'] }],
+      draw: function (ctx, s, st) {
+        if (st.step < 5) {
+          var cell = Math.min(46, (s.w - 40) / n - 3), x0 = (s.w - n * (cell + 3)) / 2, rh = (s.h - 20) / 5, k = VZ.prog(s.stepT, 0.5, 0.05);
+          ROWS.forEach(function (row, i) {
+            if (i > st.step) return; var y = 24 + i * rh, a = i === st.step ? k : 1;
+            VZ.text(ctx, row.t, x0, y, { size: 12.5, weight: 600, color: i === st.step ? C.ink : C.dim, alpha: a });
+            row.v.forEach(function (v, j) {
+              var x = x0 + j * (cell + 3), on = row.m[j], f = VZ.div(v / 1.5), h = Math.min(cell, rh - 38);
+              VZ.rrect(ctx, x, y + 14, cell, h, 4, { fill: on ? f : C.panel, alpha: a });
+              if (!on) { VZ.line(ctx, x + 5, y + 19, x + cell - 5, y + 9 + h, { color: C.faint, alpha: a }); VZ.line(ctx, x + cell - 5, y + 19, x + 5, y + 9 + h, { color: C.faint, alpha: a }); }
+              else if (cell > 34) VZ.text(ctx, VZ.fmt(Math.abs(v) < 0.05 ? 0 : v, 1), x + cell / 2, y + 14 + h / 2, { size: 12, mono: true, align: 'center', color: VZ.on(f), alpha: a });
+            });
+          });
+        } else {
+          var xs = LEFT.map(function (v) { return -lg(v); });
+          VZ.text(ctx, 'Test accuracy at increasing sparsity', 56, 16, { size: 13, weight: 600 });
+          VZ.legend(ctx, [{ label: 'rewound ticket', color: C.green }, { label: 'new random values', color: C.rose }], 56, 38);
+          var P = VZ.plot(ctx, { x: 4, y: 52, w: s.w - 12, h: s.h - 58 }, { xmin: -2.05, xmax: -0.15, ymin: 0.48, ymax: 0.8, xlabel: 'percent of weights left (log scale)', ylabel: 'test accuracy', xticks: [100, 50, 25, 12.5, 6.2, 3.1, 1.6].map(function (v) { return -lg(v); }), xfmt: function (v) { var q = Math.pow(10, -v); return q > 20 ? String(Math.round(q)) : q.toFixed(1); }, yticks: [0.5, 0.6, 0.7, 0.8], zero: false });
+          [[RAND, C.rose], [TICK, C.green]].forEach(function (q) { VZ.curve(ctx, P, xs, q[0], { color: q[1], width: 2.5 }); VZ.dots(ctx, P, xs, q[0], { color: q[1], r: 4.5 }); });
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: scaling fit */
+  (function () {
+    /* measured in the lesson notebook, section 5 */
+    var NS = [50, 100, 200, 400, 800, 1600, 3200, 6400], ERR = { '100': [0.0699, 0.0698, 0.0539, 0.0400, 0.0332, 0.0317, 0.0293, 0.0291], '1000': [0.0557, 0.0435, 0.0299, 0.0227, 0.0174, 0.0146, 0.0123, 0.0101] };
+    VZ.stage('#v-scaling', {
+      height: function (w) { return w < 620 ? 440 : 420; },
+      state: { w: '100', m: 5 },
+      controls: [
+        { type: 'seg', key: 'w', label: 'Features', options: [['100', '100'], ['1000', '1,000']] },
+        { type: 'slider', key: 'm', label: 'Small runs used for the fit', min: 2, max: 7, step: 1, value: 5 }
+      ],
+      draw: function (ctx, s, st) {
+        var m = VZ.clamp(Math.round(st.m), 2, 7), e = ERR[st.w], xs = NS.map(lg), ys = e.map(lg), mx = VZ.mean(xs.slice(0, m)), my = VZ.mean(ys.slice(0, m)), num = 0, den = 0;
+        for (var i = 0; i < m; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) * (xs[i] - mx); }
+        var b = num / den, f = function (x) { return my + b * (x - mx); }, pred = Math.pow(10, f(xs[7]));
+        var got = 'Measured: ' + VZ.fmt(e[7], 4) + '  (' + VZ.fmt(e[7] / pred, 2) + ' times the prediction)', tx = Math.min(56, s.w - 10 - VZ.measure(ctx, got, { size: 13, weight: 600 }));
+        VZ.text(ctx, 'Predicted at 6,400: ' + VZ.fmt(pred, 4), tx, 16, { size: 13, weight: 600, color: C.dim });
+        VZ.text(ctx, got, tx, 38, { size: 13, weight: 600, color: C.amber });
+        var P = VZ.plot(ctx, { x: 4, y: 52, w: s.w - 12, h: s.h - 58 }, { xmin: lg(40), xmax: lg(8000), ymin: lg(0.006), ymax: lg(0.1), xlabel: 'training examples n (log scale)', ylabel: 'test error (log scale)', xticks: [50, 200, 800, 3200].map(lg), xfmt: function (v) { return String(Math.round(Math.pow(10, v))); }, yticks: [0.01, 0.02, 0.05, 0.1].map(lg), yfmt: function (v) { return String(+Math.pow(10, v).toFixed(2)); }, zero: false });
+        VZ.fn(ctx, P, f, { color: C.dim, dash: [6, 5], width: 2 });
+        VZ.line(ctx, P.X(xs[7]), P.Y(f(xs[7])), P.X(xs[7]), P.Y(ys[7]), { color: C.rose, width: 2 });
+        VZ.dots(ctx, P, xs, ys, { r: 5.5, color: function (i) { return i < m ? C.blue : C.amber; } });
+        VZ.label(ctx, 'slope ' + VZ.fmt(b, 2), P.x + 12, P.y + P.h - 20, { color: C.dim });
+        VZ.legend(ctx, [{ label: 'fitted', color: C.blue }, { label: 'held out', color: C.amber }], P.x + P.w - 160, P.y + 16);
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'Random-feature regression with no penalty is trained on 50 noisy examples. Near which number of features do you expect the worst test error?',
+      options: ['5', '50', '500', 'It gets steadily worse with every added feature'],
+      answer: 1, why: 'The peak sits at the interpolation threshold, where the number of fitted weights equals the number of examples. There is a single solution that passes through every point, and it needs very large weights.' },
+    { q: 'In the grokking figure, weight decay 1.0, you stop at step 1,000 and report: “This network cannot learn modular addition.” What is the best criticism?',
+      options: ['The training accuracy was still rising', 'The conclusion covers only 1,000 steps; at the same settings test accuracy rises to nearly 100 percent by about step 10,000', 'The test set was too small', 'The step axis should have been linear'],
+      answer: 1, why: 'Training accuracy had been at 100 percent for hundreds of steps, which made it look finished. The honest report is “not within 1,000 steps”. The opposite error, expecting every model to grok if you wait, is just as wrong.' },
+    { q: 'In \\(\\hat{y} = \\frac{\\eta}{k}\\sum_i (x \\cdot x_i)\\, y_i\\), which part plays the role of the attention values?',
+      options: ['The question \\(x\\)', 'The examples’ inputs \\(x_i\\)', 'The step size \\(\\eta\\)', 'The examples’ answers \\(y_i\\)'],
+      answer: 3, why: 'Dot products between the query \\(x\\) and the keys \\(x_i\\) give the scores. What gets added up, weighted by those scores, is \\(y_i\\): the value.' },
+    { q: 'Someone prunes a trained network to 5 percent, rewinds it, retrains it, and matches the full network. Which extra run is needed to support the claim that the <em>starting values</em> matter?',
+      options: ['The same surviving connections, trained from new random values', 'The full network, trained for twice as long', 'A different dataset', 'The pruned network without any retraining'],
+      answer: 0, why: 'The claim separates two things the ticket inherits: its structure and its starting values. Keeping the structure and replacing the values isolates the second.' },
+    { q: 'You fit \\(L = a\\,n^{-b}\\) to runs between 1 and 8 million tokens, and the fit is excellent. What is the most useful next step before using it to plan a run with 1 billion tokens?',
+      options: ['Report the fit’s residuals to more decimals', 'Fit it again with a different optimizer', 'Predict a run at, say, 64 million tokens, train it, and compare', 'Assume the exponent is universal'],
+      answer: 2, why: 'A good fit inside the range says little about what happens far outside, where another limit may take over. A held-out larger run tests the extrapolation itself.' }
+  ]);
+})();
+</script>
+</body>
+</html>

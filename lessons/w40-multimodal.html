@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 40 · Multimodal models · Token by Token</title>
+<meta name="description" content="Turn images and sound into tokens: patches and vision transformers, contrastive image-text training, zero-shot classification, connecting vision to a language model, and diffusion in outline.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w40">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Multimodal models</h1>
+  <p class="lede">A transformer does not know what a word is. It sees a sequence of vectors. So anything that can be turned into a sequence of vectors can go in: a photograph, a voice, a chart. This week you cut images into tokens, teach pictures and captions to share one space, connect an eye to a language model, and watch an image generator’s central idea at work on 220 points.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>You have built the transformer (weeks 17 to 21), trained it, and put it to work with retrieval and tools (weeks 38 and 39). In all of that the input was text. A kind of input or output, such as text, image or sound, is called a <span class="term">modality</span>, and a model that handles more than one is <span class="term">multimodal</span>.</p>
+  <p>You need no new kind of network this week. You need two ideas you already own, attention and embeddings, and one question asked again and again: <strong>how do we turn this into a sequence of vectors?</strong></p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Cut an image into patches and calculate the number of tokens and the size of each one.</li>
+    <li>Describe a vision transformer as the encoder you know, with a different first layer.</li>
+    <li>Explain contrastive image-text training from its similarity matrix, and compute its loss.</li>
+    <li>Classify an image without training a classifier, by comparing it with sentences.</li>
+    <li>Compare two ways of connecting a vision encoder to a language model.</li>
+    <li>Describe how audio becomes tokens, and how diffusion turns noise into an image.</li>
+  </ul>
+</section>
+
+<section id="patches">
+  <h2>An image as a sequence</h2>
+  <p>To a computer an image is an array of numbers. A color image with height \(H\) and width \(W\) has three numbers per pixel (how much red, green and blue), so its shape is \(H \times W \times 3\). That three is the number of <span class="term">channels</span>.</p>
+  <p>The first idea might be one token per pixel. A modest image of 224 by 224 pixels would then have 50,176 tokens, and attention compares every pair (week 17): about 2.5 billion pairs in every layer and head. That is too many, and one pixel says almost nothing by itself.</p>
+  <p>So we cut the image into square tiles called <span class="term">patches</span>, and make each patch one token. With patches of \(P \times P\) pixels:</p>
+  <div class="math-block">\[ N = \frac{H}{P}\cdot\frac{W}{P} \ \text{ tokens}, \qquad \text{each a list of } P \cdot P \cdot 3 \ \text{ numbers} \]</div>
+  <p>For 224 by 224 pixels and \(P=16\) that is \(14 \times 14 = 196\) tokens, each a list of \(16 \times 16 \times 3 = 768\) numbers. An image has become a “sentence” of 196 “words”.</p>
+
+  <figure class="viz" id="v-patch">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Cut an image into tokens.</strong> A 48 by 48 pixel picture, drawn by code, is cut into patches. On the image you see the grid, and next to it the same patches laid out as a sequence, read row by row. Change the patch size, and move the selected patch to see its place in the image and in the sequence.</figcaption>
+  </figure>
+
+  <p>Halve the patch size and the number of tokens grows by four. Because attention compares pairs, the number of pairs grows by sixteen. Small patches keep fine detail, such as small print in a scanned form, and cost a lot. Notice also what cutting destroys: the boat’s hull is split over several tokens that no longer touch. The model has to put it back together, and attention is how it does so.</p>
+  <p>Each patch is flattened into one long list and multiplied by a learned matrix, giving a vector of the model’s width \(d\). This is the <span class="term">patch embedding</span>. It plays the role of the embedding table from week 14, with one difference: there is no vocabulary. Patches are not looked up. They are projected.</p>
+<pre><code class="language-python">def patchify(img, P):                       # img: (H, W, 3)
+    H, W, C = img.shape
+    x = img.reshape(H // P, P, W // P, P, C)    # split both sides into (which patch, where inside it)
+    x = x.transpose(0, 2, 1, 3, 4)              # bring the two "which patch" axes together
+    return x.reshape(-1, P * P * C)             # (number of patches, numbers per patch)
+
+tokens = patchify(img, 16) @ W_embed + positions    # (196, 768) @ (768, d) -> (196, d)</code></pre>
+</section>
+
+<section id="vit">
+  <h2>The vision transformer</h2>
+  <p>From here on nothing is new. The <span class="term">vision transformer</span> (ViT), presented by Dosovitskiy and colleagues in 2020, feeds these vectors to a standard transformer encoder. Four details matter.</p>
+  <ul>
+    <li><strong>Positions are added.</strong> Attention ignores order (week 17), so without position information a shuffled image would look the same to it. Each patch position gets a learned vector, or a two-dimensional version of the rotary positions from week 19.</li>
+    <li><strong>There is no causal mask.</strong> Nothing is being predicted from left to right, so every patch may look at every other, as in the encoder-only models of week 26.</li>
+    <li><strong>The output is summarized.</strong> To classify an image you need one vector. Either average the output vectors, or add one extra learned token at the start (the <span class="term">class token</span>) and read its output. That token gathers what it needs by attention.</li>
+    <li><strong>A head reads the summary.</strong> For ten classes, a linear layer maps it to ten scores, followed by softmax.</li>
+  </ul>
+  <p>Before the ViT, most vision models were <span class="term">convolutional networks</span>, which slide small filters across the image. They have built-in assumptions: nearby pixels belong together, and a pattern means the same wherever it appears. A ViT has to learn both. With little data that is a handicap. With a great deal of data the freedom pays off, which fits the scaling laws of week 25.</p>
+</section>
+
+<section id="contrastive">
+  <h2>One space for pictures and captions</h2>
+  <p>A classifier with ten labels knows ten labels. The web holds something richer: images with text next to them. In 2021 Radford and colleagues used some 400 million such pairs to train <span class="term">CLIP</span>, and the recipe is the contrastive learning from week 37 with one twist. The two things being matched come from different modalities.</p>
+  <ol>
+    <li>An <strong>image encoder</strong> (such as a ViT) turns each image into a vector. A separate <strong>text encoder</strong> turns each caption into a vector of the same size. Both are scaled to length 1.</li>
+    <li>For a batch of \(n\) pairs, compute all \(n \times n\) cosine similarities. Row \(i\), column \(j\) compares image \(i\) with caption \(j\). The true pairs lie on the diagonal.</li>
+    <li>Ask each row: “which caption belongs to this image?” That is a classification over \(n\) options, so use softmax and cross-entropy (week 5). Ask each column the reverse. Average the two losses.</li>
+  </ol>
+  <div class="math-block">\[ S_{ij} = \frac{u_i \cdot v_j}{\tau}, \qquad \mathcal{L} = -\frac{1}{2n}\sum_{i}\left[\log \frac{e^{S_{ii}}}{\sum_j e^{S_{ij}}} + \log \frac{e^{S_{ii}}}{\sum_j e^{S_{ji}}}\right] \]</div>
+  <p>Here \(u_i\) is the image vector, \(v_j\) the caption vector and \(\tau\) a temperature (week 22): a small value makes the comparison strict. The loss falls when the diagonal is high <em>and</em> everything else is low. The wrong captions in the batch serve as the negative examples, so nobody has to label anything.</p>
+  <p>As a check, take \(n=6\) and an untrained model that finds all captions equally similar. Each softmax gives 1/6, so the loss is \(\ln 6 \approx 1.79\). That is the number to beat.</p>
+
+  <figure class="viz" id="v-clip">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Contrastive training, live.</strong> Six small drawings and six captions, each encoded as a point on a circle. Pictures are the drawn shapes, captions are the amber dots, and lines join true pairs. The matrix shows all 36 similarities. The image encoder is four measurements taken from the pixels (the color of the middle, and how far the corners are filled) followed by a learned matrix; the text encoder adds up one learned vector per word. Press Play and watch the diagonal appear.</figcaption>
+  </figure>
+
+  <p>At the start captions and pictures are scattered without any relation. During training two forces act together. Each picture is pulled toward its own caption, and pushed away from the other five. Look at the end state: neighbors on the circle share a color or a shape. Two dimensions are tight for six items, so the model had to place similar things side by side. Real models use hundreds of dimensions, and the same effect gives their space its structure.</p>
+</section>
+
+<section id="zeroshot">
+  <h2>Classifying with sentences</h2>
+  <p>Now something useful falls out. Suppose you want to sort photos into “dog”, “cat” and “boat”, and you have no labeled photos. Write three sentences, such as “a photo of a dog”, and encode them with the text encoder. Encode the photo. The class is the sentence with the highest similarity. This is <span class="term">zero-shot classification</span>: no example of the task was needed. To change the classes, you edit text.</p>
+
+  <figure class="viz" id="v-zero">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Zero-shot classification with the toy model.</strong> The model from the figure above, already trained. Choose a picture, add noise to its pixels so that it differs from anything in training, and choose which set of sentences to compare it with. The bars show the cosine similarity with each sentence; the green one is the prediction.</figcaption>
+  </figure>
+
+  <p>Switch the labels to “Shapes only”. The model never saw the caption “circle” alone. It can still use it, because the text encoder builds a caption out of word vectors, and all six pictures come out right. Now try “Colors only” with the blue circle: it is called green, or sometimes red. Look back at the circle in the previous figure. In this model the two blue pictures ended up on opposite sides, so no single direction can mean “blue”. That is what too few dimensions do. Finally raise the noise until the predictions break.</p>
+  <p>The method has limits you should know. The wording of the sentences changes the result, so people average over several phrasings. A summary vector is good at <em>what</em> is in a picture and poor at <em>how things are arranged</em>: “a cup on a book” and “a book on a cup” contain the same words and nearly the same visual parts, and contrastive models confuse them often. And web captions carry the biases of the web.</p>
+</section>
+
+<section id="connect">
+  <h2>Connecting vision to a language model</h2>
+  <p>CLIP can compare. It cannot describe a photo or answer a question about it. For that we need a language model that can see. The common recipe takes a trained vision encoder and a trained language model, and joins them.</p>
+  <h3>Option 1: a projector</h3>
+  <p>The vision encoder outputs one vector per patch, say 576 vectors of size 1,024. The language model expects vectors of its own width, say 4,096. A small network called a <span class="term">projector</span>, often two linear layers with a nonlinearity between them, maps each one to the right size. The results are placed in the sequence among the word embeddings. The language model treats them like any other tokens.</p>
+<pre><code class="language-python">patches = vision_encoder(image)           # (576, 1024)   often frozen
+visual  = projector(patches)              # (576, 4096)   the part that must be trained
+text    = lm.embed(question_ids)          # (12, 4096)
+hidden  = lm(torch.cat([visual, text]))   # the ordinary transformer, on 588 tokens</code></pre>
+  <p>Training goes in stages. First train only the projector on image-caption pairs, with both large models frozen. Then fine-tune with questions and answers about images, usually with the language model unfrozen, and compute the loss only on the answer (the loss mask from week 29).</p>
+  <h3>Option 2: cross-attention</h3>
+  <p>Instead of placing image tokens in the sequence, add new layers to the language model in which the text asks and the image answers: queries from the text, keys and values from the image features. This is the cross-attention from week 18. The sequence stays short, however many image features there are. The price is new layers inside the language model.</p>
+  <table>
+    <thead><tr><th></th><th>Projector</th><th>Cross-attention</th></tr></thead>
+    <tbody>
+      <tr><td>Where image features go</td><td>into the token sequence</td><td>into extra layers, as keys and values</td></tr>
+      <tr><td>New parameters</td><td>few</td><td>many</td></tr>
+      <tr><td>Uses up context window</td><td>yes, for every image</td><td>no</td></tr>
+      <tr><td>Changes to the language model</td><td>none</td><td>new layers</td></tr>
+    </tbody>
+  </table>
+  <p>A third route is to train a single model on all modalities from the beginning. Whichever route is taken, image tokens are real tokens with a real cost. The sandbox lets you feel it.</p>
+
+  <figure class="viz" id="v-budget">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The price of a picture.</strong> Tokens for a square image at a chosen resolution and patch size, next to the tokens of your text. Merging joins each block of 2 by 2 neighboring patches into one token, a common way to save. The lower numbers show how many pairs attention compares, relative to the text alone.</figcaption>
+  </figure>
+
+  <p>Try 448 pixels with a patch size of 14: 1,024 tokens, more than a page of text. Double the side of the image and the count is four times as large. This is why many systems shrink large images before the model sees them, and why small print can become unreadable without any error message. If a model misreads a scanned table, first ask at which resolution it arrived.</p>
+</section>
+
+<section id="audio">
+  <h2>Sound as tokens</h2>
+  <p>Recorded sound is a long list of air-pressure values, typically 16,000 per second for speech. One token for each is hopeless. Two routes are common.</p>
+  <h3>Frames of a spectrogram</h3>
+  <p>Cut the recording into short overlapping windows, for example 25 milliseconds long and starting every 10 milliseconds. For each window, measure how much energy there is at each pitch, from low to high. Place the results side by side and you have a <span class="term">spectrogram</span>: a picture with time along one axis and pitch along the other. Each column is a vector, so a column, or a few of them merged, becomes a token. With one frame every 10 milliseconds, a second of speech has 100 frames. Merging pairs leaves 50 tokens per second, and a transformer can go from there to a transcript.</p>
+  <h3>Discrete codec tokens</h3>
+  <p>To <em>generate</em> sound, it helps to have a vocabulary. A neural audio <span class="term">codec</span> is an autoencoder: an encoder compresses short stretches of sound into vectors, each vector is replaced by the nearest entry in a learned list (a <span class="term">codebook</span>), and a decoder rebuilds the sound from the entries. The position in the list is an integer, exactly like a token id. A model can then predict the next sound token as it predicts the next word. Since one entry is a rough description, codecs often use several codebooks, each one correcting what the previous ones left over.</p>
+  <p>The two routes show a general choice. <strong>Continuous</strong> vectors lose less and suit understanding. <strong>Discrete</strong> tokens can be predicted with softmax and suit generation.</p>
+</section>
+
+<section id="generation">
+  <h2>Generating images in outline</h2>
+  <h3>Autoregressive: write the image like text</h3>
+  <p>Do for images what the codec does for sound: learn a codebook of image pieces, turn an image into a grid of integers, and train a transformer to predict them one after another, following the caption. All the machinery of this course applies unchanged. The cost is one step per token, a thousand or more for an image, in an order that suits text better than pictures.</p>
+  <h3>Diffusion: remove noise, step by step</h3>
+  <p>The other family starts from pure noise. Take a training image \(x_0\) and mix it with random noise \(\epsilon\):</p>
+  <div class="math-block">\[ x_t = \sqrt{\bar\alpha_t}\; x_0 + \sqrt{1-\bar\alpha_t}\;\epsilon \]</div>
+  <p>The number \(\bar\alpha_t\) goes from almost 1 (a clean image) to almost 0 (pure noise). A network receives the noisy \(x_t\), the noise level \(t\) and a text caption, and learns to predict the noise that was added, with the squared error as its loss. That is an ordinary regression problem.</p>
+  <p>To generate, begin with random noise and repeat: predict the noise, remove some of it, continue at the next lower level. This is <span class="term">diffusion</span>. The caption enters through cross-attention or as extra tokens. To follow it more closely, systems compute the prediction twice, with and without the caption, and move further in the direction of the difference. That is called <span class="term">classifier-free guidance</span>.</p>
+
+  <figure class="viz" id="v-diff">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Denoising 220 points.</strong> Each dot is one “image” with two numbers instead of a million. All dots start as random noise and follow a real diffusion sampler in 40 steps. The training data are points on a ring and on a cross. Because this data set is tiny, the best possible denoiser can be calculated exactly, so no network is needed. Choose a prompt and a guidance strength, then play or drag the step slider.</figcaption>
+  </figure>
+
+  <p>Watch the order in which things happen. In the first steps the cloud moves little and decides roughly where to go. The precise shape appears near the end, when the noise is small. Images behave alike: layout first, detail last. Now set guidance to 0, which ignores the prompt: dots land on both shapes. At 1 they follow the prompt. Choose “cross” and push guidance to 4: the arms of the cross disappear and the points crowd into its center, the place farthest from the ring. Following the prompt more strictly costs variety.</p>
+  <p>Most large image models run this process not on pixels but on a smaller array made by an autoencoder, which makes every step cheaper. The method is then called <span class="term">latent diffusion</span>. In many of them the denoising network is a transformer over patches, so this page ends where it began.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“A patch is looked up in a vocabulary, like a word.”</strong> In a ViT there is no vocabulary. A patch is a list of numbers multiplied by a matrix. Codebooks appear when a model has to <em>generate</em> discrete tokens.</li>
+    <li><strong>“CLIP writes captions.”</strong> It scores how well an image and a text match. Writing needs a decoder, such as a language model behind a projector.</li>
+    <li><strong>“Smaller patches are always better.”</strong> Half the patch size means four times the tokens and sixteen times the attention pairs.</li>
+    <li><strong>“The model sees the image I uploaded.”</strong> It usually sees a resized or tiled version, cut into patches. Details finer than that are gone.</li>
+    <li><strong>“Zero-shot means the model was not trained.”</strong> It was trained on a huge number of pairs. It has had no examples of <em>this task</em>.</li>
+    <li><strong>“Diffusion pulls a stored picture out of the noise.”</strong> It moves random points toward the regions where training images are common. Different noise gives a different image. Copies of training images can appear, mainly when an image was repeated many times in the data.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The loss decides what a representation keeps. Contrastive training keeps what separates an image from the other captions in its batch, so it can discard counts and spatial relations if the batch never requires them. Language-model training keeps what helps to predict the text. When a vision-language model fails, test the parts: can a small probe read the answer from the vision features? If it can, the connection is at fault. If it cannot, the encoder threw the information away.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Images are often the largest item on the bill, so treat resolution as a setting to tune, for each task. Classifying a photo may work at low resolution, while reading an invoice does not. If the text in a document can be extracted directly, do that and send text. Remember too that an image can carry instructions: words inside a screenshot are untrusted input, exactly like the web pages of week 38.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>An image becomes a sequence by cutting it into patches, flattening each and projecting it to the model’s width.</li>
+    <li>A vision transformer is a standard encoder with patch embeddings, positions and a pooled summary.</li>
+    <li>Contrastive training makes the diagonal of the image-caption similarity matrix win, which puts both modalities in one space.</li>
+    <li>In that space you can classify an image by comparing it with sentences, without training a classifier.</li>
+    <li>A projector turns image features into tokens for a language model; cross-attention keeps them outside the sequence.</li>
+    <li>Sound becomes spectrogram frames or codec tokens; images are generated token by token or by removing noise step by step.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Answer from memory first. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function css(c) { return 'rgb(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ')'; }
+
+  /* ---------------------------------------------------------------- figure 1: patches */
+  (function () {
+    var N = 48, IMG = [], SIZES = [4, 6, 8, 12, 16, 24];
+    function mix(a, b, t) { return a.map(function (v, i) { return v + (b[i] - v) * t; }); }
+    for (var y = 0; y < N; y++) { var row = []; for (var x = 0; x < N; x++) {
+      var c = y < 32 ? mix([38, 58, 120], [245, 170, 120], y / 32) : mix([40, 110, 150], [16, 46, 84], (y - 32) / 16);
+      if (Math.hypot(x - 37, y - 12) < 5.5) c = [255, 226, 130];
+      if (y >= 32 && (x + 3 * y) % 11 < 2) c = mix(c, [220, 240, 250], 0.35);
+      if (x >= 21 && x < 22.5 && y > 7 && y < 33) c = [90, 60, 45];
+      if (x > 22 && y > 9 && y < 29 && x - 22 < (y - 9) * 0.62) c = [250, 246, 235];
+      if (x < 21 && y > 14 && y < 29 && 21 - x < (y - 14) * 0.6) c = [235, 120, 110];
+      if (y >= 31 && y < 37 && x > 9 + (y - 31) * 1.1 && x < 38 - (y - 31) * 1.1) c = [120, 62, 44];
+      row.push(css(c));
+    } IMG.push(row); }
+    function patch(ctx, r, c, P, x, y, size) {
+      var k = size / P; for (var i = 0; i < P; i++) for (var j = 0; j < P; j++) { ctx.fillStyle = IMG[r * P + i][c * P + j]; ctx.fillRect(x + j * k, y + i * k, k + 0.4, k + 0.4); }
+    }
+    VZ.stage('#v-patch', {
+      height: function (w) { return w < 620 ? 690 : 430; },
+      state: { si: 2, sel: 0.45 },
+      controls: [
+        { type: 'slider', key: 'si', label: 'Patch size', min: 0, max: 5, step: 1, value: 2, fmt: function (v) { return SIZES[v] + ' px'; } },
+        { type: 'slider', key: 'sel', label: 'Selected patch', min: 0, max: 1, step: 0.005, value: 0.45, fmt: function (v) { return Math.round(v * 100) + '%'; } }
+      ],
+      onPointer: function (type, p, s, st) {
+        var g = st.geo; if (!g || type !== 'down') return;
+        var c = Math.floor((p.x - g.x) / g.cell), r = Math.floor((p.y - g.y) / g.cell);
+        if (c >= 0 && r >= 0 && c < g.n && r < g.n) st.sel = Math.round((r * g.n + c) / (g.n * g.n - 1) * 200) / 200;
+      },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, P = SIZES[Math.round(st.si)], n = N / P, T = n * n, sel = Math.round(st.sel * (T - 1));
+        var side = narrow ? Math.min(250, s.w - 28) : Math.min(290, s.w * 0.4), x0 = 14, y0 = 36, cell = side / n; st.geo = { x: x0, y: y0, cell: cell, n: n };
+        VZ.text(ctx, 'Image, 48 × 48 pixels', x0, 18, { size: 13, weight: 600 });
+        for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) patch(ctx, r, c, P, x0 + c * cell, y0 + r * cell, cell);
+        for (var i = 0; i <= n; i++) { VZ.line(ctx, x0 + i * cell, y0, x0 + i * cell, y0 + side, { color: C.bg, width: 1.2 }); VZ.line(ctx, x0, y0 + i * cell, x0 + side, y0 + i * cell, { color: C.bg, width: 1.2 }); }
+        var sr = Math.floor(sel / n), sc = sel % n; VZ.rrect(ctx, x0 + sc * cell, y0 + sr * cell, cell, cell, 2, { stroke: C.amber, width: 3 });
+        /* the sequence */
+        var qx = narrow ? 14 : x0 + side + 34, qy = narrow ? y0 + side + 32 : 36, qw = s.w - qx - 14, qh = narrow ? 210 : side;
+        VZ.text(ctx, 'Sequence of ' + T + ' patches', qx, qy - 18, { size: 13, weight: 600 });
+        var gap = T > 60 ? 2 : 5, cols = 1, sz = 0;
+        for (var k = 1; k <= T; k++) { var z = Math.min(54, (qw - gap * (k - 1)) / k, (qh - gap * (Math.ceil(T / k) - 1)) / Math.ceil(T / k)); if (z > sz) { sz = z; cols = k; } }
+        for (i = 0; i < T; i++) {
+          var px = qx + (i % cols) * (sz + gap), py = qy + Math.floor(i / cols) * (sz + gap);
+          patch(ctx, Math.floor(i / n), i % n, P, px, py, sz); if (i === sel) VZ.rrect(ctx, px - 1, py - 1, sz + 2, sz + 2, 2, { stroke: C.amber, width: 3 });
+        }
+        /* numbers */
+        var fy = narrow ? qy + qh + 22 : y0 + side + 26;
+        VZ.text(ctx, 'Tokens: (48 / ' + P + ')² = ' + T, 14, fy, { size: 13, weight: 600, color: C.green });
+        VZ.text(ctx, 'Numbers per patch: ' + P + ' × ' + P + ' × 3 = ' + P * P * 3, narrow ? 14 : s.w * 0.36, narrow ? fy + 22 : fy, { size: 13, weight: 600, color: C.blue });
+        VZ.text(ctx, 'Attention pairs: ' + T + '² = ' + (T * T).toLocaleString('en-US'), narrow ? 14 : s.w * 0.36, fy + (narrow ? 44 : 24), { size: 13, weight: 600, color: C.rose });
+        VZ.text(ctx, 'Selected: patch ' + (sel + 1) + ', row ' + (sr + 1) + ', column ' + (sc + 1), 14, fy + (narrow ? 66 : 24), { size: 13, color: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- the toy image-text model, shared by figures 2 and 3 */
+  var COLORS = ['red', 'green', 'blue'], SHAPES = ['circle', 'square'], RGB = { red: [255, 110, 125], green: [94, 220, 164], blue: [111, 168, 255] }, BG = [23, 32, 51], G = 12;
+  var ITEMS = []; SHAPES.forEach(function (sh) { COLORS.forEach(function (co) { ITEMS.push({ color: co, shape: sh }); }); });
+  var WORDS = COLORS.concat(SHAPES);
+  function drawPix(it, noise, seed) {        /* 12 x 12 picture with optional pixel noise */
+    var r = VZ.rng(seed || 1), out = [];
+    for (var y = 0; y < G; y++) for (var x = 0; x < G; x++) {
+      var dx = x - 5.5, dy = y - 5.5, on = it.shape === 'circle' ? dx * dx + dy * dy <= 20 : Math.max(Math.abs(dx), Math.abs(dy)) <= 4;
+      out.push((on ? RGB[it.color] : BG).map(function (v) { return VZ.clamp(v + (noise || 0) * 255 * r.normal(), 0, 255); }));
+    }
+    return out;
+  }
+  function features(px) {                    /* four measurements: mean red, green, blue of the middle; brightness where only a square reaches */
+    var m = [0, 0, 0], nm = 0, cor = 0, nc = 0;
+    px.forEach(function (c, i) {
+      var dx = Math.abs(i % G - 5.5), dy = Math.abs(Math.floor(i / G) - 5.5), b = Math.max(c[0], c[1], c[2]) / 255;
+      if (dx <= 2.5 && dy <= 2.5) { for (var k = 0; k < 3; k++) m[k] += c[k] / 255; nm++; }
+      if (dx >= 2.5 && dx <= 4 && dy >= 2.5 && dy <= 4 && dx * dx + dy * dy > 20) { cor += b; nc++; }
+    });
+    return [m[0] / nm, m[1] / nm, m[2] / nm, cor / nc];
+  }
+  function blit(ctx, px, x, y, size) { var k = size / G; px.forEach(function (c, i) { ctx.fillStyle = css(c); ctx.fillRect(x + (i % G) * k, y + Math.floor(i / G) * k, k + 0.4, k + 0.4); }); }
+  function bag(ws) { return WORDS.map(function (w) { return ws.indexOf(w) >= 0 ? 1 : 0; }); }
+  /* rescale each measurement to mean 0 and spread 1 over the six clean drawings, and add a constant */
+  var RAW = ITEMS.map(function (it) { return features(drawPix(it)); }), MU = VZ.transpose(RAW).map(VZ.mean), SD = VZ.transpose(RAW).map(function (c, k) { return Math.sqrt(VZ.mean(c.map(function (v) { return (v - MU[k]) * (v - MU[k]); }))); });
+  function encodeIn(px) { return features(px).map(function (v, k) { return (v - MU[k]) / SD[k]; }).concat([1]); }
+  var XI = ITEMS.map(function (it) { return encodeIn(drawPix(it)); }), XT = ITEMS.map(function (it) { return bag([it.color, it.shape]); }), TAU = 0.3;
+  function unit(v) { var n = VZ.norm(v) || 1e-9; return v.map(function (a) { return a / n; }); }
+  function newModel(seed) { var r = VZ.rng(seed), mk = function () { return VZ.range(5).map(function () { return [r.normal() * 0.3, r.normal() * 0.3]; }); }; return { I: mk(), T: mk(), mI: VZ.zeros(5, 2), mT: VZ.zeros(5, 2), step: 0, loss: 0 }; }
+  function forward(m) {
+    var hi = VZ.matmul(XI, m.I), ht = VZ.matmul(XT, m.T), u = hi.map(unit), v = ht.map(unit), S = VZ.matmul(u, VZ.transpose(v));
+    var L = S.map(function (r) { return r.map(function (a) { return a / TAU; }); }), rows = L.map(function (r) { return VZ.softmax(r); }), cols = VZ.transpose(VZ.transpose(L).map(function (r) { return VZ.softmax(r); }));
+    var loss = 0; for (var i = 0; i < 6; i++) loss -= (Math.log(rows[i][i] + 1e-12) + Math.log(cols[i][i] + 1e-12)) / 12;
+    return { hi: hi, ht: ht, u: u, v: v, S: S, rows: rows, cols: cols, loss: loss };
+  }
+  function train(m) {                        /* one step of gradient descent with momentum on the symmetric cross-entropy */
+    var f = forward(m), n = 6, D = VZ.range(n).map(function (i) { return VZ.range(n).map(function (j) { return (f.rows[i][j] + f.cols[i][j] - (i === j ? 2 : 0)) / (2 * n * TAU); }); });
+    var gu = VZ.matmul(D, f.v), gv = VZ.matmul(VZ.transpose(D), f.u);
+    function back(g, z, h, X, W, M) {
+      var gh = g.map(function (gi, i) { var p = VZ.dot(gi, z[i]), nn = VZ.norm(h[i]) || 1e-9; return gi.map(function (a, k) { return (a - p * z[i][k]) / nn; }); });
+      var gw = VZ.matmul(VZ.transpose(X), gh); for (var a = 0; a < 5; a++) for (var k = 0; k < 2; k++) { M[a][k] = 0.8 * M[a][k] + gw[a][k]; W[a][k] -= 0.1 * M[a][k]; }
+    }
+    back(gu, f.u, f.hi, XI, m.I, m.mI); back(gv, f.v, f.ht, XT, m.T, m.mT); m.step++;
+  }
+
+  /* ---------------------------------------------------------------- figure 2: contrastive training */
+  (function () {
+    var m, f, pix = ITEMS.map(function (it) { return drawPix(it); });
+    function reset(st) { m = newModel(st.seed); f = forward(m); st.hist = [f.loss]; st.acc = 0; }
+    VZ.stage('#v-clip', {
+      height: function (w) { return w < 620 ? 710 : 440; },
+      animate: true,
+      state: { seed: 7, speed: 10, hist: [], acc: 0 },
+      controls: [
+        { type: 'slider', key: 'speed', label: 'Steps per second', min: 2, max: 40, step: 2, value: 10 },
+        { type: 'button', label: 'New random start', onClick: function (st, stage) { st.seed++; reset(st); stage.play(); } }
+      ],
+      init: reset,
+      tick: function (s, st) {
+        if (m.step >= 200) return;
+        st.acc += s.dt * st.speed; while (st.acc >= 1 && m.step < 200) { train(m); st.acc -= 1; f = forward(m); st.hist.push(f.loss); }
+      },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, R = narrow ? 104 : Math.min(140, s.w * 0.19), cx = narrow ? s.w / 2 : R + 44, cy = narrow ? 158 : 190;
+        VZ.text(ctx, 'Shared space (vectors of length 1)', 14, 18, { size: 13, weight: 600 });
+        VZ.circle(ctx, cx, cy, R, { stroke: C.grid, width: 2 });
+        f.u.forEach(function (u, i) { var v = f.v[i]; VZ.line(ctx, cx + u[0] * (R + 16), cy - u[1] * (R + 16), cx + v[0] * R, cy - v[1] * R, { color: C.amber, width: 1.5, alpha: 0.6 }); });
+        f.v.forEach(function (v) { VZ.circle(ctx, cx + v[0] * R, cy - v[1] * R, 5, { fill: C.amber }); });
+        f.u.forEach(function (u, i) { blit(ctx, pix[i], cx + u[0] * (R + 18) - 9, cy - u[1] * (R + 18) - 9, 18); });
+        var hit = f.S.filter(function (r, i) { return VZ.argmax(r) === i; }).length;
+        VZ.text(ctx, 'Step ' + m.step + (m.step >= 200 ? ' (finished)' : ''), cx, cy - 20, { size: 13, align: 'center', weight: 600 });
+        VZ.text(ctx, 'loss ' + VZ.fmt(f.loss, 2), cx, cy + 1, { size: 13, align: 'center', color: C.rose, weight: 600 });
+        VZ.text(ctx, hit + ' of 6 matched', cx, cy + 22, { size: 13, align: 'center', color: C.green, weight: 600 });
+        /* the similarity matrix */
+        var mx = narrow ? 14 : 2 * R + 100, my = narrow ? 318 : 18, mw = s.w - mx - 14, lab = 34, cw = (mw - lab) / 6, ch = narrow ? 45 : Math.min(48, (s.h - 130) / 6);
+        VZ.text(ctx, 'Similarity: images (rows) × captions', mx, my, { size: 13, weight: 600 });
+        ITEMS.forEach(function (it, j) { var x = mx + lab + (j + 0.5) * cw; VZ.text(ctx, it.color, x, my + 24, { size: 11, color: C.amber, align: 'center' }); VZ.text(ctx, it.shape, x, my + 38, { size: 11, color: C.amber, align: 'center' }); });
+        ITEMS.forEach(function (it, i) { blit(ctx, pix[i], mx + 2, my + 50 + i * ch + (ch - 24) / 2, 24); });
+        VZ.heatmap(ctx, f.S, { x: mx + lab, y: my + 50, w: mw - lab, h: ch * 6 }, { scale: 'div', min: -1, max: 1, values: false });
+        f.S.forEach(function (r, i) { r.forEach(function (v, j) { VZ.text(ctx, VZ.fmt(Math.abs(v) < (narrow ? 0.05 : 0.005) ? 0 : v, narrow ? 1 : 2), mx + lab + (j + 0.5) * cw, my + 50 + (i + 0.5) * ch, { size: 11.5, mono: true, align: 'center', color: VZ.on(VZ.div(v)) }); }); });
+        for (var i = 0; i < 6; i++) VZ.rrect(ctx, mx + lab + i * cw + 1, my + 50 + i * ch + 1, cw - 2, ch - 2, 5, { stroke: C.green, width: 1.5 });
+        /* loss curve */
+        var by = narrow ? my + 58 + ch * 6 : s.h - 62, bx = narrow ? 14 : mx, bw = s.w - bx - 14, bh = narrow ? s.h - by - 24 : 40;
+        if (!narrow) by = my + 50 + ch * 6 + 12;
+        var top = 3.5, P = { x: bx, y: by, w: bw, h: bh, ymin: 0, X: function (v) { return bx + v / 200 * bw; }, Y: function (v) { return by + bh - Math.min(v, top) / top * bh; } };
+        VZ.line(ctx, bx, by + bh, bx + bw, by + bh, { color: C.axis, width: 1 });
+        VZ.line(ctx, bx, P.Y(Math.log(6)), bx + bw, P.Y(Math.log(6)), { color: C.faint, width: 1, dash: [4, 4] });
+        VZ.curve(ctx, P, VZ.range(st.hist.length), st.hist, { color: C.rose, width: 2 });
+        VZ.text(ctx, 'loss over 200 steps (dashed: ln 6 = 1.79)', bx + bw, by + bh + 12, { size: 11, color: C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: zero-shot classification */
+  (function () {
+    var m = newModel(7); for (var i = 0; i < 600; i++) train(m);
+    var SETS = { full: ITEMS.map(function (it) { return [it.color, it.shape]; }), color: COLORS.map(function (c) { return [c]; }), shape: SHAPES.map(function (c) { return [c]; }) };
+    function sims(st, seed) {
+      var px = drawPix(ITEMS[st.pic], st.noise, seed), u = unit(VZ.matmul([encodeIn(px)], m.I)[0]);
+      return { px: px, s: SETS[st.set].map(function (ws) { return VZ.dot(u, unit(VZ.matmul([bag(ws)], m.T)[0])); }) };
+    }
+    function truth(st) { var it = ITEMS[st.pic]; return SETS[st.set].findIndex(function (ws) { return ws.every(function (w) { return w === it.color || w === it.shape; }); }); }
+    var cur, acc;
+    function phrase(ws) { return (SHAPES.indexOf(ws[ws.length - 1]) >= 0 ? 'a ' : '') + ws.join(' '); }
+    function compute(st) {
+      cur = sims(st, st.seed); var ok = 0, t = truth(st);
+      for (var k = 0; k < 100; k++) if (VZ.argmax(sims(st, 5000 + k).s) === t) ok++;
+      acc = ok;
+    }
+    VZ.stage('#v-zero', {
+      height: function (w) { return w < 620 ? 540 : 340; },
+      state: { pic: 0, set: 'full', noise: 0.1, seed: 7 },
+      controls: [
+        { type: 'select', key: 'pic', label: 'Picture', options: ITEMS.map(function (it, i) { return [i, it.color + ' ' + it.shape]; }) },
+        { type: 'seg', key: 'set', label: 'Labels', options: [['full', 'Color and shape'], ['color', 'Colors only'], ['shape', 'Shapes only']] },
+        { type: 'slider', key: 'noise', label: 'Pixel noise', min: 0, max: 1, step: 0.02, value: 0.1, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'button', label: 'New noise', onClick: function (st) { st.seed++; compute(st); } }
+      ],
+      init: compute, onChange: function (k, v, st) { compute(st); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? 170 : Math.min(220, s.w * 0.3), x0 = narrow ? (s.w - side) / 2 : 20, best = VZ.argmax(cur.s), t = truth(st);
+        VZ.text(ctx, 'Picture', narrow ? 14 : x0, 18, { size: 13, weight: 600 }); blit(ctx, cur.px, x0, 36, side);
+        var bx = narrow ? 14 : x0 + side + 40, by = narrow ? 36 + side + 30 : 18, n = cur.s.length;
+        VZ.text(ctx, 'Cosine similarity with each sentence', bx, by, { size: 13, weight: 600 });
+        var bh = narrow ? 200 : 220, rh = bh / 6, lw = 118, x1 = bx + lw, wv = s.w - 14 - x1 - 48, mid = x1 + wv / 2;
+        VZ.line(ctx, mid, by + 16, mid, by + 18 + n * rh, { color: C.axis, width: 1 });
+        SETS[st.set].forEach(function (ws, i) {
+          var y = by + 18 + i * rh, v = cur.s[i], w = Math.abs(v) * wv / 2;
+          VZ.text(ctx, '“' + phrase(ws) + '”', x1 - 8, y + rh / 2, { size: 12.5, align: 'right', color: i === best ? C.ink : C.dim, weight: i === best ? 700 : 500 });
+          VZ.rrect(ctx, v >= 0 ? mid : mid - w, y + rh * 0.18, Math.max(1.5, w), rh * 0.64, 3, { fill: i === best ? C.green : v >= 0 ? C.blue : C.rose });
+          VZ.text(ctx, VZ.fmt(v, 2), s.w - 14, y + rh / 2, { size: 12, mono: true, align: 'right', color: C.dim });
+        });
+        var fy = by + 18 + (narrow ? bh : 220) + 22;
+        VZ.wrap(ctx, 'Prediction: “' + phrase(SETS[st.set][best]) + '”' + (best === t ? ', correct.' : ', wrong.') + ' With 100 random noise patterns at this level: ' + acc + ' correct.', bx, fy - 6, s.w - bx - 14, { size: 12.5, weight: 600, color: best === t ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: token budget */
+  (function () {
+    VZ.stage('#v-budget', {
+      height: function (w) { return w < 620 ? 520 : 310; },
+      state: { res: 448, p: 14, merge: false, imgs: 1, text: 300 },
+      controls: [
+        { type: 'slider', key: 'res', label: 'Image side', min: 224, max: 1344, step: 112, value: 448, fmt: function (v) { return v + ' px'; } },
+        { type: 'seg', key: 'p', label: 'Patch size', options: [[14, '14 px'], [16, '16 px'], [28, '28 px']] },
+        { type: 'toggle', key: 'merge', label: 'Merge 2 × 2 patches' },
+        { type: 'slider', key: 'imgs', label: 'Images', min: 1, max: 8, step: 1, value: 1 },
+        { type: 'slider', key: 'text', label: 'Text tokens', min: 50, max: 3000, step: 50, value: 300 }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, eff = st.p * (st.merge ? 2 : 1), n = Math.ceil(st.res / eff), per = n * n, img = per * st.imgs, tot = img + st.text;
+        var side = narrow ? 170 : Math.min(230, s.w * 0.3), x0 = narrow ? (s.w - side) / 2 : 20, y0 = 40, shown = side * (0.35 + 0.65 * st.res / 1344);
+        VZ.text(ctx, 'One image: ' + st.res + ' px, ' + n + ' × ' + n + ' tokens', 14, 18, { size: 13, weight: 600 });
+        VZ.rrect(ctx, x0, y0, side, side, 4, { stroke: C.grid, dash: [4, 4] });
+        VZ.rrect(ctx, x0, y0, shown, shown, 2, { fill: VZ.alpha(C.blue, 0.22) });
+        var c = shown / n, every = Math.max(1, Math.ceil(3 / c));
+        for (var i = 0; i <= n; i += every) { VZ.line(ctx, x0 + i * c, y0, x0 + i * c, y0 + shown, { color: C.blue, width: 0.7, alpha: 0.8 }); VZ.line(ctx, x0, y0 + i * c, x0 + shown, y0 + i * c, { color: C.blue, width: 0.7, alpha: 0.8 }); }
+        if (every > 1) VZ.text(ctx, '1 grid line in ' + every + ' drawn', x0, y0 + side + 14, { size: 11, color: C.faint });
+        var bx = narrow ? 14 : x0 + side + 40, by = narrow ? y0 + side + 44 : 18, w = s.w - bx - 14;
+        VZ.text(ctx, 'The whole prompt: ' + tot.toLocaleString('en-US') + ' tokens', bx, by, { size: 13, weight: 600 });
+        var iw = w * img / tot; VZ.rrect(ctx, bx, by + 18, Math.max(2, iw - 1), 34, 4, { fill: C.blue }); VZ.rrect(ctx, bx + iw + 1, by + 18, Math.max(2, w - iw - 1), 34, 4, { fill: C.amber });
+        VZ.legend(ctx, [{ label: 'image ' + img.toLocaleString('en-US'), color: C.blue }, { label: 'text ' + st.text.toLocaleString('en-US'), color: C.amber }], bx, by + 70);
+        var lines = [
+          ['Image share of the prompt', Math.round(100 * img / tot) + '%', C.blue],
+          ['Attention pairs, whole prompt', (tot * tot).toLocaleString('en-US'), C.rose],
+          ['Compared with the text alone', VZ.fmt(tot * tot / (st.text * st.text), 1) + ' times', C.rose]];
+        lines.forEach(function (l, i) { var y = by + 108 + i * 30; VZ.text(ctx, l[0], bx, y, { size: 12.5, color: C.dim }); VZ.text(ctx, l[1], bx + w, y, { size: 13, weight: 700, color: l[2], align: 'right', mono: true }); VZ.line(ctx, bx, y + 15, bx + w, y + 15, { color: C.grid, width: 1 }); });
+        VZ.wrap(ctx, 'Tokens per image = ceil(' + st.res + ' / ' + eff + ')² = ' + per.toLocaleString('en-US'), bx, by + 200, w, { size: 12.5, mono: true, color: C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 5: diffusion on 2-D points */
+  (function () {
+    var DATA = [], NS = 40, K = 220, SD2 = 0.0036, path = [], AB = [];
+    for (var i = 0; i < 40; i++) { var a = 2 * Math.PI * i / 40; DATA.push({ x: 1.35 * Math.cos(a), y: 1.35 * Math.sin(a), c: 'ring' }); }
+    for (i = 0; i < 20; i++) { var t = -1 + 2 * i / 19; DATA.push({ x: t * 0.8, y: t * 0.8, c: 'cross' }); DATA.push({ x: t * 0.8, y: -t * 0.8, c: 'cross' }); }
+    for (i = 0; i <= NS; i++) { var u = 1 - i / NS; AB.push(VZ.clamp(Math.pow(Math.cos(u * Math.PI / 2 * 0.985), 2), 0.0005, 0.9995)); }
+    /* exact best guess of the clean point: average of the data points, weighted by how likely each is to have produced x at this noise level */
+    function clean(x, y, ab, which) {
+      var s = Math.sqrt(ab), v = 1 - ab + ab * SD2, m = Infinity, d = [], sw = 0, ax = 0, ay = 0, i, p;
+      for (i = 0; i < DATA.length; i++) { p = DATA[i]; if (which && p.c !== which) { d.push(Infinity); continue; } var e = ((x - s * p.x) * (x - s * p.x) + (y - s * p.y) * (y - s * p.y)) / (2 * v); d.push(e); if (e < m) m = e; }
+      for (i = 0; i < DATA.length; i++) { if (d[i] === Infinity) continue; var w = Math.exp(m - d[i]); p = DATA[i]; sw += w; ax += w * p.x; ay += w * p.y; }
+      var g = s * SD2 / v; ax /= sw; ay /= sw; return [ax + g * (x - s * ax), ay + g * (y - s * ay)];
+    }
+    function compute(st) {
+      var r = VZ.rng(st.seed), pts = VZ.range(K).map(function () { return [r.normal(), r.normal()]; }); path = [pts];
+      for (var k = 0; k < NS; k++) {
+        var ab = AB[k], nb = AB[k + 1];
+        pts = pts.map(function (q) {
+          var c0 = clean(q[0], q[1], ab, null), c1 = clean(q[0], q[1], ab, st.prompt), s1 = Math.sqrt(1 - ab), s = Math.sqrt(ab);
+          return [0, 1].map(function (j) { var e0 = (q[j] - s * c0[j]) / s1, e1 = (q[j] - s * c1[j]) / s1, e = e0 + st.g * (e1 - e0), x0 = VZ.clamp((q[j] - s1 * e) / s, -2.2, 2.2), ee = (q[j] - s * x0) / s1; return Math.sqrt(nb) * x0 + Math.sqrt(1 - nb) * ee; });
+        });
+        path.push(pts);
+      }
+    }
+    VZ.stage('#v-diff', {
+      height: function (w) { return w < 620 ? 490 : 420; },
+      animate: true,
+      state: { prompt: 'ring', g: 1, k: 0, seed: 3, hold: 0 },
+      controls: [
+        { type: 'seg', key: 'prompt', label: 'Prompt', options: [['ring', '“ring”'], ['cross', '“cross”']] },
+        { type: 'slider', key: 'g', label: 'Guidance', min: 0, max: 4, step: 0.5, value: 1, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'k', label: 'Step', min: 0, max: 40, step: 1, value: 0, fmt: function (v) { return String(Math.floor(v)); } },
+        { type: 'button', label: 'New noise', onClick: function (st, stage) { st.seed++; st.k = 0; compute(st); stage.play(); } }
+      ],
+      init: compute,
+      onChange: function (key, v, st, stage) { if (key === 'k') { stage.pause(); return; } compute(st); },
+      tick: function (s, st, stage) { if (st.k < NS) { st.k = Math.min(NS, st.k + s.dt * 8); st.hold = 0; } else { st.hold += s.dt; if (st.hold > 2.5) { st.k = 0; st.hold = 0; } }
+        /* move the step slider along without stage.set(), which would schedule a second frame from inside this one */
+        var ctl = stage.el.querySelectorAll('.vc-slider')[1]; if (ctl) { ctl.querySelector('input').value = st.k; ctl.querySelector('output').textContent = String(Math.floor(st.k)); } },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, side = narrow ? Math.min(s.w - 28, s.h - 170) : s.h - 24, x0 = narrow ? (s.w - side) / 2 : 14, y0 = 12, cx = x0 + side / 2, cy = y0 + side / 2, sc = side / 5;
+        var f = Math.min(NS, st.k), i = Math.floor(f), u = f - i, A = path[i], B = path[Math.min(NS, i + 1)];
+        ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, side, side); ctx.clip();
+        VZ.rrect(ctx, x0, y0, side, side, 8, { fill: C.panel, alpha: 0.5 });
+        DATA.forEach(function (p) { VZ.circle(ctx, cx + p.x * sc, cy - p.y * sc, 2, { fill: C.faint }); });
+        A.forEach(function (p, q) { VZ.circle(ctx, cx + VZ.lerp(p[0], B[q][0], u) * sc, cy - VZ.lerp(p[1], B[q][1], u) * sc, 3, { fill: C.green, alpha: 0.8 }); });
+        ctx.restore();
+        var tx = narrow ? 14 : x0 + side + 28, ty = narrow ? y0 + side + 24 : 34, w = s.w - tx - 14;
+        VZ.text(ctx, 'Step ' + i + ' of 40', tx, ty, { size: 15, weight: 700 });
+        VZ.text(ctx, 'Share of signal and noise', tx, ty + 28, { size: 12.5, color: C.dim });
+        var sig = AB[i]; VZ.rrect(ctx, tx, ty + 42, Math.max(1, w * sig), 16, 3, { fill: C.green }); VZ.rrect(ctx, tx + w * sig, ty + 42, w * (1 - sig), 16, 3, { fill: C.rose });
+        VZ.text(ctx, 'signal ' + Math.round(sig * 100) + '%', tx, ty + 73, { size: 12, color: C.green }); VZ.text(ctx, 'noise ' + Math.round((1 - sig) * 100) + '%', tx + w, ty + 73, { size: 12, color: C.rose, align: 'right' });
+        /* how many points ended nearer to the prompted shape */
+        var last = path[NS], near = last.filter(function (p) { var b = Infinity, c = ''; DATA.forEach(function (d) { var e = (p[0] - d.x) * (p[0] - d.x) + (p[1] - d.y) * (p[1] - d.y); if (e < b) { b = e; c = d.c; } }); return c === st.prompt; }).length;
+        VZ.wrap(ctx, near + ' of ' + K + ' points finish on the ' + st.prompt + '.', tx, ty + 94, w, { size: 13, weight: 600, color: C.amber });
+        if (!narrow) VZ.wrap(ctx, 'Gray dots: the training data, a ring and a cross. Green dots: samples.', tx, ty + 150, w, { size: 12.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'An image of 336 by 336 pixels is cut into patches of 14 by 14. How many tokens is that, and how many numbers does each flattened color patch hold?',
+      options: ['24 tokens of 196 numbers', '576 tokens of 588 numbers', '576 tokens of 14 numbers', '112,896 tokens of 3 numbers'],
+      answer: 1, why: '\\(336/14 = 24\\) per side, so \\(24^2 = 576\\) tokens. Each patch has \\(14 \\times 14 \\times 3 = 588\\) numbers. See “An image as a sequence”.' },
+    { q: 'In contrastive training with a batch of 8 pairs, where do the negative examples for one image come from?',
+      options: ['A hand-made list of wrong captions', 'Random noise images', 'A second pass over the data set', 'The 7 captions that belong to the other images in the batch'],
+      answer: 3, why: 'Each row of the similarity matrix is a choice among all captions in the batch, and the 7 off-diagonal ones are the negatives. See “One space for pictures and captions”.' },
+    { q: 'You trained CLIP yourself. A client wants 5 new product categories recognized by tomorrow and has no labeled photos. What do you do?',
+      options: ['Write a sentence for each category, encode the sentences, and pick the most similar one for each photo', 'Retrain both encoders with 5 classes', 'Add 5 class tokens to the ViT', 'Ask CLIP to write a caption and search it for keywords'],
+      answer: 0, why: 'The classes are defined by text, so changing them means editing sentences. CLIP does not generate captions. See “Classifying with sentences”.' },
+    { q: 'What does the projector in a vision-language model do?',
+      options: ['It draws the image that the model describes', 'It converts the image into words, which the language model then reads', 'It maps each image feature vector to the width of the language model’s embeddings, so that it can stand in the sequence', 'It selects the most important patch'],
+      answer: 2, why: 'No words are produced on the way. The language model receives vectors that behave like token embeddings. See “Connecting vision to a language model”.' },
+    { q: 'During training, what does the network in a diffusion model learn to predict from a noisy image, the noise level and a caption?',
+      options: ['The next patch in reading order', 'The noise that was mixed into the image', 'The similarity between image and caption', 'The codebook index of each pixel'],
+      answer: 1, why: 'The loss is the squared error between the true and the predicted noise. Generation uses that prediction again and again to remove noise. See “Generating images in outline”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

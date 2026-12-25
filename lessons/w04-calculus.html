@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 4 · Calculus for learning machines · Token by Token</title>
+<meta name="description" content="A derivative asks how much the output moves when you nudge the input. Slopes, partial derivatives, the gradient, the chain rule, and how to check a gradient with numbers.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w04">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Calculus for learning machines</h1>
+  <p class="lede">A model learns by asking one question about each of its numbers: if I nudge this a little, does my error go up or down, and by how much? That question is called a derivative. This week you learn to answer it, for one number, for many numbers, and for a long chain of calculations.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 3 you saw that a matrix moves vectors, and that the numbers inside the matrix decide how. A language model is a long series of such matrices, filled with random numbers at the start. Training means changing those numbers so that the model’s errors get smaller. To do that, you must know which way to change each one. Calculus is the tool for that, and you need only a small corner of it.</p>
+  <p>You do not need to remember any calculus from school. We build it from the idea of a slope. A reminder of one word: a <span class="term">function</span> in math is a rule that takes a number and gives back a number, like a Python function that always returns the same output for the same input. We write \(f(x) = x^2\) for the rule “multiply the input by itself”, so \(f(3) = 9\).</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain a derivative as the limit of rise over run, and estimate one with a calculator.</li>
+    <li>Find the derivative of a simple formula with five rules.</li>
+    <li>Compute partial derivatives and assemble them into a gradient vector.</li>
+    <li>Say why the gradient points in the direction of steepest increase.</li>
+    <li>Use the chain rule to find how a change travels through several steps.</li>
+    <li>Check a formula for a gradient against a numerical estimate, and choose a sensible step size.</li>
+  </ul>
+</section>
+
+<section id="slope">
+  <h2>From slope to derivative</h2>
+  <p>On a straight road the <span class="term">slope</span> is how much you go up for each step forward: rise divided by run. If you climb 6 meters while moving 3 meters forward, the slope is 2. A negative slope means going down, and a slope of 0 means level ground.</p>
+  <p>A curve has no single slope. The graph of \(f(x) = x^2\) is flat at the bottom and gets steeper as you move away. So we ask for the slope <em>at a point</em>. Start at \(x = 1\), where the height is 1. Take a step of size \(h\) to the right and see how much the height changes:</p>
+  <div class="math-block">\[ \text{slope} \approx \frac{\text{rise}}{\text{run}} = \frac{f(x + h) - f(x)}{h} \]</div>
+  <p>With \(h = 1\) you land at \(x = 2\), height 4, and the slope is \((4 - 1)/1 = 3\). That is the average slope over a long step, and it is too big, because the curve steepens along the way. Take a smaller step. With \(h = 0.1\) you get \((1.21 - 1)/0.1 = 2.1\). With \(h = 0.01\) you get \(2.01\). The numbers close in on 2.</p>
+
+  <figure class="viz" id="v-secant">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A line through two points becomes a tangent.</strong> The amber line passes through the two points on the curve. Make the step \(h\) smaller and watch the line settle onto the curve, while the slope on the right settles on one number. Try the three functions, and move the point. The last function has a corner at 0.</figcaption>
+  </figure>
+
+  <p>The number the slopes approach as \(h\) shrinks towards zero is called the <span class="term">derivative</span> of \(f\) at \(x\). The approaching itself is called a <span class="term">limit</span>. You cannot set \(h\) to zero, because \(0/0\) has no meaning. You can ask where the numbers are heading. The line that touches the curve with that slope is the <span class="term">tangent</span>.</p>
+  <p>For \(f(x) = x^2\) a few lines of algebra settle it for every \(x\) at once:</p>
+  <div class="math-block">\[ \frac{(x + h)^2 - x^2}{h} = \frac{x^2 + 2xh + h^2 - x^2}{h} = \frac{2xh + h^2}{h} = 2x + h \]</div>
+  <p>As \(h\) goes to zero, \(2x + h\) goes to \(2x\). At \(x = 1\) that is 2, as the numbers told us. So the derivative of \(x^2\) is \(2x\). It is written \(f'(x) = 2x\) (“f prime”), or \(\frac{df}{dx} = 2x\), which keeps the memory of rise over run.</p>
+  <p>Now choose \(|x|\) in the figure, put the point at 0 and switch the side. From the right the slope is 1, from the left it is −1. There is no single number, so there is no derivative at that corner. Models do use functions with a corner, and in practice they pick one of the two slopes and carry on.</p>
+  <div class="callout key"><span class="callout-title">The sentence to keep</span>
+    <p>The derivative is the exchange rate between a small change in the input and the change it causes in the output: \(\text{change in } f \approx f'(x) \times \text{change in } x\). If the derivative is 2, a nudge of 0.01 moves the output by about 0.02.</p>
+  </div>
+</section>
+
+<section id="rules">
+  <h2>The derivative is a function too, and there are rules for it</h2>
+  <p>At every \(x\) there is a slope, so the slopes form a new function. In the figure the upper board shows a function with its tangent, and the lower board shows the height of the slope at each point.</p>
+
+  <figure class="viz" id="v-deriv">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A function and its slope.</strong> Move the point along the upper curve. The lower curve records the slope of the tangent at each position. Where the upper curve goes up, the lower one is above zero. Where the upper one is level, at a top or a bottom, the lower one crosses zero.</figcaption>
+  </figure>
+
+  <p>You do not have to work out a limit every time. Formulas are built from a few pieces, and each way of combining pieces has a rule. These five and the chain rule below are all you need for this course:</p>
+  <table>
+    <thead><tr><th>Rule</th><th>Function</th><th>Derivative</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td>Constant</td><td>\(c\)</td><td>\(0\)</td><td>\(7 \to 0\)</td></tr>
+      <tr><td>Power</td><td>\(x^n\)</td><td>\(n\,x^{n-1}\)</td><td>\(x^3 \to 3x^2\)</td></tr>
+      <tr><td>Sum, and a constant factor</td><td>\(f + g\), and \(c\,f\)</td><td>\(f' + g'\), and \(c\,f'\)</td><td>\(5x^2 + x \to 10x + 1\)</td></tr>
+      <tr><td>Product</td><td>\(f\,g\)</td><td>\(f'\,g + f\,g'\)</td><td>\(x^2\,e^x \to 2x\,e^x + x^2\,e^x\)</td></tr>
+      <tr><td>Exponential</td><td>\(e^x\)</td><td>\(e^x\)</td><td>its slope equals its height</td></tr>
+    </tbody>
+  </table>
+  <p>Two comments. The number \(e \approx 2.718\) is chosen so that the last row is true: \(e^x\) is the function whose slope is everywhere equal to its own height. And the product rule has a picture. Think of \(f \times g\) as the area of a rectangle with sides \(f\) and \(g\). If \(f\) grows a little, you gain a thin strip of length \(g\). If \(g\) grows a little, you gain a strip of length \(f\). The two strips are the two terms. The tiny corner where they meet is so small that it vanishes in the limit.</p>
+</section>
+
+<section id="partial">
+  <h2>Many inputs: partial derivatives</h2>
+  <p>A model has millions of adjustable numbers, not one. The number that says how wrong the model is, called the <span class="term">loss</span>, depends on all of them. Start with two. Take this made-up loss, which is lowest when both numbers are zero:</p>
+  <div class="math-block">\[ L(x, y) = x^2 + 3y^2 \]</div>
+  <p>Stand at the point \((2, 1)\), where \(L = 4 + 3 = 7\). There are now two questions. If I nudge \(x\) and hold \(y\) still, how fast does \(L\) change? And the other way round? Each answer is a <span class="term">partial derivative</span>, written with a curly d: \(\frac{\partial L}{\partial x}\). You compute it with the same rules, treating the other variable as a constant:</p>
+  <div class="math-block">\[ \frac{\partial L}{\partial x} = 2x + 0 = 2x = 4 \qquad\quad \frac{\partial L}{\partial y} = 0 + 6y = 6y = 6 \]</div>
+  <p>The \(3y^2\) has derivative 0 in the first, because while \(x\) moves it does not change. At this point \(L\) is more sensitive to \(y\) than to \(x\).</p>
+</section>
+
+<section id="gradient">
+  <h2>The gradient points uphill</h2>
+  <p>Collect the partial derivatives in a vector and you have the <span class="term">gradient</span>, written with an upside-down triangle: \(\nabla L = (4, 6)\) at the point \((2, 1)\). It has one component per input, so for a model with a billion adjustable numbers it is a list of a billion numbers. As a vector it also has a direction, and that direction is special: <strong>the gradient points in the direction in which the function rises fastest.</strong></p>
+  <p>The figure is a map seen from above. Each thin line joins points with the same value of the function, like a height line on a hiking map. Such a line is called a <span class="term">contour</span>. Where contours are close together the ground is steep.</p>
+
+  <figure class="viz" id="v-gradient">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The gradient on a map.</strong> Drag the point, or use the sliders. The rose arrow is the gradient there (drawn shorter than its true length so that it fits). It always crosses the contour at a right angle. The violet arrow is a direction you choose: the panel shows how fast the function changes if you walk that way.</figcaption>
+  </figure>
+
+  <p>Turn the violet arrow slowly through a full circle and watch the rate. It is largest when it lies on the gradient, zero when it runs along the contour, and most negative when it points the opposite way. Week 3 explains why. For a small step \(s = (s_x, s_y)\), each component contributes its own exchange rate times its own nudge, and the contributions add up:</p>
+  <div class="math-block">\[ \text{change in } L \approx \frac{\partial L}{\partial x}\, s_x + \frac{\partial L}{\partial y}\, s_y = \nabla L \cdot s = \lVert \nabla L \rVert \, \lVert s \rVert \cos\theta \]</div>
+  <p>That is a dot product. For steps of a fixed length it is largest when the angle is 0° (straight along the gradient), zero at 90° (along the contour, where \(L\) does not change), and most negative at 180°. So if you want the loss to <em>fall</em> as fast as possible, step in the direction of <strong>minus</strong> the gradient. From \((2, 1)\), a step of one tenth of the gradient, backwards, leads to \((2, 1) - 0.1 \times (4, 6) = (1.6, 0.4)\), and the loss drops from 7 to \(2.56 + 0.48 = 3.04\). Repeating that is how every model in this course is trained. Week 6 is about doing it well.</p>
+</section>
+
+<section id="chain">
+  <h2>The chain rule: multiply the local slopes</h2>
+  <p>A model is a chain of steps. The output of one is the input of the next. How does a nudge at the start show up at the end? Take a small chain with three steps:</p>
+  <div class="math-block">\[ u = 2x - 1 \qquad v = u^2 \qquad y = 3 - 0.5\,v \]</div>
+  <p>Each step has its own <span class="term">local slope</span>, which says how it scales a small nudge that arrives at its input. The first doubles any nudge: slope 2. The second has slope \(2u\), the third −0.5. A nudge passes through all three, and each multiplies it. So the slopes multiply:</p>
+  <div class="math-block">\[ \frac{dy}{dx} = \frac{dy}{dv} \cdot \frac{dv}{du} \cdot \frac{du}{dx} \]</div>
+  <p>This is the <span class="term">chain rule</span>. If the first gear turns the second twice as fast, and the second turns the third four times as fast, then the first turns the third eight times as fast.</p>
+
+  <figure class="viz" id="v-chain">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A nudge travels down the chain.</strong> Press Next to nudge \(x\) and follow the change through each step. The bars show the size of the change at every stage: green means up, rose means down. At the end the real change in \(y\) is compared with the prediction, the product of the local slopes times the nudge. Change \(x\) and the size of the nudge and step through again.</figcaption>
+  </figure>
+
+  <p>At \(x = 1.5\) the local slopes are 2, 4 and −0.5, so the product is −4: raise \(x\) by a little, and \(y\) falls four times as much. With a nudge of 0.1 the real change is −0.42, close to the predicted −0.4. Make the nudge larger and the prediction gets worse, because the slope of the middle step changes along the way. Make it tiny and the two agree. A derivative is a promise about small changes only. Then set \(x = 0.5\). Now \(u = 0\), the middle slope is 0, and the whole product is 0. One zero in the chain blocks everything before it.</p>
+  <h3>A worked example you will need: the sigmoid</h3>
+  <p>The <span class="term">sigmoid</span> function squashes any number into the range from 0 to 1, and you will use it in week 7. Its formula is \(s(x) = \frac{1}{1 + e^{-x}}\). Break it into a chain: \(u = 1 + e^{-x}\), then \(s = u^{-1}\).</p>
+  <ul>
+    <li>Local slope of the first step: \(\frac{du}{dx} = -e^{-x}\). (This is the chain rule already: the slope of \(-x\) is −1, times the exponential itself.)</li>
+    <li>Local slope of the second, by the power rule: \(\frac{ds}{du} = -u^{-2}\).</li>
+    <li>Multiply: \(\frac{ds}{dx} = \frac{e^{-x}}{(1 + e^{-x})^2}\).</li>
+  </ul>
+  <p>Now split that fraction in two: \(\frac{1}{1 + e^{-x}} \times \frac{e^{-x}}{1 + e^{-x}}\). The first factor is \(s\). The second is \(1 - s\), because the two fractions add up to 1. So</p>
+  <div class="math-block">\[ s'(x) = s(x)\,\bigl(1 - s(x)\bigr) \]</div>
+  <p>Choose “Sigmoid” in the second figure of this page and look at the lower curve. The slope is never more than 0.25. If a chain contains ten sigmoids in a row, their local slopes multiply to at most \(0.25^{10}\), about one millionth. The nudge almost dies on the way. That is a real problem for deep networks, and you meet it again in week 11.</p>
+</section>
+
+<section id="numerical">
+  <h2>Numerical and analytic gradients</h2>
+  <p>You now have two ways to get a derivative. The <span class="term">analytic</span> way uses rules and gives a formula. The <span class="term">numerical</span> way nudges the input, runs the function again, and divides. The first is exact and fast, and you can make mistakes in it. The second is approximate and slow, and almost impossible to get wrong. So use the second to check the first. This is called <span class="term">gradient checking</span>.</p>
+<pre><code class="language-python">import numpy as np
+
+def L(p):
+    x, y = p
+    return x**2 + 3 * y**2
+
+def analytic(p):
+    x, y = p
+    return np.array([2 * x, 6 * y])
+
+def numerical(f, p, h=1e-5):
+    g = np.zeros_like(p)
+    for i in range(len(p)):
+        step = np.zeros_like(p)
+        step[i] = h                                    # nudge one input only
+        g[i] = (f(p + step) - f(p - step)) / (2 * h)
+    return g
+
+p = np.array([2.0, 1.0])
+print(analytic(p), numerical(L, p))      # both are [4. 6.] up to rounding</code></pre>
+  <p>The code steps to both sides and divides by \(2h\). This is a <span class="term">central difference</span>. The one-sided version from the start of this page is a <span class="term">forward difference</span>. The central one is much more accurate for the same \(h\), because the error from the bending of the curve is the same on both sides and cancels. For \(x^2\) it is even exact: \(\frac{(x+h)^2 - (x-h)^2}{2h} = \frac{4xh}{2h} = 2x\).</p>
+  <p>Should \(h\) be as small as possible? No. A computer stores a decimal with about 16 significant digits. If \(h\) is tiny, the two function values agree in nearly all their digits, and their difference consists mostly of rounding error, which you then divide by a tiny number. Around \(10^{-5}\) is a good choice for the central difference in ordinary (<code>float64</code>) numbers. The notebook lets you see the sweet spot.</p>
+  <p>Why not always use the numerical way? Count the work. It needs two runs of the function for every input. With a billion inputs that is two billion runs of the model for a single gradient. The chain rule, organized cleverly, gives all billion partial derivatives for about the cost of a few runs. That method is backpropagation, and you build it yourself in week 8.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The derivative is the height of the function.”</strong> It is the steepness. At the bottom of a valley the height may be anything, and the derivative is 0.</li>
+    <li><strong>“A derivative of 0 means we found the minimum.”</strong> It means level ground: the bottom of a valley, the top of a hill, or a flat place on the way. Try the saddle in the gradient figure, at its center.</li>
+    <li><strong>“The gradient points to the minimum.”</strong> It points uphill, by the steepest route <em>from here</em>. Even minus the gradient usually does not aim straight at the lowest point. On stretched contours it aims visibly to the side.</li>
+    <li><strong>“In the chain rule you add the slopes.”</strong> Along one chain you multiply. You add only when an input reaches the output by several separate paths, one product per path. That case matters in week 8.</li>
+    <li><strong>“A smaller step always gives a better numerical derivative.”</strong> Only until rounding error takes over. For the central difference that happens near \(10^{-5}\), for the forward difference near \(10^{-8}\). Below that the estimates get worse again.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Many ideas in the design of deep networks are about products of local slopes. If the typical factor is below 1, the signal fades across many layers. If it is above 1, it blows up. When you read about a new activation function, a normalization layer or a skip connection, ask what it does to that product. It is often the reason the thing works.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>You will rarely differentiate by hand at work, because libraries do it. You will meet training runs that go nowhere. A gradient check on a tiny input takes minutes and tells you whether a custom loss or layer is wrong, which is cheaper than finding out after a week on rented machines.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A derivative is what rise over run approaches as the step shrinks; it converts a small change in the input into the change in the output.</li>
+    <li>A partial derivative nudges one input and holds the others still.</li>
+    <li>The gradient collects all partial derivatives, points in the direction of steepest increase, and crosses contours at right angles.</li>
+    <li>To make a loss fall, step against the gradient.</li>
+    <li>Along a chain of functions the local slopes multiply, and one factor of zero blocks the signal.</li>
+    <li>A central difference with a step near \(10^{-5}\) is a reliable check on a gradient formula.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Use pencil and paper. If one goes wrong, the explanation tells you which section to reread.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function sg(v, d) { var t = VZ.fmt(v, d == null ? 2 : d); return (/^-0\.?0*$/.test(t) ? t.slice(1) : t).replace('-', '−'); }
+  function plus(v, d) { return (v >= 0 ? '+' : '') + sg(v, d); }
+
+  /* ---------------------------------------------------------------- figure 1: secant to tangent */
+  (function () {
+    var FN = {
+      sq: { f: function (x) { return x * x; }, d: function (x) { return 2 * x; } },
+      cu: { f: function (x) { return (x * x * x - 3 * x) / 2 + 2; }, d: function (x) { return (3 * x * x - 3) / 2; } },
+      abs: { f: Math.abs, d: function (x) { return x > 0 ? 1 : x < 0 ? -1 : NaN; } }
+    };
+    VZ.stage('#v-secant', {
+      height: function (w) { return w < 620 ? 540 : 400; },
+      state: { fn: 'sq', e: 0, x: 1, side: 1 },
+      controls: [
+        { type: 'slider', key: 'e', label: 'Step h', min: -3, max: 0.2, step: 0.02, value: 0, fmt: function (v) { var h = Math.pow(10, v); return h < 0.1 ? h.toFixed(4) : h.toFixed(2); } },
+        { type: 'slider', key: 'x', label: 'Point x', min: -2, max: 2, step: 0.1, value: 1, fmt: function (v) { return sg(v, 1); } },
+        { type: 'select', key: 'fn', label: 'Function', options: [['sq', 'x²'], ['cu', '(x³ − 3x) / 2 + 2'], ['abs', '|x|, with a corner']] },
+        { type: 'seg', key: 'side', label: 'Step to the', options: [[1, 'right'], [-1, 'left']] }
+      ],
+      draw: function (ctx, s, st) {
+        var F = FN[st.fn], x = Math.abs(st.x) < 1e-9 ? 0 : st.x, h = Math.pow(10, st.e) * st.side, y = F.f(x), y2 = F.f(x + h), m = (y2 - y) / h, d = F.d(x), narrow = s.w < 620;
+        var L = narrow ? { x: 0, y: 6, w: s.w - 4, h: 290 } : { x: 4, y: 8, w: s.w * 0.58, h: s.h - 16 }, P = VZ.plot(ctx, L, { xmin: -3, xmax: 3, ymin: -1, ymax: 7, xlabel: 'x', ylabel: 'f(x)' });
+        VZ.fn(ctx, P, F.f, { color: C.blue, width: 3, n: 240 });
+        VZ.curve(ctx, P, [-3, 3], [y + m * (-3 - x), y + m * (3 - x)], { color: C.amber, width: 2.2 });
+        ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+        VZ.line(ctx, P.X(x), P.Y(y), P.X(x + h), P.Y(y), { color: C.green, width: 2, dash: [5, 4] }); VZ.line(ctx, P.X(x + h), P.Y(y), P.X(x + h), P.Y(y2), { color: C.rose, width: 2, dash: [5, 4] });
+        VZ.circle(ctx, P.X(x + h), P.Y(y2), 5.5, { fill: C.bg, stroke: C.amber, width: 2.5 }); VZ.circle(ctx, P.X(x), P.Y(y), 6, { fill: C.amber });
+        ctx.restore();
+        var tx = narrow ? 14 : L.x + L.w + 22, ty = narrow ? 316 : 26, g = 22;
+        function row(l, v, c) { VZ.text(ctx, l, tx, ty, { size: 13, color: C.dim }); VZ.text(ctx, v, tx + 92, ty, { size: 13.5, mono: true, weight: 700, color: c }); ty += g; }
+        row('run', sg(h, 4), C.green); row('rise', sg(y2 - y, 4), C.rose); row('rise / run', sg(m, 4), C.amber); row('derivative', isNaN(d) ? 'none (corner)' : sg(d, 4), C.ink);
+        /* the slope as a function of the step size */
+        var R = narrow ? { x: 0, y: ty + 12, w: s.w - 4, h: s.h - ty - 14 } : { x: tx - 14, y: ty + 28, w: s.w - tx + 8, h: s.h - ty - 38 };
+        if (!narrow) VZ.text(ctx, 'rise / run for each step size', tx, ty + 12, { size: 12.5, weight: 600 });
+        var es = VZ.linspace(-3, 0.2, 60), ms = es.map(function (e) { var q = Math.pow(10, e) * st.side; return (F.f(x + q) - y) / q; }), lim = ms[0], span = Math.max(1, VZ.max(ms.map(function (v) { return Math.abs(v - lim); })) * 1.15);
+        var Q = VZ.plot(ctx, R, { xmin: -3, xmax: 0.2, ymin: lim - span, ymax: lim + span, xlabel: narrow ? 'step h (rise / run on the vertical axis)' : 'step h', xticks: [-3, -2, -1, 0], xfmt: function (v) { return String(+Math.pow(10, v).toPrecision(2)); }, zero: false });
+        if (!isNaN(d)) VZ.line(ctx, Q.x, Q.Y(d), Q.x + Q.w, Q.Y(d), { color: C.ink, width: 1.2, dash: [4, 4], alpha: 0.7 });
+        VZ.curve(ctx, Q, es, ms, { color: C.amber, width: 2 }); VZ.circle(ctx, Q.X(VZ.clamp(st.e, -3, 0.2)), Q.Y(m), 5.5, { fill: C.amber });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: a function and its derivative */
+  (function () {
+    var sig = VZ.sigmoid;
+    var FN = {
+      sq: { f: function (x) { return x * x / 2; }, d: function (x) { return x; }, y: [-1, 8], dy: [-4, 4], fs: 'f(x) = x² / 2', ds: 'slope: x' },
+      cu: { f: function (x) { return x * x * x / 6 - x; }, d: function (x) { return x * x / 2 - 1; }, y: [-5, 5], dy: [-2, 7], fs: 'f(x) = x³ / 6 − x', ds: 'slope: x² / 2 − 1' },
+      exp: { f: Math.exp, d: Math.exp, y: [-1, 12], dy: [-1, 12], fs: 'f(x) = eˣ', ds: 'slope: eˣ, the same curve' },
+      sig: { f: sig, d: function (x) { return sig(x) * (1 - sig(x)); }, y: [-0.2, 1.2], dy: [-0.05, 0.3], fs: 'sigmoid s(x)', ds: 'slope: s(x) (1 − s(x))' }
+    };
+    VZ.stage('#v-deriv', {
+      height: function (w) { return w < 620 ? 440 : 440; },
+      state: { fn: 'cu', x: -2.5 },
+      controls: [
+        { type: 'slider', key: 'x', label: 'Point x', min: -4, max: 4, step: 0.05, value: -2.5, fmt: function (v) { return sg(v, 2); } },
+        { type: 'select', key: 'fn', label: 'Function', options: [['cu', 'Cubic'], ['sq', 'Parabola'], ['exp', 'Exponential'], ['sig', 'Sigmoid']] }
+      ],
+      draw: function (ctx, s, st) {
+        var F = FN[st.fn], x = st.x, y = F.f(x), d = F.d(x), hh = (s.h - 12) / 2;
+        var P = VZ.plot(ctx, { x: 2, y: 24, w: s.w - 6, h: hh - 22 }, { xmin: -4, xmax: 4, ymin: F.y[0], ymax: F.y[1] }), Q = VZ.plot(ctx, { x: 2, y: hh + 30, w: s.w - 6, h: hh - 22 }, { xmin: -4, xmax: 4, ymin: F.dy[0], ymax: F.dy[1] });
+        VZ.text(ctx, F.fs, P.x, 18, { size: 13, weight: 700, color: C.blue }); VZ.text(ctx, F.ds, Q.x, hh + 24, { size: 13, weight: 700, color: C.rose });
+        VZ.line(ctx, P.X(x), P.y, P.X(x), Q.y + Q.h, { color: C.faint, width: 1, dash: [3, 4] });
+        VZ.fn(ctx, P, F.f, { color: C.blue, width: 3 }); VZ.curve(ctx, P, [x - 1.6, x + 1.6], [y - 1.6 * d, y + 1.6 * d], { color: C.amber, width: 2.5 });
+        VZ.fn(ctx, Q, F.d, { color: C.rose, width: 2, alpha: 0.35 });
+        var xs = VZ.linspace(-4, x, 120); VZ.curve(ctx, Q, xs, xs.map(F.d), { color: C.rose, width: 3 });
+        function dot(R, v, c) { if (v >= R.ymin && v <= R.ymax) VZ.circle(ctx, R.X(x), R.Y(v), 6, { fill: c, stroke: C.bg }); }
+        dot(P, y, C.amber); dot(Q, d, C.rose);
+        VZ.text(ctx, 'height ' + sg(y, 3), s.w - 16, 18, { size: 12.5, mono: true, color: C.blue, align: 'right' });
+        VZ.text(ctx, 'slope ' + sg(d, 3), s.w - 16, hh + 24, { size: 12.5, mono: true, color: C.rose, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: gradient on a contour map */
+  (function () {
+    function ex(x, y, a, b) { return Math.exp(-((x - a) * (x - a) + (y - b) * (y - b))); }
+    var FN = {
+      bowl: { f: function (x, y) { return x * x + 3 * y * y; }, g: function (x, y) { return [2 * x, 6 * y]; }, lev: [0.5, 2, 4.5, 8, 12.5, 18, 24.5, 32, 40.5], k: 0.16 },
+      saddle: { f: function (x, y) { return x * x - y * y; }, g: function (x, y) { return [2 * x, -2 * y]; }, lev: [-7, -5, -3.5, -2, -1, -0.3, 0.3, 1, 2, 3.5, 5, 7, 10], k: 0.25 },
+      hills: { f: function (x, y) { return 4 * ex(x, y, 1.2, 0.8) - 4 * ex(x, y, -1.2, -0.6); }, g: function (x, y) { var p = 4 * ex(x, y, 1.2, 0.8), q = 4 * ex(x, y, -1.2, -0.6); return [-2 * (x - 1.2) * p + 2 * (x + 1.2) * q, -2 * (y - 0.8) * p + 2 * (y + 0.6) * q]; }, lev: [-3.6, -3, -2.3, -1.6, -1, -0.5, -0.15, 0.15, 0.5, 1, 1.6, 2.3, 3, 3.6], k: 0.4 }
+    };
+    /* contour lines by walking a fine grid of triangles; computed once per function, in data units */
+    var HX = 6.5, HY = 2.6, cache = {};
+    function contours(name) {
+      if (cache[name]) return cache[name];
+      var F = FN[name], nx = 143, ny = 58, dx = 2 * HX / nx, dy = 2 * HY / ny, V = [], out = F.lev.map(function () { return []; });
+      for (var i = 0; i <= nx; i++) { V.push([]); for (var j = 0; j <= ny; j++) V[i].push(F.f(-HX + i * dx, -HY + j * dy)); }
+      function tri(a, b, c, L, seg) { var pts = []; [[a, b], [b, c], [c, a]].forEach(function (e) { var p = e[0], q = e[1]; if ((p[2] < L) !== (q[2] < L)) { var t = (L - p[2]) / (q[2] - p[2]); pts.push(p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])); } }); if (pts.length === 4) seg.push(pts); }
+      for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) {
+        var x = -HX + i * dx, y = -HY + j * dy, A = [x, y, V[i][j]], B = [x + dx, y, V[i + 1][j]], D = [x, y + dy, V[i][j + 1]], E = [x + dx, y + dy, V[i + 1][j + 1]], lo = Math.min(A[2], B[2], D[2], E[2]), hi = Math.max(A[2], B[2], D[2], E[2]);
+        F.lev.forEach(function (L, q) { if (L >= lo && L <= hi) { tri(A, B, D, L, out[q]); tri(B, E, D, L, out[q]); } });
+      }
+      return (cache[name] = out);
+    }
+    var P = null, grab = false;
+    VZ.stage('#v-gradient', {
+      height: function (w) { return w < 690 ? 510 : 380; }, drag: true,
+      state: { fn: 'bowl', x: 2, y: 1, ang: 10 },
+      controls: [
+        { type: 'select', key: 'fn', label: 'Function', options: [['bowl', 'Bowl: x² + 3y²'], ['saddle', 'Saddle: x² − y²'], ['hills', 'A hill and a hollow']] },
+        { type: 'slider', key: 'x', label: 'x', min: -2.5, max: 2.5, step: 0.05, value: 2, fmt: function (v) { return sg(v, 2); } },
+        { type: 'slider', key: 'y', label: 'y', min: -2.2, max: 2.2, step: 0.05, value: 1, fmt: function (v) { return sg(v, 2); } },
+        { type: 'slider', key: 'ang', label: 'Your direction', min: 0, max: 360, step: 1, value: 10, fmt: function (v) { return Math.round(v) + '°'; } },
+        { type: 'button', label: 'Turn to steepest', onClick: function (st) { var g = FN[st.fn].g(st.x, st.y); if (VZ.norm(g) > 1e-9) st.ang = (Math.atan2(g[1], g[0]) * 180 / Math.PI + 360) % 360; } }
+      ],
+      onPointer: function (type, p, s, st, stage) {
+        if (!P) return; var x = (p.x - P.cx) / P.u, y = (P.cy - p.y) / P.u;
+        if (type === 'down' && VZ.inRect(p, P.box)) grab = true; if (type === 'up' || type === 'leave') grab = false;
+        stage.cursor(grab ? 'grabbing' : VZ.inRect(p, P.box) ? 'grab' : '');
+        if (grab) { st.x = VZ.clamp(Math.round(x * 20) / 20, -2.5, 2.5); st.y = VZ.clamp(Math.round(y * 20) / 20, -2.2, 2.2); }
+      },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 690, box = narrow ? { x: 0, y: 0, w: s.w, h: 290 } : { x: 0, y: 0, w: s.w - 270, h: s.h }, u = Math.min(box.w / 5.4, box.h / 5), cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+        P = { u: u, cx: cx, cy: cy, box: box }; var F = FN[st.fn], X = function (v) { return cx + v * u; }, Y = function (v) { return cy - v * u; };
+        ctx.save(); ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
+        VZ.line(ctx, X(0), box.y, X(0), box.y + box.h, { color: C.axis, width: 1 }); VZ.line(ctx, box.x, Y(0), box.x + box.w, Y(0), { color: C.axis, width: 1 });
+        var cs = contours(st.fn), lo = F.lev[0], hi = F.lev[F.lev.length - 1];
+        cs.forEach(function (seg, i) {
+          ctx.beginPath(); seg.forEach(function (q) { ctx.moveTo(X(q[0]), Y(q[1])); ctx.lineTo(X(q[2]), Y(q[3])); });
+          ctx.strokeStyle = VZ.mix('#2B4C8C', C.amber, (F.lev[i] - lo) / (hi - lo)); ctx.lineWidth = 1.4; ctx.stroke();
+        });
+        var g = F.g(st.x, st.y), n = VZ.norm(g), a = st.ang * Math.PI / 180, dir = [Math.cos(a), Math.sin(a)], rate = VZ.dot(g, dir), px = X(st.x), py = Y(st.y);
+        if (n > 1e-6) {
+          VZ.line(ctx, px + g[1] / n * 60, py + g[0] / n * 60, px - g[1] / n * 60, py - g[0] / n * 60, { color: C.white, width: 1.2, dash: [4, 4], alpha: 0.7 });
+          var len = Math.min(n * F.k, 1.7) * u; VZ.arrow(ctx, px, py, px + g[0] / n * len, py - g[1] / n * len, { color: C.rose, width: 3.5, head: 12 });
+        }
+        VZ.arrow(ctx, px, py, px + dir[0] * u * 0.9, py - dir[1] * u * 0.9, { color: C.violet, width: 2.5, head: 10 });
+        VZ.circle(ctx, px, py, 7, { fill: C.blue, stroke: C.bg, width: 2 });
+        VZ.text(ctx, 'x', box.x + box.w - 10, Y(0) - 10, { size: 12, color: C.dim, align: 'right' }); VZ.text(ctx, 'y', X(0) + 8, box.y + 12, { size: 12, color: C.dim });
+        ctx.restore();
+        if (!narrow) VZ.line(ctx, box.w, 0, box.w, s.h, { color: C.grid, width: 1 });
+        var tx = narrow ? 14 : box.w + 18, ty = narrow ? 312 : 34, gp = narrow ? 23 : 28, w = s.w - tx - 14;
+        function row(l, v, c) { VZ.text(ctx, l, tx, ty, { size: 13, color: C.dim }); VZ.text(ctx, v, tx + 118, ty, { size: 13.5, mono: true, weight: 700, color: c || C.ink }); ty += gp; }
+        row('point', '(' + sg(st.x) + ', ' + sg(st.y) + ')', C.blue); row('value', sg(F.f(st.x, st.y)));
+        row('gradient', '(' + sg(g[0]) + ', ' + sg(g[1]) + ')', C.rose); row('its length', sg(n), C.rose);
+        row('rate, your way', plus(rate), C.violet);
+        VZ.rrect(ctx, tx, ty - 4, w, 12, 6, { fill: C.panel }); var mid = tx + w / 2, e = n > 1e-6 ? rate / n * w / 2 : 0;
+        VZ.rrect(ctx, Math.min(mid, mid + e), ty - 4, Math.max(1, Math.abs(e)), 12, 3, { fill: C.violet }); VZ.line(ctx, mid, ty - 8, mid, ty + 12, { color: C.ink, width: 1.5 });
+        VZ.text(ctx, 'steepest down', tx, ty + 22, { size: 11, color: C.dim }); VZ.text(ctx, 'steepest up', tx + w, ty + 22, { size: 11, color: C.dim, align: 'right' });
+        ty += 46;
+        var c = n > 1e-6 ? rate / n : null, msg = c == null ? 'Level ground: the gradient is zero.' : c > 0.995 ? 'You are walking along the gradient.' : c < -0.995 ? 'Straight against the gradient.' : Math.abs(c) < 0.03 ? 'Along the contour: almost no change.' : c > 0 ? 'Uphill, though not the steepest way.' : 'Downhill, though not the steepest way.';
+        VZ.text(ctx, msg, tx, ty, { size: 12.5, weight: 600, color: C.violet });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: the chain rule */
+  (function () {
+    function run(x) { var u = 2 * x - 1, v = u * u; return [x, u, v, 3 - 0.5 * v]; }
+    var NM = ['x', 'u', 'v', 'y'], OP = ['× 2, then − 1', 'square it', '3 − half of it'], caps = [];
+    function facts(st) { var a = run(st.x), b = run(st.x + st.h), sl = [2, 2 * a[1], -0.5]; return { a: a, b: b, d: a.map(function (v, i) { return b[i] - v; }), sl: sl, prod: sl[0] * sl[1] * sl[2] }; }
+    function captions(st) {
+      var f = facts(st), big = st.h >= 0.1 ? 3 : 4;
+      return ['The chain with x = ' + sg(st.x) + '. Each box turns the number on its left into the number on its right.',
+        'Nudge x by ' + sg(st.h, big) + '. Nothing else has moved yet.',
+        'The first step doubles every change: local slope 2. So u moves by ' + plus(f.d[1], big) + '.',
+        'Squaring has local slope 2u = ' + sg(f.sl[1]) + ' here. So v moves by about ' + sg(f.sl[1]) + ' × ' + sg(f.d[1], big) + ' = ' + sg(f.sl[1] * f.d[1], big) + ' (really ' + plus(f.d[2], big) + ').',
+        'The last step has local slope −0.5: it halves the change and turns it around. y moves by ' + plus(f.d[3], big) + '.',
+        'Multiply the local slopes: 2 × ' + sg(f.sl[1]) + ' × (−0.5) = ' + sg(f.prod) + '. That is dy/dx. Times the nudge it predicts ' + plus(f.prod * st.h, big) + ', and the real change is ' + plus(f.d[3], big) + '.'];
+    }
+    var init = { x: 1.5, h: 0.1 }; captions(init).forEach(function (t, i) { caps[i] = t; });
+    VZ.stage('#v-chain', {
+      height: function (w) { return w < 690 ? 560 : 320; },
+      state: { step: 0, x: 1.5, h: 0.1 },
+      controls: [
+        { type: 'steps', key: 'step', captions: caps },
+        { type: 'slider', key: 'x', label: 'x', min: -1, max: 2, step: 0.05, value: 1.5, fmt: function (v) { return sg(v, 2); } },
+        { type: 'slider', key: 'h', label: 'Nudge', min: 0.01, max: 0.5, step: 0.01, value: 0.1, fmt: function (v) { return sg(v, 2); } }
+      ],
+      onChange: function (key, v, st) { captions(st).forEach(function (t, i) { caps[i] = t; }); },
+      draw: function (ctx, s, st) {
+        var f = facts(st), narrow = s.w < 690, k = VZ.prog(s.stepT, 0.6), mx = Math.max(0.02, VZ.max(f.d.map(Math.abs)));
+        var bw = narrow ? 118 : Math.min(120, s.w * 0.15), bh = narrow ? 58 : 96, gap = narrow ? 58 : (s.w - 28 - 4 * bw) / 3, x0 = 14, y0 = narrow ? 10 : 40;
+        var pos = VZ.range(4).map(function (i) { return narrow ? { x: x0, y: y0 + i * (bh + gap) } : { x: x0 + i * (bw + gap), y: y0 }; });
+        for (var i = 0; i < 3; i++) {
+          var p = pos[i], q = pos[i + 1], hot = st.step === i + 2, seen = st.step >= i + 2;
+          if (narrow) {
+            VZ.arrow(ctx, p.x + 30, p.y + bh + 4, q.x + 30, q.y - 4, { color: hot ? C.amber : C.axis, width: 2.5 });
+            if (hot && k < 1) VZ.circle(ctx, p.x + 30, VZ.lerp(p.y + bh + 6, q.y - 10, k), 5, { fill: C.amber });
+            VZ.text(ctx, OP[i], p.x + 46, p.y + bh + gap / 2 - 9, { size: 12.5, color: C.dim }); if (seen) VZ.text(ctx, 'local slope ' + sg(f.sl[i]), p.x + 46, p.y + bh + gap / 2 + 9, { size: 13, weight: 700, color: C.amber, alpha: hot ? k : 1 });
+          } else {
+            var yy = p.y + bh / 2; VZ.arrow(ctx, p.x + bw + 5, yy, q.x - 5, yy, { color: hot ? C.amber : C.axis, width: 2.5 });
+            if (hot && k < 1) VZ.circle(ctx, VZ.lerp(p.x + bw + 6, q.x - 12, k), yy, 5, { fill: C.amber });
+            VZ.text(ctx, OP[i], p.x + bw + gap / 2, yy - 18, { size: 12.5, color: C.dim, align: 'center' });
+            if (seen) { VZ.text(ctx, 'local slope', p.x + bw + gap / 2, yy + 18, { size: 11.5, color: C.amber, align: 'center', alpha: hot ? k : 1 }); VZ.text(ctx, sg(f.sl[i]), p.x + bw + gap / 2, yy + 35, { size: 15, mono: true, weight: 700, color: C.amber, align: 'center', alpha: hot ? k : 1 }); }
+          }
+        }
+        pos.forEach(function (p, i) {
+          var moved = st.step >= i + 1, now = st.step === i + 1, a = now ? VZ.clamp(k * 2 - (i ? 1 : 0), 0, 1) : 1, d = f.d[i], col = d >= 0 ? C.green : C.rose;
+          VZ.rrect(ctx, p.x, p.y, bw, bh, 10, { fill: C.panel, stroke: now ? C.amber : C.axis, width: now ? 2 : 1.2 });
+          VZ.text(ctx, NM[i], p.x + 12, p.y + 17, { size: 15, weight: 700, mono: true, color: i === 3 ? C.green : C.blue });
+          VZ.text(ctx, sg(f.a[i], 3), narrow ? p.x + bw - 12 : p.x + bw / 2, narrow ? p.y + 17 : p.y + 44, { size: narrow ? 15 : 18, weight: 700, mono: true, align: narrow ? 'right' : 'center' });
+          if (!moved) return;
+          VZ.text(ctx, plus(d, 3), narrow ? p.x + bw - 12 : p.x + bw / 2, narrow ? p.y + 41 : p.y + 74, { size: 13.5, weight: 700, mono: true, color: col, align: narrow ? 'right' : 'center', alpha: a });
+          /* bars: the size of the change at each stage, all on one scale */
+          if (narrow) { var rx = p.x + bw + 14, rw = s.w - rx - 14; VZ.rrect(ctx, rx, p.y + 32, rw, 14, 4, { fill: C.panel }); VZ.rrect(ctx, rx, p.y + 32, Math.max(2, Math.abs(d) / mx * rw * a), 14, 4, { fill: col }); VZ.text(ctx, 'size of the change', rx, p.y + 18, { size: 11, color: C.faint }); }
+          else { var by = p.y + bh + 30, bm = 78, hgt = Math.max(2, Math.abs(d) / mx * bm * a); VZ.rrect(ctx, p.x + bw / 2 - 18, by, 36, hgt, 4, { fill: col }); }
+        });
+        if (!narrow && st.step) VZ.text(ctx, 'size of the change', x0, y0 + bh + 16, { size: 11.5, color: C.faint });
+        if (st.step === 5) {
+          var t1 = 'predicted ' + plus(f.prod * st.h, 3), t2 = 'real ' + plus(f.d[3], 3), t0 = 'dy/dx = 2 × ' + sg(f.sl[1]) + ' × (−0.5) = ' + sg(f.prod);
+          var fy = narrow ? s.h - 62 : s.h - 42;
+          VZ.text(ctx, t0, 14, fy, { size: 14, weight: 700, color: C.amber, alpha: k });
+          VZ.text(ctx, t1 + '    ' + t2, 14, fy + 24, { size: 13.5, mono: true, weight: 700, color: C.ink, alpha: k });
+        }
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'For some function you find \\(f(2) = 5\\) and \\(f(2.01) = 5.03\\). What is your best estimate of \\(f\'(2)\\)?',
+      options: ['\\(0.03\\)', '\\(5.03\\)', '\\(2.5\\)', '\\(3\\)'],
+      answer: 3, why: 'Rise over run: \\((5.03 - 5) / 0.01 = 3\\). The rise alone, 0.03, still has to be divided by the size of the step. See “From slope to derivative”.' },
+    { q: 'What is the derivative of \\(4x^3 - 2x + 9\\)?',
+      options: ['\\(12x^2 - 2x\\)', '\\(12x^2 - 2\\)', '\\(12x^2 + 7\\)', '\\(4x^2 - 2\\)'],
+      answer: 1, why: 'Term by term: \\(4 \\times 3x^2 = 12x^2\\), then \\(-2\\), and the constant 9 contributes 0. See the table of rules.' },
+    { q: 'The gradient of a loss at the current point is \\((-3, 0.5)\\). You want the loss to fall. Which small change is best?',
+      options: ['Raise the first number clearly and lower the second a little', 'Lower the first number clearly and raise the second a little', 'Change only the second number, because its gradient is positive', 'Raise both by the same amount'],
+      answer: 0, why: 'Step against the gradient: minus \\((-3, 0.5)\\) is \\((3, -0.5)\\). The first component is larger in size, so that number should move more. See “The gradient points uphill”.' },
+    { q: 'A chain has three steps with local slopes 3, 0.5 and −2 at the current point. The input rises by 0.01. By about how much does the output change?',
+      options: ['\\(+0.015\\)', '\\(-0.02\\)', '\\(-0.03\\)', '\\(+0.03\\)'],
+      answer: 2, why: 'Multiply the local slopes: \\(3 \\times 0.5 \\times (-2) = -3\\). Times the nudge: \\(-3 \\times 0.01 = -0.03\\). Adding the slopes gives 1.5, which is the mistake behind the first option. See “The chain rule”.' },
+    { q: 'You check a gradient formula with a forward difference. At \\(h = 10^{-4}\\) it agrees to about four digits. At \\(h = 10^{-15}\\) it disagrees badly. What does that tell you?',
+      options: ['The formula is wrong', 'The function has no derivative there', 'A smaller step should be tried', 'The step is so small that rounding error dominates; the formula is probably fine'],
+      answer: 3, why: 'With a tiny step the two function values are equal in almost all of their stored digits, so their difference is mostly rounding error. The agreement at a moderate step is the evidence that counts. See “Numerical and analytic gradients”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

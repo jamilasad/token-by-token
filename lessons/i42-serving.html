@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Industry week 42 · Serving and infrastructure · Token by Token</title>
+<meta name="description" content="Run a language model for many users: serving engines, batching, streaming, autoscaling, rate limits, retries, circuit breakers, caches and service-level objectives.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="i42">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Serving and infrastructure</h1>
+  <p class="lede">A model that answers one person quickly can collapse in front of a thousand. This week you learn what sits between the users and the model: queues, batches, streams, limits, retries and caches, and the arithmetic that keeps them stable.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>In week 34 you made generation fast for one machine. Last week you designed a product and estimated how many requests would be in progress at once. This week connects the two. Whether you run the model yourself or call a hosted one, somebody has to share a limited number of expensive processors among many impatient people, and the way it is done decides whether the product feels quick, slow or broken.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Explain what a serving engine does, and compute how many requests fit in its memory.</li>
+    <li>Choose a batch size from a latency target, and say what the choice costs in throughput.</li>
+    <li>Stream tokens to a client with a bounded buffer, and stop the work when the client leaves.</li>
+    <li>Pick a signal for autoscaling and predict what a cold start does to waiting times.</li>
+    <li>Build a rate limiter, a safe retry policy, a circuit breaker and a cache.</li>
+    <li>State a service-level objective and design a load test that can disprove it.</li>
+  </ul>
+</section>
+
+<section id="engine">
+  <h2>What a serving engine does</h2>
+  <p>Recall the two phases of a request. <span class="term">Prefill</span> reads the whole prompt in one parallel pass and ends with the first token. <span class="term">Decode</span> then produces one token per step. Prefill is limited mostly by how fast the processor can calculate, and decode mostly by how fast it can read memory. Along the way the model keeps the keys and values of every token so far in the <span class="term">KV cache</span>.</p>
+  <p>A <span class="term">serving engine</span> is the program that owns the processor and runs this for many requests at once. Whatever its name, it has three jobs:</p>
+  <ul>
+    <li><strong>Continuous batching.</strong> After every decode step it removes finished requests from the batch and admits waiting ones, so that no slot sits idle until the slowest request is done.</li>
+    <li><strong>Cache memory management.</strong> It hands out KV-cache memory in small blocks and takes them back when a request ends. When memory runs out it must make requests wait, or pause one and rebuild its cache later.</li>
+    <li><strong>Scheduling.</strong> It decides whether the next step reads a new prompt or continues the running answers. A very long prompt can freeze everybody else’s stream, so many engines split prefill into chunks and mix them in between decode steps.</li>
+  </ul>
+  <p>Memory often sets the limit. Take a model with 32 layers, 8 key-value heads of 128 numbers each and 2 bytes per number. Each token stores a key and a value in every layer:</p>
+  <div class="math-block">\[ 32 \times 2 \times 8 \times 128 \times 2 \text{ bytes} = 131{,}072 \text{ bytes} = 128 \text{ KiB per token} \]</div>
+  <p>A request that reaches 2,048 tokens, prompt and answer together, holds 256 MiB. If 16 GiB is left after loading the weights, then \(16{,}384 / 256 = 64\) such requests fit at once. The 65th waits, however fast the processor is. Double the length and the number halves. This is why long conversations are expensive to host even when they are quiet.</p>
+</section>
+
+<section id="throughput">
+  <h2>Throughput against latency</h2>
+  <p><span class="term">Throughput</span> is the work done per second for everyone, in tokens per second or requests per second. <span class="term">Latency</span> is the time one user waits. Batching trades one for the other. A useful model of one decode step is a fixed part plus a part that grows with the batch size \(B\):</p>
+  <div class="math-block">\[ t_{\text{step}}(B) = a + bB, \qquad \text{throughput} = \frac{B}{a + bB} \]</div>
+  <p>The fixed part \(a\) is mainly reading the weights from memory, which is needed once per step however many requests share it. The part \(b\) is each request’s own work. Say \(a = 12\) ms and \(b = 0.35\) ms. Alone, a request gets a token every 12.35 ms, and the machine makes 81 tokens per second. In a batch of 32 a step takes 23.2 ms: each user’s stream is about half as fast, and the machine makes 1,379 tokens per second, 17 times as many.</p>
+
+  <figure class="viz" id="v-batch">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Batch size, throughput and time per token.</strong> Both curves come from the step-time formula above, with your values for \(a\) and \(b\). The green region holds the batch sizes that keep the time per token under your target. The model is a simplification: it leaves out prefill, and real step times bend upward when memory runs short. Find the point where a bigger batch stops being worth it.</figcaption>
+  </figure>
+
+  <p>Throughput levels off at \(1/b\), and no batch size gets past it. The time per token never levels off. So the sensible batch is the largest one that still meets the latency target, and beyond the knee of the curve you are slowing everyone down for a few percent. Now set \(a\) near zero. The advantage of batching disappears, because there is no longer a shared cost to split.</p>
+  <h3>The batching window</h3>
+  <p>For work done in one shot, such as computing embeddings or classifying, a server can hold the first request for a moment to let others join. That moment is the <span class="term">batching window</span>. With 100 requests per second and a window of 20 ms, about 2 more requests join the first. The window adds up to 20 ms to each request, so it helps only when traffic is dense enough to fill it. Continuous batching needs no window for generation, since newcomers join at the next step.</p>
+</section>
+
+<section id="streaming">
+  <h2>Streaming, backpressure and cancellation</h2>
+  <p><span class="term">Streaming</span> sends tokens to the client as they are produced, usually over one long-lived HTTP response. It leaves the total time unchanged and shortens the silence. It also creates a producer and a consumer that run at different speeds, and that raises two questions.</p>
+  <p><strong>What if the client reads slowly?</strong> A phone on a bad connection may take tokens more slowly than the model makes them. If the server stores everything it cannot send, a thousand slow clients exhaust its memory. The cure is a buffer of fixed size. When it is full, the producer waits. Passing “slow down” upstream like this is called <span class="term">backpressure</span>. On a shared batch you may not want one client to hold a slot forever, so pair it with a time limit after which the slow client is dropped.</p>
+  <p><strong>What if the client leaves?</strong> People close the tab. If nobody tells the engine, it generates the remaining 800 tokens for no one, holding a slot and cache memory. <span class="term">Cancellation</span> must travel the whole way: from the closed connection, through your gateway, to the engine. This is one of the most commonly missed savings.</p>
+<pre><code class="language-python">async def produce(queue, make_token, n):
+    try:
+        for i in range(n):
+            await queue.put(await make_token(i))   # waits here when the buffer is full
+        await queue.put(None)                      # end of the stream
+    finally:
+        release_slot()                             # runs on success, error or cancellation
+
+async def handle(client, make_token, n):
+    queue = asyncio.Queue(maxsize=16)              # the bounded buffer
+    task = asyncio.create_task(produce(queue, make_token, n))
+    try:
+        while (token := await queue.get()) is not None:
+            await client.send(token)               # raises if the client has gone
+    finally:
+        task.cancel()                              # stop generating for nobody</code></pre>
+  <p>The two <code>finally</code> blocks do the important work. The slot is released whatever happens, and the producer is cancelled when the consumer stops. The notebook runs this pattern and counts the tokens saved. Two more consequences of streaming: you can no longer check the whole answer before showing it, and an error may arrive after half the answer is on screen, so the client needs a way to say “this answer was cut off”.</p>
+</section>
+
+<section id="autoscaling">
+  <h2>Queues, capacity and autoscaling</h2>
+  <p>When all slots are busy, requests wait in line. How long depends on <span class="term">utilization</span> \(\rho\), the share of capacity in use. For the simplest textbook queue, with one server and random arrivals and service times, the average time in the system is</p>
+  <div class="math-block">\[ W = \frac{\text{service time}}{1 - \rho} \]</div>
+  <p>At \(\rho = 0.5\) a request takes twice its service time. At 0.9 it takes ten times. At 1 the line grows without end. Real servers with many slots do better than this formula, but the shape is the same: the last bit of utilization is paid for with everyone’s waiting time.</p>
+  <p>Traffic rises and falls, so one adds and removes copies of the server, called <span class="term">replicas</span>. Doing it automatically is <span class="term">autoscaling</span>. For language models two things make it hard:</p>
+  <ul>
+    <li><strong>Cold starts.</strong> A new replica needs a machine, then has to load many gigabytes of weights and warm up. That can take minutes, and the burst does not wait.</li>
+    <li><strong>The signal.</strong> Processor use is a poor guide, because a GPU can report itself busy with a batch of 2 and with a batch of 64. Scale on <span class="term">queue depth</span>, the number of requests waiting, or on requests in progress per replica. These grow as soon as demand exceeds supply.</li>
+  </ul>
+
+  <figure class="viz" id="v-scale">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Autoscaling under a burst.</strong> A simulated ten minutes: one request per second at first, a burst from minute 2 to minute 6, then calm. Each replica runs 4 requests at a time, each taking 8 seconds on average (random, seeded). Every 5 seconds the autoscaler asks for enough replicas to hold all waiting and running requests at 75% of their slots, and it removes one after a minute of excess. The bottom panel shows p50 and p95 of total latency for requests that arrived in the last 30 seconds.</figcaption>
+  </figure>
+
+  <p>Let it play once with a cold start of 90 seconds. The queue builds for the whole cold start, and the pain lasts beyond it, because the new replicas must also work off the backlog. Then set the cold start near zero, and the same policy looks excellent. Finally raise the minimum number of replicas and watch the cost figure: you can buy your way out with idle machines. <span class="term">Scaling to zero</span> is the opposite choice. It costs nothing at night, and the first visitor in the morning waits for the full cold start.</p>
+  <div class="callout key"><span class="callout-title">Three ways to survive a burst</span><p>Keep spare capacity, which costs money. Make cold starts shorter, for example by keeping the weights on a local disk. Or shed load: refuse some requests quickly with a clear message, or send them to a smaller model. A quick refusal is kinder than a two-minute wait that ends in a timeout.</p></div>
+</section>
+
+<section id="limits">
+  <h2>Many tenants, and the token bucket</h2>
+  <p>A system that serves several customers from the same machines is <span class="term">multi-tenant</span>. Without limits, one customer’s runaway script takes every slot and all the others see an outage. A <span class="term">rate limit</span> gives each tenant a fair share.</p>
+  <p>The standard tool is the <span class="term">token bucket</span>. (These “tokens” are permits and have nothing to do with text.) Picture a bucket that holds at most \(S\) permits and refills at \(r\) permits per second. Each request takes one. If the bucket is empty, the request is refused, usually with HTTP status 429 and a hint about when to come back. So \(r\) sets the long-run average and \(S\) sets how large a burst is forgiven. In code, no timer is needed: compute the refill when a request arrives.</p>
+<pre><code class="language-python">def allow(self, now, cost=1):
+    self.level = min(self.size, self.level + self.rate * (now - self.last))   # refill since last time
+    self.last = now
+    if self.level &gt;= cost:
+        self.level -= cost
+        return True
+    return False</code></pre>
+
+  <figure class="viz" id="v-bucket">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Token-bucket sandbox.</strong> Thirty seconds of requests, each drawn as a tick: green was allowed, rose was refused. The amber line is the number of permits in the bucket. Choose a traffic pattern, then adjust the refill rate and the bucket size. Try to let the bursty pattern through completely without raising the refill rate above its average.</figcaption>
+  </figure>
+
+  <p>With the bursty pattern, a small bucket refuses a well-behaved customer whose average is within the limit. A larger bucket fixes that without raising the average at all. For language models, one limit on requests is not enough, because one request may be a hundred times bigger than another. Keep a second bucket whose permits are text tokens, by passing the token count as <code>cost</code>. The output length is unknown on arrival, so charge an estimate and correct it at the end.</p>
+</section>
+
+<section id="gateway">
+  <h2>The gateway: timeouts, retries, fallbacks</h2>
+  <p>A <span class="term">gateway</span> is one service that all model calls pass through. It holds the keys, applies limits, records usage, chooses a model, and handles failure in one place instead of in every application. Its tools for failure work as a set.</p>
+  <p><strong>Timeouts.</strong> Never wait without a limit. For streams use two: one for the first token and one for the gap between tokens.</p>
+  <p><strong>Retries.</strong> Many failures are brief, and a second attempt succeeds. But retry only what can succeed: a timeout, a 429, a server error. A malformed request will fail again. Be careful with anything that acts on the world, since a repeated “issue refund” may refund twice. An <span class="term">idempotency key</span>, one identifier sent with every attempt of the same action, lets the receiver recognize the repeat.</p>
+  <p><strong>Backoff and jitter.</strong> If a thousand clients fail at the same moment and all retry after exactly one second, they return as a wave and knock the server down again. That is a <span class="term">retry storm</span>. With <span class="term">exponential backoff</span> the wait doubles each time: 1, 2, 4, 8 seconds, up to a cap. This thins the waves but keeps them in step. <span class="term">Jitter</span> breaks the step: wait a <em>random</em> time between zero and the backoff value.</p>
+
+  <figure class="viz" id="v-storm">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A retry storm, and how to calm it.</strong> A server goes down at time zero with 120 clients connected, and comes back when the outage ends. New clients also arrive steadily, 8 per second. Bars count attempts in each half second: green were served, rose failed. The dashed line is the server’s capacity. All three policies face the same outage, and refusing a request is free here, which is kinder than reality. Compare the total attempts and the time until the backlog is gone.</figcaption>
+  </figure>
+
+  <p>With a fixed delay, the server wakes up to a wall of requests every second. Backoff without jitter shows tall separate spikes with idle gaps between them: the server is overloaded and then wasted, by turns. With jitter the same work is spread out and the capacity is used. One more danger: retries multiply. If three layers each try three times, one request at the top can become 27 at the bottom. Retry at one layer, and limit retries to a small share of traffic.</p>
+  <p><strong>Circuit breaker.</strong> When a provider is clearly down, stop calling it for a while. A <span class="term">circuit breaker</span> has three states. <em>Closed</em>: calls pass, failures are counted. After too many in a row it <em>opens</em>: calls fail at once, without waiting for a timeout. After a rest it becomes <em>half-open</em> and lets one trial call through, which closes it on success or opens it again on failure.</p>
+  <p><strong>Fallback.</strong> While the breaker is open, send the request to a second provider or a smaller model, or return a plain answer. Test the fallback on your evaluation set in advance, because a prompt tuned for one model may behave differently on another.</p>
+</section>
+
+<section id="caches">
+  <h2>Three kinds of cache</h2>
+  <p>The cheapest model call is the one you do not make. There are three common caches, and they differ in what must match.</p>
+  <table>
+    <thead><tr><th>Cache</th><th>What must match</th><th>What it saves</th><th>Main danger</th></tr></thead>
+    <tbody>
+      <tr><td>Exact match</td><td>The whole request, including model, settings and prompt version</td><td>The entire call</td><td>Stale answers; low hit rate on free text</td></tr>
+      <tr><td>Semantic</td><td>An embedding within some similarity of an earlier one (week 37)</td><td>The entire call</td><td>A similar question with a different answer</td></tr>
+      <tr><td>Prompt prefix</td><td>The first part of the prompt, token for token</td><td>Prefill of that part</td><td>One changed character early on spoils it</td></tr>
+    </tbody>
+  </table>
+  <p>The prompt-prefix cache never changes an answer: it reuses the stored keys and values of an identical beginning. To benefit, put what is fixed first (instructions, examples, documents) and what varies last. A timestamp on the first line defeats it completely.</p>
+  <p>The semantic cache is the risky one. “Can I return a tent?” and “Can I return an opened tent?” are close in meaning-space and may have opposite answers. Measure the rate of <em>wrong</em> hits, not only the hit rate, and never share a cache of personal answers between users. Include the user or tenant in the key. The notebook shows how the hit rate and the wrong-hit rate rise together as the threshold is loosened.</p>
+</section>
+
+<section id="slo">
+  <h2>Objectives, percentiles and load tests</h2>
+  <p>A <span class="term">service-level objective</span> (SLO) is a target for something users feel, with a percentage and a period: “over 30 days, 95% of requests show the first token within 1.5 seconds”. An SLO that covers 100% cannot be met and only teaches people to ignore it. Choose percentiles rather than averages. An average of 2 seconds may hide one user in twenty who waits 20.</p>
+  <p>High percentiles matter more than they seem to. If a page needs five model calls and each is slow 5% of the time, independently, the chance that at least one is slow is \(1 - 0.95^5 \approx 23\%\). The rare case for a call is a common case for a user.</p>
+  <p>A <span class="term">load test</span> sends artificial traffic to find where the system breaks before users do. Four rules make it honest:</p>
+  <ul>
+    <li>Use realistic prompt and output lengths, with their long tail, and not one prompt repeated, which would also be served from a prefix cache.</li>
+    <li>Send requests at a fixed <em>rate</em>, whether or not earlier ones have finished. A tester that waits for each answer before sending the next slows down exactly when the server does, and so hides the queue.</li>
+    <li>Raise the rate in steps and find the knee, where p95 turns upward.</li>
+    <li>Report <span class="term">goodput</span>: the requests per second that met the SLO. Past the knee, throughput stays high while goodput collapses.</li>
+  </ul>
+  <p>The lesson notebook builds a small simulator of an LLM server and runs this test on it.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“A bigger batch is always more efficient.”</strong> Throughput approaches a ceiling of \(1/b\) while each user’s stream keeps getting slower. Past the knee you pay in latency for almost nothing.</li>
+    <li><strong>“Average latency is fine, so users are fine.”</strong> The average hides the tail, and people who make many calls meet the tail often. Look at p95 and p99.</li>
+    <li><strong>“GPU utilization is 100%, so we need more GPUs.”</strong> That number says something was running, and not how full the batch was. Look at queue depth and requests in progress.</li>
+    <li><strong>“Retries make a system more reliable.”</strong> They help with brief, independent failures. During an overload they add load to a system that has too much already, unless you add backoff, jitter and a limit.</li>
+    <li><strong>“A token bucket allows \(r\) requests in every second.”</strong> It allows \(r\) per second in the long run, and up to \(S\) at once if the bucket is full.</li>
+    <li><strong>“When the user closes the tab, the work stops.”</strong> Only if you passed the cancellation all the way to the engine.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>Serving is a scheduling problem with unknown job sizes: nobody knows how long an answer will be until it ends. Open questions follow. Can output length be predicted well enough to schedule by it? Should prefill and decode run on separate machines, since they stress different parts of the hardware? How should a scheduler share cache memory fairly? A simulator like this week’s is where such ideas are tried first.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>Even if you only ever call a hosted model, most of this week is yours: timeouts, jittered retries, a breaker, a fallback, per-customer limits, cancellation and caches. Put them in one gateway before the second application needs them. And run a failure drill: block the provider on purpose, on a quiet morning, and watch what your users would see.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A serving engine batches continuously, manages KV-cache memory and schedules prefill against decode; memory often limits how many requests fit.</li>
+    <li>Larger batches raise throughput toward a ceiling and slow every stream, so choose the largest batch that meets the latency target.</li>
+    <li>Streaming needs a bounded buffer for slow clients and cancellation that reaches the engine.</li>
+    <li>Waiting time explodes near full use; scale on queue depth, and remember that cold starts are longer than bursts are patient.</li>
+    <li>A token bucket limits the average and forgives bursts; retries need backoff, jitter and a limit, and a breaker stops hopeless calls.</li>
+    <li>State objectives as percentiles, and load-test at a fixed arrival rate with realistic sizes.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Work each number out before you look at the options.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+  function pct(arr, q) { if (!arr.length) return NaN; var a = arr.slice().sort(function (x, y) { return x - y; }); return a[Math.min(a.length - 1, Math.floor(q * a.length))]; }
+
+  /* ---------------------------------------------------------------- figure 1: batch size */
+  (function () {
+    var BM = 128;
+    VZ.stage('#v-batch', {
+      height: function (w) { return w < 620 ? 560 : 400; },
+      state: {},
+      controls: [
+        { type: 'slider', key: 'B', label: 'Batch size B', min: 1, max: BM, step: 1, value: 32 },
+        { type: 'slider', key: 'a', label: 'Fixed time a (ms)', min: 0, max: 40, step: 1, value: 12 },
+        { type: 'slider', key: 'b', label: 'Time per request b (ms)', min: 0.1, max: 1, step: 0.05, value: 0.35, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'goal', label: 'Target time per token (ms)', min: 5, max: 80, step: 1, value: 30 }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, step = function (B) { return st.a + st.b * B; }, thr = function (B) { return 1000 * B / step(B); };
+        var top = 62, H = narrow ? (s.h - top - 34) / 2 : s.h - top - 34, xs = VZ.linspace(1, BM, 128);
+        var A = { x: 4, y: top, w: narrow ? s.w - 8 : s.w / 2 - 6, h: H }, D = narrow ? { x: 4, y: top + H + 6, w: s.w - 8, h: H - 6 } : { x: s.w / 2 + 2, y: top, w: s.w / 2 - 6, h: H };
+        var best = Math.floor((st.goal - st.a) / st.b + 1e-9); best = best < 1 ? 0 : Math.min(BM, best);
+        [['step time', VZ.fmt(step(st.B), 1) + ' ms', step(st.B) <= st.goal ? C.green : C.rose], ['one stream', Math.round(1000 / step(st.B)) + ' tok/s', C.ink], ['whole machine', Math.round(thr(st.B)) + ' tok/s', C.blue]].forEach(function (q, i) {
+          var x = 14 + i * Math.min(170, (s.w - 28) / 3); VZ.text(ctx, q[0], x, 14, { size: 11.5, color: C.dim }); VZ.text(ctx, q[1], x, 36, { size: narrow ? 14.5 : 18, weight: 700, color: q[2] });
+        });
+        var P = VZ.plot(ctx, A, { xmin: 0, xmax: BM, ymin: 0, ymax: 1.12 * thr(BM), xlabel: 'batch size', ylabel: 'tokens per second, machine' });
+        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: BM, ymin: 0, ymax: Math.max(step(BM), st.goal) * 1.12, xlabel: 'batch size', ylabel: 'ms per token, each user' });
+        [P, Q].forEach(function (p) { if (best > 0) VZ.rrect(ctx, p.x, p.y, p.X(best) - p.x, p.h, 0, { fill: VZ.alpha(C.green, 0.1) }); });
+        VZ.curve(ctx, P, xs, xs.map(thr), { color: C.blue }); VZ.curve(ctx, Q, xs, xs.map(step), { color: C.amber });
+        VZ.line(ctx, Q.x, Q.Y(st.goal), Q.x + Q.w, Q.Y(st.goal), { color: C.green, dash: [5, 4] });
+        VZ.circle(ctx, P.X(st.B), P.Y(thr(st.B)), 6, { fill: C.blue, stroke: C.white }); VZ.circle(ctx, Q.X(st.B), Q.Y(step(st.B)), 6, { fill: C.amber, stroke: C.white });
+        VZ.label(ctx, 'ceiling 1/b = ' + Math.round(1000 / st.b), P.x + P.w - 6, P.y + P.h - 16, { align: 'right', size: 11, color: C.dim });
+        VZ.text(ctx, best ? 'Largest batch within target: ' + best + (best === BM ? '+' : '') + ', giving ' + Math.round(thr(best)) + ' tok/s' : 'No batch size meets this target.', 14, s.h - 14, { size: narrow ? 11 : 13, weight: 600, color: best ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: autoscaling */
+  (function () {
+    var T = 600, DT = 0.25, SLOTS = 4, MEAN = 8, MAXR = 16, res = null, head = 0, hold = 0;
+    function sim(st) {
+      var r = VZ.rng(42), n = Math.round(T / DT), ready = st.minr, starting = [], calm = 0, queue = [], run = [], reqs = [];
+      var out = { t: [], rate: [], ready: [], start: [], q: [], p50: [], p95: [], cost: 0 };
+      for (var i = 0; i < n * 3; i++) {
+        var t = i * DT, rate = t >= T ? 0 : t >= 120 && t < 360 ? st.peak : 1;
+        if (r() < rate * DT * 0.5) add(t); if (r() < rate * DT * 0.5) add(t);
+        run = run.filter(function (e) { return e > t; });
+        starting = starting.filter(function (e) { if (e <= t) { ready++; return false; } return true; });
+        while (queue.length && run.length < ready * SLOTS) { var q = queue.shift(); q.done = t + q.dur; run.push(q.done); }
+        if (st.auto && i % 20 === 0) {
+          var want = VZ.clamp(Math.ceil((queue.length + run.length) / (SLOTS * 0.75)), st.minr, MAXR), have = ready + starting.length;
+          if (want > have) { for (var k = have; k < want; k++) starting.push(t + st.cold); calm = 0; }
+          else if (want < have) { calm += 5; if (calm >= 60 && ready > 0) { ready--; calm = 45; } } else calm = 0;
+        }
+        if (t < T) { out.cost += (ready + starting.length) * DT; if (i % 8 === 0) { out.t.push(t); out.rate.push(rate); out.ready.push(ready); out.start.push(ready + starting.length); out.q.push(queue.length); } }
+        else if (!queue.length) break;
+      }
+      function add(t) { var q = { at: t, dur: MEAN * (0.4 + 0.6 * -Math.log(1 - r() * 0.999)), done: 1e9 }; reqs.push(q); queue.push(q); }
+      out.t.forEach(function (t) { var w = reqs.filter(function (q) { return q.at <= t && q.at > t - 30; }).map(function (q) { return Math.min(q.done - q.at, 600); }); out.p50.push(pct(w, 0.5) || 0); out.p95.push(pct(w, 0.95) || 0); });
+      out.all = pct(reqs.map(function (q) { return Math.min(q.done - q.at, 600); }), 0.95); out.n = reqs.length; return out;
+    }
+    VZ.stage('#v-scale', {
+      height: function (w) { return w < 620 ? 540 : 480; }, animate: true,
+      state: {},
+      controls: [
+        { type: 'slider', key: 'peak', label: 'Burst (requests per second)', min: 1, max: 5, step: 0.5, value: 4, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'cold', label: 'Cold start (s)', min: 0, max: 180, step: 5, value: 90 },
+        { type: 'slider', key: 'minr', label: 'Minimum replicas', min: 1, max: 12, step: 1, value: 3 },
+        { type: 'toggle', key: 'auto', label: 'Autoscaling', value: true },
+        { type: 'button', label: 'Show the whole run', onClick: function (st, stage) { head = T; hold = 0; stage.pause(); } }
+      ],
+      init: function (st) { res = sim(st); if (VZ.reduced) head = T; },
+      onChange: function (k, v, st) { res = sim(st); },
+      tick: function (s) { if (head >= T) { hold += s.dt; if (hold > 3) { head = 0; hold = 0; } } else head = Math.min(T, head + s.dt * 32); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, up = head / T, i = VZ.clamp(Math.floor(up * res.t.length), 1, res.t.length) - 1, top = 62, ph = (s.h - top - 8) / 3, xs = res.t.map(function (t) { return t / 60; });
+        [['Whole run, p95', VZ.fmt(res.all, 0) + ' s', res.all > 30 ? C.rose : C.green], ['Replica-minutes', VZ.fmt(res.cost / 60, 0), C.amber], ['Requests', String(res.n), C.ink]].forEach(function (q, k) {
+          var x = 14 + k * Math.min(170, (s.w - 28) / 3); VZ.text(ctx, q[0], x, 14, { size: 11.5, color: C.dim }); VZ.text(ctx, q[1], x, 37, { size: 18, weight: 700, color: q[2] });
+        });
+        function panel(k, max, title, items, last) {
+          var P = VZ.plot(ctx, { x: 0, y: top + k * ph + 12, w: s.w - 4, h: ph - 12 }, { xmin: 0, xmax: 10, ymin: 0, ymax: max, xticks: VZ.range(narrow ? 6 : 11).map(function (v) { return narrow ? v * 2 : v; }), xfmt: function (v) { return v ? String(v) : '0 min'; }, yticks: VZ.ticks(0, max, 3) });
+          VZ.rrect(ctx, P.X(2), P.y, P.X(6) - P.X(2), P.h, 0, { fill: VZ.alpha(C.blue, 0.07) });
+          VZ.text(ctx, title, P.x, P.y - 9, { size: 12, weight: 600 }); var tw = VZ.measure(ctx, title, { size: 12, weight: 600 });
+          VZ.legend(ctx, items, P.x + tw + 14, P.y - 9, { size: 11 });
+          return P;
+        }
+        var P1 = panel(0, Math.max(6, VZ.max(res.start) * 1.15), 'Replicas', [{ label: 'ready', color: C.green }, { label: 'with starting', color: C.amber }]);
+        VZ.curve(ctx, P1, xs, res.start, { color: C.amber, dash: [4, 3], upTo: up }); VZ.curve(ctx, P1, xs, res.ready, { color: C.green, upTo: up });
+        var P2 = panel(1, Math.max(8, VZ.max(res.q) * 1.15), 'Requests waiting', []); VZ.curve(ctx, P2, xs, res.q, { color: C.rose, upTo: up, fill: VZ.alpha(C.rose, 0.18) });
+        var P3 = panel(2, Math.max(30, VZ.max(res.p95) * 1.15), 'Latency (s)', [{ label: 'p50', color: C.blue }, { label: 'p95', color: C.violet }]);
+        VZ.curve(ctx, P3, xs, res.p50, { color: C.blue, upTo: up }); VZ.curve(ctx, P3, xs, res.p95, { color: C.violet, upTo: up });
+        [P1, P2, P3].forEach(function (P) { VZ.line(ctx, P.X(head / 60), P.y, P.X(head / 60), P.y + P.h, { color: C.white, width: 1, alpha: 0.5 }); });
+        if (!narrow) VZ.text(ctx, 'now: ' + res.ready[i] + ' ready, ' + res.q[i] + ' waiting, p95 ' + VZ.fmt(res.p95[i], 0) + ' s', s.w - 14, 14, { size: 12, color: C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: token bucket */
+  (function () {
+    var T = 30, REQ = { steady: [], bursty: [], greedy: [] }, r = VZ.rng(5);
+    VZ.range(60).forEach(function (i) { REQ.steady.push(i * 0.5 + r() * 0.3); });
+    [2, 12, 22].forEach(function (t) { VZ.range(20).forEach(function (i) { REQ.bursty.push(t + i * 0.05); }); });
+    VZ.range(180).forEach(function (i) { REQ.greedy.push(i / 6 + r() * 0.1); });
+    VZ.stage('#v-bucket', {
+      height: function (w) { return w < 620 ? 380 : 360; },
+      state: {},
+      controls: [
+        { type: 'seg', key: 'pat', label: 'Traffic', options: [['bursty', 'Bursty, 2 per s'], ['steady', 'Steady, 2 per s'], ['greedy', 'Greedy, 6 per s']] },
+        { type: 'slider', key: 'rate', label: 'Refill rate r (per second)', min: 0.5, max: 8, step: 0.5, value: 2, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'size', label: 'Bucket size S', min: 1, max: 30, step: 1, value: 5 }
+      ],
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, req = REQ[st.pat], level = st.size, last = 0, xs = [0], ys = [level], ok = [], pass = 0;
+        req.forEach(function (t) {
+          var full = last + (st.size - level) / st.rate; if (full < t) { xs.push(full); ys.push(st.size); }
+          level = Math.min(st.size, level + st.rate * (t - last)); last = t; xs.push(t); ys.push(level);
+          if (level >= 1) { level -= 1; ok.push(true); pass++; } else ok.push(false); xs.push(t); ys.push(level);
+        });
+        var full = last + (st.size - level) / st.rate; if (full < T) { xs.push(full); ys.push(st.size); } xs.push(T); ys.push(Math.min(st.size, level + st.rate * (T - last)));
+        VZ.text(ctx, pass + ' of ' + req.length + ' requests allowed', 14, 18, { size: 15, weight: 700, color: pass === req.length ? C.green : C.ink });
+        VZ.text(ctx, 'Most a bucket can allow in 30 s: S + 30r = ' + VZ.fmt(st.size + 30 * st.rate, 0), 14, 40, { size: 12, color: C.dim });
+        var P = VZ.plot(ctx, { x: 2, y: 78, w: s.w - 6, h: s.h - 78 - 96 }, { xmin: 0, xmax: T, ymin: 0, ymax: Math.max(6, st.size * 1.1), xticks: VZ.range(7).map(function (i) { return i * 5; }), ylabel: 'permits' });
+        VZ.line(ctx, P.x, P.Y(st.size), P.x + P.w, P.Y(st.size), { color: C.dim, dash: [4, 4] }); VZ.text(ctx, 'permits in the bucket (dashed: full)', P.x, P.y - 11, { size: 11.5, color: C.amber });
+        VZ.curve(ctx, P, xs, ys, { color: C.amber, width: 2, fill: VZ.alpha(C.amber, 0.12) });
+        var y = P.y + P.h + 32; VZ.line(ctx, P.x, y + 26, P.x + P.w, y + 26, { color: C.axis });
+        req.forEach(function (t, i) { if (t <= T) VZ.line(ctx, P.X(t), y + (ok[i] ? 0 : 26), P.X(t), y + (ok[i] ? 24 : 50), { color: ok[i] ? C.green : C.rose, width: narrow ? 1.3 : 2 }); });
+        VZ.text(ctx, 'yes', P.x - 8, y + 13, { size: 11, color: C.green, align: 'right' }); VZ.text(ctx, 'no', P.x - 8, y + 39, { size: 11, color: C.rose, align: 'right' });
+        VZ.text(ctx, 'seconds', P.x + P.w, y + 60, { size: 11, color: C.dim, align: 'right' }); VZ.text(ctx, 'each tick is one request', P.x, y + 60, { size: 11, color: C.dim });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: retry storm */
+  (function () {
+    var BIN = 0.5, H = 60, runs = null, NAMES = { fixed: 'Every 1 s', expo: 'Backoff', jitter: 'Backoff + jitter' };
+    function sim(policy, st) {
+      var r = VZ.rng(9), n = H / BIN, due = VZ.range(n).map(function () { return []; }), ok = [], bad = [], cap = Math.round(st.cap * BIN), left = 0, last = 0;
+      function put(t, c) { var k = Math.floor(t / BIN); if (k < n) due[k].push({ t: t, tries: c.tries, first: c.first }); else left++; }
+      VZ.range(120).forEach(function () { put(r() * 0.2, { tries: 0, first: true }); });
+      for (var i = 0; i < H * 8; i++) put(i / 8, { tries: 0 });
+      for (var k = 0; k < n; k++) {
+        var served = 0, fail = 0;
+        for (var pass = 0; pass < due[k].length; pass++) {
+          var c = due[k][pass], up = c.t >= st.out && served < cap;
+          if (up) { served++; if (c.tries > 0) last = k * BIN + BIN; continue; }
+          fail++; c.tries++;
+          var wait = policy === 'fixed' ? 1 : Math.min(8, Math.pow(2, c.tries - 1)); if (policy === 'jitter') wait = 0.05 + r() * wait;
+          put(c.t + wait, c);
+        }
+        ok.push(served); bad.push(fail);
+      }
+      return { ok: ok, bad: bad, total: VZ.sum(ok) + VZ.sum(bad), last: last, left: left };
+    }
+    function all(st) { runs = {}; Object.keys(NAMES).forEach(function (p) { runs[p] = sim(p, st); }); }
+    VZ.stage('#v-storm', {
+      height: function (w) { return w < 620 ? 430 : 400; },
+      state: {},
+      controls: [
+        { type: 'seg', key: 'pol', label: 'Retry policy', options: [['fixed', NAMES.fixed], ['expo', NAMES.expo], ['jitter', NAMES.jitter]] },
+        { type: 'slider', key: 'out', label: 'Outage length (s)', min: 1, max: 20, step: 1, value: 6 },
+        { type: 'slider', key: 'cap', label: 'Capacity (requests per second)', min: 12, max: 60, step: 2, value: 30 }
+      ],
+      init: function (st) { all(st); }, onChange: function (k, v, st) { if (k !== 'pol') all(st); },
+      draw: function (ctx, s, st) {
+        var R = runs[st.pol], narrow = s.w < 620, max = 0; Object.keys(runs).forEach(function (p) { runs[p].ok.forEach(function (v, i) { if (i > 0) max = Math.max(max, v + runs[p].bad[i]); }); });
+        var P = VZ.plot(ctx, { x: 2, y: 34, w: s.w - 6, h: s.h - 34 - 122 }, { xmin: 0, xmax: H, ymin: 0, ymax: max * 1.1, xlabel: 'seconds since the failure', ylabel: 'attempts per half second' });
+        VZ.legend(ctx, [{ label: 'served', color: C.green }, { label: 'failed', color: C.rose }], 14, 18);
+        VZ.rrect(ctx, P.x, P.y, P.X(st.out) - P.x, P.h, 0, { fill: VZ.alpha(C.rose, 0.1) });
+        var bw = Math.max(1, P.w * BIN / H - (narrow ? 0.4 : 1));
+        R.ok.forEach(function (v, i) {
+          var x = P.X(i * BIN), b = Math.min(max * 1.1, v + R.bad[i]); if (R.bad[i]) VZ.rrect(ctx, x, P.Y(b), bw, P.Y(Math.min(v, b)) - P.Y(b), 0, { fill: C.rose }); if (v) VZ.rrect(ctx, x, P.Y(v), bw, P.Y(0) - P.Y(v), 0, { fill: C.green });
+        });
+        VZ.line(ctx, P.x, P.Y(st.cap * BIN), P.x + P.w, P.Y(st.cap * BIN), { color: C.white, dash: [5, 4] });
+        VZ.label(ctx, 'server is down until ' + st.out + ' s; dashed: capacity', P.x + P.w - 6, P.y + 14, { size: 11, align: 'right', color: C.dim });
+        var y = s.h - 100, c1 = narrow ? s.w * 0.36 : 160, c2 = narrow ? s.w * 0.62 : 330;
+        VZ.text(ctx, 'policy', 14, y, { size: 11.5, color: C.dim }); VZ.text(ctx, 'attempts', c1 + 20, y, { size: 11.5, color: C.dim }); VZ.text(ctx, 'last retry served', c2 + 6, y, { size: 11.5, color: C.dim });
+        Object.keys(NAMES).forEach(function (p, i) {
+          var yy = y + 24 + i * 24, on = p === st.pol, q = runs[p], o = { size: 13, weight: on ? 700 : 500, color: on ? C.amber : C.dim };
+          VZ.text(ctx, NAMES[p], 14, yy, o); VZ.text(ctx, String(q.total), c1 + 20, yy, o); VZ.text(ctx, q.left ? 'after 60 s' : VZ.fmt(q.last, 1) + ' s', c2 + 6, yy, o);
+        });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'A decode step takes \\(a + bB\\) with \\(a = 20\\) ms and \\(b = 0.5\\) ms. Each user must receive a token at least every 40 ms. What is the largest batch size, ignoring memory?',
+      options: ['20', '40', '60', '80'],
+      answer: 1, why: 'Solve \\(20 + 0.5B \\le 40\\), which gives \\(B \\le 40\\). Choosing 80 forgets the fixed 20 ms. See “Throughput against latency”.' },
+    { q: 'After an outage, clients retry with exponential backoff but no jitter. What does the recovering server see?',
+      options: ['A smooth flow at about its capacity', 'No retries at all', 'Clusters of requests at the same moments, with idle gaps between them', 'A steady overload that never ends'],
+      answer: 2, why: 'All clients failed together and compute the same waits, so they return together. Backoff spaces the waves apart, and only randomness spreads the clients within a wave. See “The gateway”.' },
+    { q: 'A token bucket holds 10 permits and refills at 2 per second. It is full. A client sends 15 requests at the same instant, then 3 more exactly one second later. How many are allowed in total?',
+      options: ['12', '13', '15', '18'],
+      answer: 0, why: 'The first 10 pass and 5 are refused. One second later the bucket holds 2 permits, so 2 of the 3 pass: 12 in all. See “Many tenants, and the token bucket”.' },
+    { q: 'Which signal should drive the autoscaler of an LLM server?',
+      options: ['Processor utilization', 'The number of requests waiting or in progress per replica', 'The average length of prompts', 'The time of day only'],
+      answer: 1, why: 'A GPU looks busy with a small batch and with a full one, so its utilization saturates early and says little. Waiting and running requests grow directly with unmet demand. See “Queues, capacity and autoscaling”.' },
+    { q: 'A load tester has 10 workers. Each sends a request, waits for the full answer, then sends the next. The server becomes 5 times slower during the test. What goes wrong with the measurement?',
+      options: ['Nothing: this is how users behave', 'The tester sends 5 times more requests', 'It measures only throughput', 'The tester also slows down, so the queue that real users would have formed never appears'],
+      answer: 3, why: 'With 10 workers there are never more than 10 requests in progress. Real arrivals keep coming whether or not the server is slow. Sending at a fixed rate reveals the queue. See “Objectives, percentiles and load tests”.' }
+  ]);
+})();
+</script>
+</body>
+</html>

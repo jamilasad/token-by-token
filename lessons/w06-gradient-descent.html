@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Week 6 · Optimization: gradient descent · Token by Token</title>
+<meta name="description" content="How models learn: loss surfaces, the update rule, learning rates that crawl or explode, mini-batches, momentum and Adam, each running live in the page.">
+<link rel="stylesheet" href="../assets/css/site.css">
+<script src="../assets/js/boot.js"></script>
+</head>
+<body data-page="lesson" data-id="w06">
+<main id="main">
+<article class="lesson">
+
+<header class="lesson-head">
+  <h1>Optimization: gradient descent</h1>
+  <p class="lede">Training a model means changing its numbers until a loss is small. One idea does nearly all of that work: look at the slope under your feet and take a step downhill. This week you run it, break it, and repair it.</p>
+</header>
+
+<section id="where">
+  <h2>Where we are</h2>
+  <p>Week 4 gave you the gradient, the list of slopes that says how a function changes when each input is nudged. Week 5 gave you something worth making small: the average surprise of a model on real data. In week 5 we found the best coin by solving an equation. For a model with thousands or billions of adjustable numbers there is no equation to solve. This week’s method needs only the gradient, and it scales to all of them.</p>
+  <p>By the end of the week you will be able to:</p>
+  <ul class="objectives">
+    <li>Carry out several steps of gradient descent by hand on a one-parameter loss.</li>
+    <li>Look at a loss curve and say whether the learning rate is too small, good, or too large.</li>
+    <li>Explain why training uses small random batches, and what the batch size trades away.</li>
+    <li>Show why a narrow valley slows plain gradient descent, and how momentum helps.</li>
+    <li>Describe what Adam keeps track of, and why it gives each parameter its own step size.</li>
+  </ul>
+</section>
+
+<section id="surface">
+  <h2>A loss surface</h2>
+  <p>A model has <span class="term">parameters</span>, numbers we are free to choose, often called weights. A <span class="term">loss function</span> takes the parameters and returns one number saying how badly the model does on the data. Think of the loss as height. With one parameter you get a curve. With two you get a landscape, with a height above every point of a map: the <span class="term">loss surface</span>. With a million parameters nobody can picture it, but the same algebra applies.</p>
+  <p>Learning means finding a low place. You cannot see the landscape. At any point you can only compute two things: the height where you stand, and the slope in every direction. It is like walking down a hill in thick fog, feeling the ground with your feet.</p>
+  <p>Our first example has one parameter \(w\) and the loss \(L(w) = (w-2)^2 + 1\). The lowest point is at \(w = 2\), where the loss is 1. Pretend you do not know that. The derivative, from week 4, is \(L'(w) = 2(w - 2)\).</p>
+</section>
+
+<section id="update">
+  <h2>The update rule and the learning rate</h2>
+  <p>The derivative is positive when the curve goes up to the right. Then downhill is to the left, so we should decrease \(w\). When the derivative is negative, we should increase \(w\). In both cases: <em>move against the sign of the slope</em>. That gives the update rule of <span class="term">gradient descent</span>:</p>
+  <div class="math-block">\[ w \leftarrow w - \eta \, L'(w) \]</div>
+  <p>The arrow means “replace the old value by”. The number \(\eta\) (the Greek letter eta) is the <span class="term">learning rate</span>. It sets how far we move for a given slope. You choose it before training, and no other setting matters as much.</p>
+  <p>Start at \(w = -1\) with \(\eta = 0.1\):</p>
+  <table>
+    <thead><tr><th>Step</th><th>\(w\)</th><th>\(L(w)\)</th><th>Slope \(2(w-2)\)</th><th>New \(w = w - 0.1 \cdot \text{slope}\)</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>−1.00</td><td>10.00</td><td>−6.00</td><td>−1.00 + 0.60 = −0.40</td></tr>
+      <tr><td>2</td><td>−0.40</td><td>6.76</td><td>−4.80</td><td>−0.40 + 0.48 = 0.08</td></tr>
+      <tr><td>3</td><td>0.08</td><td>4.69</td><td>−3.84</td><td>0.08 + 0.38 = 0.46</td></tr>
+    </tbody>
+  </table>
+  <p>The steps get shorter by themselves, because the slope flattens near the bottom. Now the figure. It runs exactly this rule.</p>
+
+  <figure class="viz" id="v-one">
+    <div class="viz-stage"></div>
+    <figcaption><strong>One parameter, one ball.</strong> The dot sits on the loss curve, and each step moves it by the learning rate times the slope. The second plot shows the loss after every step, which is all you get to see when training a real model. Try learning rates 0.02, 0.3, 0.9 and 1.05 on the bowl, pressing Restart each time. Then switch to the curve with two valleys.</figcaption>
+  </figure>
+
+  <p>You should see four behaviors. At 0.02 the ball creeps. At 0.3 it arrives in a few steps. At 0.9 it jumps across the valley each time, landing a little lower on the other side. At 1.05 each jump lands <em>higher</em> than the last, and the loss explodes. This is called <span class="term">divergence</span>.</p>
+
+  <h3>Why there is a sharp limit</h3>
+  <p>Follow the distance from the bottom, \(d = w - 2\). The slope is \(2d\), so one step turns \(d\) into</p>
+  <div class="math-block">\[ d_{\text{new}} = d - \eta \cdot 2d = (1 - 2\eta)\, d \]</div>
+  <p>Every step multiplies the distance by the same factor \(1 - 2\eta\):</p>
+  <table>
+    <thead><tr><th>Learning rate</th><th>Factor \(1 - 2\eta\)</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td>0.02</td><td>0.96</td><td>Shrinks by 4% a step: slow</td></tr>
+      <tr><td>0.3</td><td>0.4</td><td>Shrinks quickly</td></tr>
+      <tr><td>0.5</td><td>0</td><td>Lands on the bottom in one step</td></tr>
+      <tr><td>0.9</td><td>−0.8</td><td>Changes side each step, shrinks: oscillation</td></tr>
+      <tr><td>1.05</td><td>−1.1</td><td>Changes side and grows: divergence</td></tr>
+    </tbody>
+  </table>
+  <p>For this curve anything above 1 diverges. In general the limit depends on how sharply the curve bends. For \(L = \tfrac{1}{2} a\,d^2\), where \(a\) is the <span class="term">curvature</span>, the factor is \(1 - \eta a\), and the limit is \(\eta = 2/a\). <strong>Steep, tightly curved valleys demand small steps.</strong> Remember that: it is the root of the ravine problem below.</p>
+  <p>On the two-valley curve there is another lesson. Which valley you end in depends on where you start and on the size of your steps. The higher of the two is a <span class="term">local minimum</span>: lowest in its neighborhood, not lowest overall. Gradient descent makes no promise to find the best place, only to go down from where it is.</p>
+</section>
+
+<section id="many">
+  <h2>Many parameters</h2>
+  <p>With many parameters, collect them in a vector \(\mathbf{w}\) and replace the derivative by the gradient \(\nabla L(\mathbf{w})\), the vector of partial derivatives. The rule keeps its form:</p>
+  <div class="math-block">\[ \mathbf{w} \leftarrow \mathbf{w} - \eta \, \nabla L(\mathbf{w}) \]</div>
+  <p>Week 4 showed that the gradient points in the direction of steepest increase, so its negative is the direction of steepest decrease. Each parameter moves by its own partial derivative, all at the same moment. In code:</p>
+<pre><code class="language-python">def descend(grad, w, lr, steps):
+    w = np.array(w, dtype=float)
+    for _ in range(steps):
+        w = w - lr * grad(w)      # every coordinate moves at once
+    return w</code></pre>
+  <p>Two features of landscapes appear only with two or more parameters. A <span class="term">saddle point</span> is flat, but it is a minimum in one direction and a maximum in another, like the middle of a horse’s saddle. The gradient there is zero, so a ball placed exactly on it does not move, and one placed nearby leaves slowly. A <span class="term">ravine</span> is a valley with steep walls and a nearly level floor. You can visit both in the playground further down.</p>
+</section>
+
+<section id="sgd">
+  <h2>Stochastic gradient descent: learning from a handful at a time</h2>
+  <p>A real loss is an average over the data. If you have a million examples, the exact gradient needs a pass over a million examples, and all of that work buys one step. The fix comes from week 5. An average can be estimated from a random sample. So pick a small random set of examples, a <span class="term">mini-batch</span>, compute the gradient on those alone, and step.</p>
+  <div class="math-block">\[ \nabla L(\mathbf{w}) = \frac{1}{N}\sum_{i=1}^{N} \nabla \ell_i(\mathbf{w}) \;\approx\; \frac{1}{B}\sum_{i \in \text{batch}} \nabla \ell_i(\mathbf{w}) \]</div>
+  <p>Here \(\ell_i\) is the loss on example \(i\), \(N\) is the number of examples and \(B\) is the <span class="term">batch size</span>. The estimate is right on average, and noisy. This is <span class="term">stochastic gradient descent</span>, or SGD (stochastic means random). One full pass through the data is called an <span class="term">epoch</span>.</p>
+  <p>The noise follows the \(1/\sqrt{n}\) law from last week. A batch of 100 has a gradient error only ten times smaller than a batch of 1, for a hundred times the work. That is a bad exchange when you are far from the bottom, where a rough direction is good enough. So small batches win early: many cheap, imprecise steps beat a few exact ones.</p>
+
+  <figure class="viz" id="v-sgd">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Exact and noisy paths.</strong> The model is a line with slope w and intercept b, fitted to 64 points by squared error. The contour lines join places of equal loss. Blue uses all 64 points for every step; amber uses a random mini-batch. Both start in the same place. Change the batch size and the learning rate, and compare how many examples each path has looked at.</figcaption>
+  </figure>
+
+  <p>Set the batch size to 1. The amber path staggers, but it heads the right way from the start, having looked at 64 times fewer examples. Near the bottom it never settles; it wanders in a cloud, because the gradient estimate from one example is not zero even when the true gradient is. Lower the learning rate and the cloud shrinks. This is why learning rates are usually reduced towards the end of training.</p>
+</section>
+
+<section id="momentum">
+  <h2>Momentum: remembering which way you were going</h2>
+  <p>Now the ravine. Take \(L(x, y) = \tfrac{1}{2}x^2 + 10y^2\). The curvature is 1 along \(x\) and 20 along \(y\). The steep direction limits the learning rate to \(2/20 = 0.1\). With \(\eta = 0.09\), each step multiplies \(y\) by \(1 - 0.09 \cdot 20 = -0.8\), so it bounces from wall to wall. Meanwhile \(x\) is multiplied by \(1 - 0.09 = 0.91\) and creeps along the floor. One learning rate has to serve both directions, and it suits neither.</p>
+  <p>The gradients along \(y\) keep changing sign, and those along \(x\) keep agreeing. If we averaged recent gradients, the first kind would cancel and the second would add up. <span class="term">Momentum</span> does that with a <span class="term">velocity</span> \(\mathbf{v}\), which starts at zero:</p>
+  <div class="math-block">\[ \mathbf{v} \leftarrow \beta \mathbf{v} + \nabla L(\mathbf{w}), \qquad \mathbf{w} \leftarrow \mathbf{w} - \eta\, \mathbf{v} \]</div>
+  <p>The number \(\beta\), often 0.9, says how much of the old velocity survives each step. Two extreme cases show what it does. If the gradient is the same \(g\) every time, the velocity builds up to \(g + 0.9g + 0.81g + \dots = g/(1-0.9) = 10g\), so we move ten times faster. If the gradient alternates \(+g, -g, +g, \dots\), the velocity settles to swings of size \(g/(1+0.9) \approx 0.53g\), about half as large. Agreement is amplified and disagreement is damped.</p>
+</section>
+
+<section id="adam">
+  <h2>Adam: a step size for every parameter</h2>
+  <p>Momentum fixes direction, yet all parameters still share one learning rate. In a large network, gradients of different parameters can differ in size by factors of thousands. A rate that suits one is far too large or too small for another. <span class="term">Adam</span>, introduced by Kingma and Ba in 2014, keeps two running averages for every parameter:</p>
+  <ul>
+    <li>\(m\), a running mean of the gradient, which plays the part of momentum;</li>
+    <li>\(v\), a running mean of the <em>squared</em> gradient, which measures how large the gradients of this parameter usually are.</li>
+  </ul>
+  <div class="math-block">\[ m \leftarrow \beta_1 m + (1-\beta_1)\, g, \qquad v \leftarrow \beta_2 v + (1-\beta_2)\, g^2 \]</div>
+  <div class="math-block">\[ w \leftarrow w - \eta \, \frac{\hat m}{\sqrt{\hat v} + \epsilon} \]</div>
+  <p>Dividing by \(\sqrt{\hat v}\), the typical size of the gradient, cancels its scale. What remains is a number that is usually between −1 and 1, close to ±1 when recent gradients agree and close to 0 when they are mostly noise. So \(\eta\) now means roughly “the largest distance a parameter moves in one step”. The tiny \(\epsilon\) (such as \(10^{-8}\)) avoids division by zero. Common settings are \(\beta_1 = 0.9\) and \(\beta_2 = 0.999\).</p>
+  <p>The hats are <span class="term">bias correction</span>. Both averages start at 0, so early on they are too small. After one step \(m = 0.1g\) and \(v = 0.001g^2\). Dividing by \(1 - \beta^t\), where \(t\) is the step number, repairs that: \(\hat m = 0.1g/0.1 = g\) and \(\hat v = 0.001g^2/0.001 = g^2\), so the first step has size \(\eta\) exactly. Without the correction it would be \(0.1/\sqrt{0.001} \approx 3.2\) times larger.</p>
+
+  <figure class="viz" id="v-adam">
+    <div class="viz-stage"></div>
+    <figcaption><strong>What Adam does to the size of a gradient.</strong> The upper plot is a stream of 80 noisy gradients for one parameter, with Adam’s two running averages. The lower plot is the resulting step, in units of the learning rate: Adam in green, and plain gradient descent, whose step is the gradient itself, in blue. Change the scale of the gradients by factors of ten, then the noise, then switch bias correction off.</figcaption>
+  </figure>
+
+  <p>Move the gradient scale. The upper plot looks identical, because its axis rescales, and so does the green line below, while plain descent leaves the board or flattens to nothing. Then raise the noise: Adam’s steps shrink, since the evidence about direction is weak.</p>
+
+  <h3>All three on the same hill</h3>
+  <figure class="viz" id="v-play">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Optimizer playground.</strong> Lines join points of equal loss, and brighter lines are lower. Plain descent is blue, momentum amber, Adam green. Choose a surface and an optimizer, or race all three. Click the map (or use the start sliders) to choose where they begin. Adam has its own learning rate because its steps have a different meaning.</figcaption>
+  </figure>
+
+  <p>With the settings as they load, plain descent has crushed the steep direction and is crawling along the floor, while momentum and Adam are well ahead. Now three experiments. On the ravine, raise the learning rate past 0.10 and see plain descent fly off while momentum survives. On the saddle, start with y at 0 and see everything get stuck, then start at 0.1. On the two valleys, momentum carries the ball over the ridge into the deeper valley while the other two settle in the nearer one; lower β until it no longer gets across. No optimizer wins everywhere. Adam also tends to circle near the bottom of a simple bowl where plain descent stops cleanly.</p>
+</section>
+
+<section id="confusions">
+  <h2>Common confusions</h2>
+  <ul>
+    <li><strong>“The gradient points to the minimum.”</strong> It points straight uphill from where you stand. On a ravine the downhill direction points mostly at the opposite wall, not along the valley.</li>
+    <li><strong>“A smaller learning rate is always safer.”</strong> It is stable, but it can be so slow that training never finishes, and it can leave you stuck on flat ground. The usual advice is to use the largest rate that stays stable.</li>
+    <li><strong>“Mini-batch noise is a defect to be removed.”</strong> The estimate is right on average and far cheaper. Removing the noise costs more than it gains until you are close to the bottom.</li>
+    <li><strong>“If the loss went up on one step, something is broken.”</strong> With mini-batches each step is judged on different data, so the curve is jagged. Look at the trend over many steps.</li>
+    <li><strong>“Adam finds the learning rate for you.”</strong> It removes differences in scale between parameters. The overall \(\eta\) is still yours to choose, and a bad one still fails.</li>
+  </ul>
+</section>
+
+<section id="lenses">
+  <h2>Two ways to look at this week</h2>
+  <div class="lenses">
+    <div class="callout research">
+      <span class="callout-title">Research lens</span>
+      <p>The limit \(2/a\) turns a question about training into a question about curvature. Researchers measure the sharpest curvature of a network’s loss during training and compare it with \(2/\eta\). Why such a simple method finds good solutions on surfaces that are far from bowls is still only partly understood, and research week 46 returns to it. When you compare two optimizers, tune the learning rate of each: an untuned baseline is the most common unfair comparison.</p>
+    </div>
+    <div class="callout industry">
+      <span class="callout-title">Industry lens</span>
+      <p>When a training run goes wrong, the loss curve is the first thing to open. Flat from the start: the rate is too small, or the gradients are not reaching the weights. Sudden spike or “nan”: too large. Before a long run, spend a few minutes trying rates spaced by factors of three on a short run. It is the cheapest experiment in machine learning. Batch size is often set by the memory of the machine, and changing it usually means retuning the rate.</p>
+    </div>
+  </div>
+</section>
+
+<section id="recap" class="recap">
+  <h2>Recap</h2>
+  <ul>
+    <li>A loss surface gives a height for every setting of the parameters, and learning is a search for low ground using only local slopes.</li>
+    <li>Gradient descent subtracts the learning rate times the gradient; on a bowl of curvature \(a\) it diverges once the rate passes \(2/a\).</li>
+    <li>Mini-batches replace the exact gradient with a cheap estimate that is right on average, and the noise shrinks like one over the square root of the batch size.</li>
+    <li>Momentum adds up gradients that agree and cancels those that alternate, which speeds travel along ravines.</li>
+    <li>Adam divides a running mean of the gradient by the typical gradient size, so each parameter gets its own step size.</li>
+  </ul>
+</section>
+
+<section id="checkpoint">
+  <h2>Checkpoint</h2>
+  <p>Keep a pencil nearby for the first two.</p>
+  <div id="quiz"></div>
+</section>
+
+</article>
+</main>
+<script src="../assets/js/curriculum.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/site.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = VZ.colors;
+
+  /* line segments where a function on a grid crosses each level (marching squares), in data coordinates */
+  function contours(f, x0, x1, y0, y1, levels) {
+    var nx = 72, ny = 60, G = [], i, j;
+    for (j = 0; j <= ny; j++) { var row = []; for (i = 0; i <= nx; i++) row.push(f(x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny)); G.push(row); }
+    return levels.map(function (L) {
+      var seg = [];
+      for (j = 0; j < ny; j++) for (i = 0; i < nx; i++) {
+        var c = [[i, j, G[j][i]], [i + 1, j, G[j][i + 1]], [i + 1, j + 1, G[j + 1][i + 1]], [i, j + 1, G[j + 1][i]]], pts = [];
+        for (var e = 0; e < 4; e++) { var a = c[e], b = c[(e + 1) % 4]; if ((a[2] < L) !== (b[2] < L)) { var t = (L - a[2]) / (b[2] - a[2]); pts.push([x0 + (x1 - x0) * (a[0] + (b[0] - a[0]) * t) / nx, y0 + (y1 - y0) * (a[1] + (b[1] - a[1]) * t) / ny]); } }
+        for (e = 0; e + 1 < pts.length; e += 2) seg.push([pts[e], pts[e + 1]]);
+      }
+      return seg;
+    });
+  }
+  function drawContours(ctx, P, sets) {
+    ctx.save(); ctx.lineWidth = 1.2;
+    sets.forEach(function (seg, k) {
+      ctx.strokeStyle = VZ.mix(C.dim, C.grid, k / Math.max(1, sets.length - 1)); ctx.beginPath();
+      seg.forEach(function (s) { ctx.moveTo(P.X(s[0][0]), P.Y(s[0][1])); ctx.lineTo(P.X(s[1][0]), P.Y(s[1][1])); }); ctx.stroke();
+    });
+    ctx.restore();
+  }
+  function trail(ctx, P, path, color) {
+    if (!path.length) return;
+    VZ.curve(ctx, P, path.map(function (q) { return q[0]; }), path.map(function (q) { return q[1]; }), { color: color, width: 2 });
+    var recent = path.slice(-60); VZ.dots(ctx, P, recent.map(function (q) { return q[0]; }), recent.map(function (q) { return q[1]; }), { color: color, r: 2.2 });
+    var e = path[path.length - 1]; if (P.inside({ x: P.X(e[0]), y: P.Y(e[1]) })) VZ.circle(ctx, P.X(e[0]), P.Y(e[1]), 6.5, { fill: color, stroke: C.bg, width: 2 });
+  }
+
+  /* ---------------------------------------------------------------- figure 1: one dimension */
+  (function () {
+    var F = {
+      bowl: { f: function (w) { return (w - 2) * (w - 2) + 1; }, g: function (w) { return 2 * (w - 2); }, ymax: 26 },
+      two: { f: function (w) { var u = w - 2; return 0.04 * u * u * u * u - 0.6 * u * u + 0.3 * u + 4; }, g: function (w) { var u = w - 2; return 0.16 * u * u * u - 1.2 * u + 0.3; }, ymax: 17 }
+    }, MAXN = 40;
+    function reset(st) { st.w = st.start; st.path = [st.w]; st.clock = 0; }
+    function blown(st) { return Math.abs(st.w) > 1e4; }
+    function step(st) { if (blown(st) || st.path.length > MAXN) return; st.w -= st.lr * F[st.curve].g(st.w); st.path.push(st.w); }
+    VZ.stage('#v-one', {
+      height: function (w) { return w < 620 ? 560 : 380; },
+      animate: true,
+      controls: [
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(st); } },
+        { type: 'button', label: 'Restart', onClick: function (st, stage) { reset(st); stage.play(); } },
+        { type: 'slider', key: 'lr', label: 'Learning rate', min: 0.01, max: 1.2, step: 0.01, value: 0.1, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'start', label: 'Start', min: -3, max: 7, step: 0.1, value: -1, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'seg', key: 'curve', label: 'Curve', options: [['bowl', 'Bowl'], ['two', 'Two valleys']] }
+      ],
+      init: function (st) { reset(st); },
+      onChange: function (key, v, st) { if (key !== 'lr') reset(st); },
+      tick: function (s, st, stage) { st.clock += s.dt; while (st.clock > 0.35) { st.clock -= 0.35; step(st); } if (blown(st) || st.path.length > MAXN) stage.pause(); },
+      draw: function (ctx, s, st) {
+        var fn = F[st.curve], narrow = s.w < 620, A = narrow ? { x: 6, y: 34, w: s.w - 12, h: 290 } : { x: 6, y: 34, w: s.w * 0.58, h: s.h - 40 };
+        var B = narrow ? { x: 6, y: 360, w: s.w - 12, h: s.h - 366 } : { x: s.w * 0.6, y: 34, w: s.w * 0.4 - 6, h: s.h - 40 };
+        var P = VZ.plot(ctx, A, { xmin: -3, xmax: 7, ymin: 0, ymax: fn.ymax, xlabel: 'parameter w', ylabel: 'loss' });
+        VZ.fn(ctx, P, fn.f, { color: C.dim, width: 2.5 });
+        ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+        for (var i = 1; i < st.path.length; i++) { var a = st.path[i - 1], b = st.path[i], al = Math.max(0.2, 1 - (st.path.length - 1 - i) * 0.12); if (Math.abs(a) < 100 && Math.abs(b) < 100) VZ.line(ctx, P.X(a), P.Y(fn.f(a)), P.X(b), P.Y(fn.f(b)), { color: C.amber, width: 1.8, alpha: al }); }
+        st.path.forEach(function (w) { if (w > -4 && w < 8) VZ.circle(ctx, P.X(w), P.Y(fn.f(w)), 3, { fill: C.amber, alpha: 0.7 }); });
+        var g = fn.g(st.w), L = fn.f(st.w), next = st.w - st.lr * g;
+        if (st.w > -3 && st.w < 7) {
+          var half = 0.9; VZ.line(ctx, P.X(st.w - half), P.Y(L - half * g), P.X(st.w + half), P.Y(L + half * g), { color: C.rose, width: 2 });
+          VZ.circle(ctx, P.X(st.w), P.Y(L), 7.5, { fill: C.blue, stroke: C.bg, width: 2 });
+        }
+        ctx.restore();
+        var off = blown(st) || Math.abs(st.w) > 1000;
+        VZ.text(ctx, off ? 'diverged: w has left the board' : (st.w < -3 || st.w > 7) ? 'w = ' + VZ.fmt(st.w, 1) + ', off the board' : 'w = ' + VZ.fmt(st.w, 2) + '   slope = ' + VZ.fmt(Math.abs(g) < 0.005 ? 0 : g, 2) + '   next w = ' + VZ.fmt(next, 2), 14, 18, { size: 13, weight: 600, color: off ? C.rose : C.ink });
+        var ls = st.path.map(fn.f);
+        VZ.text(ctx, 'step ' + (st.path.length - 1) + '   loss ' + (L > 9999 ? 'huge' : VZ.fmt(L, 2)), B.x + (narrow ? 8 : 52), B.y - 16, { size: 13, weight: 600, color: C.rose });
+        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: MAXN, ymin: 0, ymax: fn.ymax, xlabel: 'step', ylabel: 'loss' });
+        VZ.curve(ctx, Q, VZ.range(ls.length), ls.map(function (v) { return Math.min(v, 1e6); }), { color: C.rose, width: 2.25 });
+        VZ.dots(ctx, Q, VZ.range(ls.length), ls.map(function (v) { return Math.min(v, 1e6); }), { color: C.rose, r: 2.6 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 2: full batch and mini-batch */
+  (function () {
+    var N = 64, r = VZ.rng(21), xs = [], ys = [], i, XR = [-1.6, 3.2], YR = [-2.2, 2.8], MAXN = 120, START = [-1.1, 2.3];
+    for (i = 0; i < N; i++) { var x = -1.4 + 3.2 * r(); xs.push(x); ys.push(1.3 * x + 0.4 + 0.9 * r.normal()); }
+    function loss(w, b) { var s = 0; for (var k = 0; k < N; k++) { var e = w * xs[k] + b - ys[k]; s += e * e; } return s / N; }
+    function grad(p, idx) { var gw = 0, gb = 0; idx.forEach(function (k) { var e = p[0] * xs[k] + p[1] - ys[k]; gw += 2 * e * xs[k]; gb += 2 * e; }); return [gw / idx.length, gb / idx.length]; }
+    var all = VZ.range(N), mx = VZ.mean(xs), my = VZ.mean(ys), sxy = 0, sxx = 0; all.forEach(function (k) { sxy += (xs[k] - mx) * (ys[k] - my); sxx += (xs[k] - mx) * (xs[k] - mx); });
+    var bw = sxy / sxx, bb = my - bw * mx, Lmin = loss(bw, bb);
+    var sets = contours(loss, XR[0], XR[1], YR[0], YR[1], [0.05, 0.2, 0.5, 1, 2, 3.5, 5.5, 8, 11, 15].map(function (v) { return Lmin + v; })), rb;
+    function reset(st) { st.full = [START.slice()]; st.mini = [START.slice()]; st.clock = 0; rb = VZ.rng(77); }
+    function batch(B) { var a = all.slice(); for (var k = 0; k < B; k++) { var j = k + rb.int(N - k), t = a[k]; a[k] = a[j]; a[j] = t; } return a.slice(0, B); }
+    function upd(p, g, lr) { return [VZ.clamp(p[0] - lr * g[0], -50, 50), VZ.clamp(p[1] - lr * g[1], -50, 50)]; }
+    function step(st) {
+      if (st.full.length > MAXN) return;
+      var f = st.full[st.full.length - 1], m = st.mini[st.mini.length - 1];
+      st.full.push(upd(f, grad(f, all), st.lr)); st.mini.push(upd(m, grad(m, batch(st.B)), st.lr));
+    }
+    VZ.stage('#v-sgd', {
+      height: function (w) { return w < 620 ? 580 : 400; },
+      animate: true,
+      controls: [
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(st); } },
+        { type: 'button', label: 'Restart', onClick: function (st, stage) { reset(st); stage.play(); } },
+        { type: 'slider', key: 'B', label: 'Batch size', min: 1, max: 64, step: 1, value: 4 },
+        { type: 'slider', key: 'lr', label: 'Learning rate', min: 0.01, max: 0.4, step: 0.01, value: 0.08, fmt: function (v) { return v.toFixed(2); } }
+      ],
+      init: function (st) { reset(st); },
+      onChange: function (key, v, st, stage) { reset(st); stage.play(); },
+      tick: function (s, st, stage) { st.clock += s.dt; while (st.clock > 0.1) { st.clock -= 0.1; step(st); } if (st.full.length > MAXN) stage.pause(); },
+      draw: function (ctx, s, st) {
+        var narrow = s.w < 620, n = st.full.length - 1, A = narrow ? { x: 6, y: 56, w: s.w - 12, h: 310 } : { x: 6, y: 34, w: s.w * 0.58, h: s.h - 40 };
+        var D = narrow ? { x: 6, y: 390, w: s.w - 12, h: s.h - 396 } : { x: s.w * 0.6, y: 100, w: s.w * 0.4 - 6, h: s.h - 106 };
+        var P = VZ.plot(ctx, A, { xmin: XR[0], xmax: XR[1], ymin: YR[0], ymax: YR[1], xlabel: 'slope w', ylabel: 'intercept b', grid: false, zero: false });
+        drawContours(ctx, P, sets); trail(ctx, P, st.full, C.blue); trail(ctx, P, st.mini, C.amber);
+        VZ.line(ctx, P.X(bw) - 6, P.Y(bb), P.X(bw) + 6, P.Y(bb), { color: C.white, width: 2 }); VZ.line(ctx, P.X(bw), P.Y(bb) - 6, P.X(bw), P.Y(bb) + 6, { color: C.white, width: 2 });
+        var lx = narrow ? 14 : D.x + 12, fm = function (v) { return v.toLocaleString('en-US'); };
+        VZ.text(ctx, narrow ? 'all 64: ' + fm(n * N) + ' examples used' : 'all 64 points: ' + fm(n * N) + ' examples used', lx, narrow ? 18 : 40, { size: 12.5, weight: 600, color: C.blue });
+        VZ.text(ctx, 'batch of ' + st.B + ': ' + fm(n * st.B) + ' examples used', lx, narrow ? 38 : 62, { size: 12.5, weight: 600, color: C.amber });
+        VZ.text(ctx, 'steps: ' + n, narrow ? s.w - 14 : 58, 18, { size: 12.5, color: C.dim, align: narrow ? 'right' : 'left' });
+        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: MAXN, ymin: 0, ymax: 14, xlabel: 'step', ylabel: 'loss on all 64' }), t = VZ.range(n + 1), cap = function (p) { return Math.min(1e4, loss(p[0], p[1])); };
+        VZ.curve(ctx, Q, t, st.mini.map(cap), { color: C.amber, width: 2 }); VZ.curve(ctx, Q, t, st.full.map(cap), { color: C.blue, width: 2 });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 3: what Adam does to scale */
+  (function () {
+    var N = 80, r = VZ.rng(4), z = VZ.range(N).map(function () { return r.normal(); });
+    VZ.stage('#v-adam', {
+      height: function (w) { return w < 620 ? 500 : 460; },
+      controls: [
+        { type: 'slider', key: 'sc', label: 'Gradient scale', min: -2, max: 2, step: 1, value: 0, fmt: function (v) { return '× ' + String(+Math.pow(10, v).toFixed(2)); } },
+        { type: 'slider', key: 'noise', label: 'Noise', min: 0, max: 4, step: 0.1, value: 0.6, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'toggle', key: 'corr', label: 'Bias correction', value: true }
+      ],
+      draw: function (ctx, s, st) {
+        var k = Math.pow(10, st.sc), g = z.map(function (v) { return k * (1 + st.noise * v); }), m = 0, v = 0, M = [], V = [], S = [];
+        g.forEach(function (gi, i) {
+          m = 0.9 * m + 0.1 * gi; v = 0.999 * v + 0.001 * gi * gi; var cm = st.corr ? 1 - Math.pow(0.9, i + 1) : 1, cv = st.corr ? 1 - Math.pow(0.999, i + 1) : 1;
+          M.push(m / cm); V.push(Math.sqrt(v / cv)); S.push(M[i] / (V[i] + 1e-8));
+        });
+        var narrow = s.w < 620, hTop = (s.h - 70) / 2, top = 1.15 * k * Math.max(2, 1 + st.noise * 2.6), t = VZ.range(N);
+        VZ.legend(ctx, narrow ? [{ label: 'g', color: C.faint }, { label: 'm', color: C.amber }, { label: '√v', color: C.violet }] : [{ label: 'gradient g', color: C.faint }, { label: 'running mean m', color: C.amber }, { label: 'typical size √v', color: C.violet }], 58, 16);
+        var P = VZ.plot(ctx, { x: 6, y: 28, w: s.w - 12, h: hTop - 4 }, { xmin: 0, xmax: N - 1, ymin: -top, ymax: top, ylabel: 'gradient', yfmt: function (q) { return Math.abs(q) >= 100 ? String(Math.round(q)) : String(+q.toFixed(3)); } });
+        g.forEach(function (gi, i) { VZ.line(ctx, P.X(i), P.Y(0), P.X(i), VZ.clamp(P.Y(gi), P.y, P.y + P.h), { color: C.faint, width: 2 }); });
+        VZ.curve(ctx, P, t, M, { color: C.amber, width: 2.5 }); VZ.curve(ctx, P, t, V, { color: C.violet, width: 2.5 });
+        var y2 = 28 + hTop + 26;
+        VZ.legend(ctx, [{ label: 'Adam', color: C.green }, { label: narrow ? 'plain (= g)' : 'plain descent (= gradient)', color: C.blue }], 58, y2 - 10);
+        var Q = VZ.plot(ctx, { x: 6, y: y2, w: s.w - 12, h: s.h - y2 - 4 }, { xmin: 0, xmax: N - 1, ymin: -4, ymax: 4, yticks: [-4, -2, 0, 2, 4], xlabel: 'step', ylabel: 'step ÷ η' });
+        VZ.curve(ctx, Q, t, g, { color: C.blue, width: 1.5, alpha: 0.8 }); VZ.curve(ctx, Q, t, S, { color: C.green, width: 3 });
+        VZ.text(ctx, 'first: ' + VZ.fmt(S[0], 2) + '   last: ' + VZ.fmt(S[N - 1], 2), s.w - 18, y2 - 10, { size: 12.5, weight: 600, align: 'right', color: C.green });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- figure 4: playground */
+  (function () {
+    var XR = [-2.5, 2.5], YR = [-2, 2], MAXN = 240, SF = {
+      ravine: { f: function (x, y) { return 0.5 * x * x + 10 * y * y; }, g: function (x, y) { return [x, 20 * y]; }, lv: [0.1, 0.5, 1.2, 2.5, 5, 9, 15, 22, 30] },
+      bowl: { f: function (x, y) { return 0.5 * x * x + 0.5 * y * y; }, g: function (x, y) { return [x, y]; }, lv: [0.05, 0.2, 0.5, 0.9, 1.4, 2, 2.8, 3.6] },
+      saddle: { f: function (x, y) { return 0.5 * x * x - 0.5 * y * y + 0.08 * y * y * y * y; }, g: function (x, y) { return [x, -y + 0.32 * y * y * y]; }, lv: [-0.7, -0.55, -0.35, -0.15, 0, 0.2, 0.6, 1.2, 2] },
+      valleys: { f: function (x, y) { var q = x * x - 1.5; return 0.5 * q * q - 0.35 * x + 0.8 * y * y; }, g: function (x, y) { return [2 * x * (x * x - 1.5) - 0.35, 1.6 * y]; }, lv: [-0.35, -0.15, 0.1, 0.45, 0.9, 1.5, 2.5, 4, 6.5] }
+    }, OPT = [['plain', 'plain', C.blue], ['mom', 'momentum', C.amber], ['adam', 'Adam', C.green]];
+    Object.keys(SF).forEach(function (k) { SF[k].sets = contours(SF[k].f, XR[0], XR[1], YR[0], YR[1], SF[k].lv); });
+    function reset(st) { st.run = {}; OPT.forEach(function (o) { st.run[o[0]] = { p: [st.sx, st.sy], v: [0, 0], m: [0, 0], path: [[st.sx, st.sy]] }; }); st.n = 0; st.clock = 0; }
+    function step(st) {
+      if (st.n >= MAXN) return; st.n++;
+      OPT.forEach(function (o) {
+        var R = st.run[o[0]], g = SF[st.surf].g(R.p[0], R.p[1]), d;
+        if (Math.abs(R.p[0]) > 30 || Math.abs(R.p[1]) > 30) return;
+        if (o[0] === 'plain') d = VZ.scale(g, st.lr);
+        else if (o[0] === 'mom') { R.v = R.v.map(function (v, i) { return st.beta * v + g[i]; }); d = VZ.scale(R.v, st.lr); }
+        else {
+          R.m = R.m.map(function (m, i) { return 0.9 * m + 0.1 * g[i]; }); R.v = R.v.map(function (v, i) { return 0.999 * v + 0.001 * g[i] * g[i]; });
+          d = R.m.map(function (m, i) { return st.alr * (m / (1 - Math.pow(0.9, st.n))) / (Math.sqrt(R.v[i] / (1 - Math.pow(0.999, st.n))) + 1e-8); });
+        }
+        R.p = VZ.sub(R.p, d); R.path.push(R.p);
+      });
+    }
+    var last = null;
+    VZ.stage('#v-play', {
+      height: function (w) { return w < 620 ? 430 : 470; },
+      animate: true,
+      controls: [
+        { type: 'button', label: 'One step', onClick: function (st, stage) { stage.pause(); step(st); } },
+        { type: 'button', label: 'Restart', onClick: function (st, stage) { reset(st); stage.play(); } },
+        { type: 'select', key: 'surf', label: 'Surface', options: [['ravine', 'Ravine'], ['bowl', 'Bowl'], ['saddle', 'Saddle'], ['valleys', 'Two valleys']] },
+        { type: 'select', key: 'opt', label: 'Optimizer', options: [['all', 'All three'], ['plain', 'Plain'], ['mom', 'Momentum'], ['adam', 'Adam']] },
+        { type: 'slider', key: 'lr', label: 'Learning rate', min: 0.005, max: 0.13, step: 0.005, value: 0.02, fmt: function (v) { return v.toFixed(3); } },
+        { type: 'slider', key: 'beta', label: 'Momentum β', min: 0, max: 0.98, step: 0.02, value: 0.8, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'alr', label: 'Adam’s rate', min: 0.01, max: 0.5, step: 0.01, value: 0.1, fmt: function (v) { return v.toFixed(2); } },
+        { type: 'slider', key: 'sx', label: 'Start x', min: -2.4, max: 2.4, step: 0.1, value: -2.2, fmt: function (v) { return v.toFixed(1); } },
+        { type: 'slider', key: 'sy', label: 'Start y', min: -1.9, max: 1.9, step: 0.1, value: 1.3, fmt: function (v) { return v.toFixed(1); } }
+      ],
+      init: function (st) { reset(st); },
+      onChange: function (key, v, st, stage) { if (key === 'opt') return; reset(st); stage.play(); },
+      onPointer: function (type, p, s, st, stage) {
+        if (type !== 'down' || !last || !last.inside(p)) return;
+        st.sx = VZ.clamp(Math.round(last.invX(p.x) * 10) / 10, -2.4, 2.4); st.sy = VZ.clamp(Math.round(last.invY(p.y) * 10) / 10, -1.9, 1.9); reset(st); stage.play();
+      },
+      tick: function (s, st, stage) { st.clock += s.dt; while (st.clock > 0.08) { st.clock -= 0.08; step(st); } if (st.n >= MAXN) stage.pause(); },
+      draw: function (ctx, s, st) {
+        var S = SF[st.surf], P = VZ.plot(ctx, { x: 6, y: 44, w: s.w - 12, h: s.h - 50 }, { xmin: XR[0], xmax: XR[1], ymin: YR[0], ymax: YR[1], xlabel: 'parameter x', ylabel: 'parameter y', grid: false, zero: false }); last = P;
+        drawContours(ctx, P, S.sets);
+        VZ.circle(ctx, P.X(st.sx), P.Y(st.sy), 8, { stroke: C.white, width: 2 });
+        var show = OPT.filter(function (o) { return st.opt === 'all' || st.opt === o[0]; });
+        show.forEach(function (o) { trail(ctx, P, st.run[o[0]].path, o[2]); });
+        VZ.text(ctx, 'step ' + st.n, 14, 14, { size: 12.5, color: C.dim });
+        var slot = (s.w - 20) / 3;
+        show.forEach(function (o, i) {
+          var p = st.run[o[0]].p, out = Math.abs(p[0]) > 4 || Math.abs(p[1]) > 4, L = S.f(p[0], p[1]);
+          VZ.text(ctx, o[1] + ' ' + (out ? 'left' : VZ.fmt(L, 3)), 14 + i * slot, 34, { size: s.w < 420 ? 11.5 : 13, weight: 600, color: out ? C.rose : o[2] });
+        });
+        VZ.text(ctx, 'numbers: loss now', s.w - 14, 14, { size: 11.5, color: C.dim, align: 'right' });
+      }
+    });
+  })();
+
+  /* ---------------------------------------------------------------- checkpoint */
+  TBT.quiz('#quiz', [
+    { q: 'The loss is \\(L(w) = (w-5)^2\\), you are at \\(w = 1\\), and the learning rate is 0.25. Where are you after one step of gradient descent?',
+      options: ['\\(w = -1\\)', '\\(w = 3\\)', '\\(w = 5\\)', '\\(w = 9\\)'],
+      answer: 1, why: 'The slope is \\(2(1-5) = -8\\). The update is \\(1 - 0.25 \\cdot (-8) = 3\\). Adding the gradient in place of subtracting it would give −1, uphill. See “The update rule and the learning rate”.' },
+    { q: 'Your loss reads 2.1, 2.6, 4.0, 9.7, 41, nan. What is the most likely cause, and the first thing to try?',
+      options: ['The learning rate is too small; raise it', 'The model has reached a local minimum; restart from another point', 'The batch is too small; use all the data', 'The learning rate is too large; divide it by 3 or 10'],
+      answer: 3, why: 'A loss that grows faster and faster is divergence: each step overshoots by more than the last. Noise from small batches makes a curve jagged, and it does not make it explode steadily. See “Why there is a sharp limit”.' },
+    { q: 'You raise the batch size from 16 to 64. What happens to the typical error of the gradient estimate and to the work per step?',
+      options: ['Error is halved, work is four times larger', 'Error is four times smaller, work is four times larger', 'Error is unchanged, work is four times larger', 'Error is halved, work is doubled'],
+      answer: 0, why: 'The error of an average shrinks like \\(1/\\sqrt{B}\\), and \\(\\sqrt{4} = 2\\). The work grows with the number of examples. See “Stochastic gradient descent”.' },
+    { q: 'Why does momentum help in a ravine?',
+      options: ['It makes the ravine less steep', 'It computes the exact gradient more cheaply', 'Gradients across the ravine alternate in sign and largely cancel, while those along the floor agree and build up', 'It gives each parameter its own learning rate'],
+      answer: 2, why: 'The velocity is a decaying sum of past gradients: agreement accumulates and alternation cancels. A separate step size for each parameter is Adam’s contribution. See “Momentum”.' },
+    { q: 'With Adam, a parameter has received the same gradient of 0.001 on every step so far. Another has received 10 on every step. How do their step sizes compare?',
+      options: ['The second moves 10,000 times further', 'They move about the same distance, close to the learning rate', 'The first moves further, because small gradients are boosted without limit', 'Neither moves, because the running averages cancel'],
+      answer: 1, why: 'For a constant gradient \\(\\hat m = g\\) and \\(\\sqrt{\\hat v} = |g|\\), so the ratio is 1 whatever the size of \\(g\\) (as long as it is much larger than \\(\\epsilon\\)). See “Adam”.' }
+  ]);
+})();
+</script>
+</body>
+</html>
