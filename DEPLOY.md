@@ -48,14 +48,17 @@ Two more things worth doing before a public launch:
 
 4. **Put your name in `LICENSE.md`.**
 
-5. **Run the checks once more.**
+5. **Write the sharing tags and run the checks once more.**
 
    ```bash
+   python3 tools/build_meta.py
    python3 tools/build_notebooks.py
    python3 tools/check_pages.py
    ```
 
-   The first should end with "All notebooks built." and the second with "0 failing."
+   The first writes each page's address, title, description and sharing image into its head, and
+   writes `sitemap.xml`. The second should end with "All notebooks built." and the third with
+   "0 failing."
 
 6. **Commit and push.** From the course folder:
 
@@ -83,6 +86,7 @@ Two more things worth doing before a public launch:
 ## Updating the course
 
 Edit, rebuild, check, commit, push. GitHub Pages republishes by itself within a minute or two.
+After adding a page or changing a title or description, run `python3 tools/build_meta.py` as well.
 
 ```bash
 python3 tools/build_notebooks.py w17
@@ -111,6 +115,8 @@ Colab always opens the version of a notebook that is on the `main` branch.
 | `.gitignore` | keeps the local Python environment and scratch files out of the repository |
 | `LICENSE.md` | the license terms |
 | `assets/favicon.svg` | the icon in the browser tab |
+| `assets/share.png` | the picture chat apps and social sites show for a link to the course |
+| `sitemap.xml` | the list of pages, for search engines; written by `tools/build_meta.py` |
 
 ## Other hosts
 
@@ -121,8 +127,9 @@ public either way, because the Colab links read from it.
 ## Not set up
 
 - **A custom domain.** Add it in the Pages settings; GitHub then creates a `CNAME` file in the repository.
-- **Social sharing image and search listing.** There is no share image, sitemap or `robots.txt` yet;
-  a sitemap needs the final address.
+- **Search listing.** `sitemap.xml` exists, and nothing has been submitted to a search engine. A
+  `robots.txt` only works at the top of a domain, so it is left out while the site lives under
+  `github.io/token-by-token/`; add one if the course moves to its own domain.
 - **Python inside the browser.** Running the first nine weeks with no account at all is possible
   with JupyterLite, but it is not included.
 - **Hosted models.** The notebooks train their own small models. Nothing in the course calls a paid

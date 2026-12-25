@@ -433,7 +433,8 @@ window.COURSE = (function () {
     repo: 'jamilasad/token-by-token',   // the public GitHub repository, as owner/name
     branch: 'main',    // the branch GitHub Pages and Colab read from
     path: '',          // folder inside the repository that holds the course; '' when it is the repository root
-    stage: 'beta'      // shown as a small tag beside the title; set to '' to remove it
+    stage: 'beta',     // shown as a small tag beside the title; set to '' to remove it
+    url: ''            // the site's address if it has its own domain, for example 'https://example.org/'; '' means GitHub Pages
   };
 
   return {

@@ -77,7 +77,10 @@ edit `assets/js/curriculum.js`; the roadmap, sidebar and sources page are genera
 
 The course can be hosted free as it is. `DEPLOY.md` has the steps for GitHub Pages and for
 one-click "Open in Colab" links on every notebook, switched on by one setting (`repo`) in
-`assets/js/curriculum.js`. `LICENSE.md` holds the license terms; put your name in it first.
+`assets/js/curriculum.js`. `LICENSE.md` holds the license terms. `tools/build_meta.py` writes the
+sharing tags and the sitemap.
+
+Published at https://jamilasad.github.io/token-by-token/ from https://github.com/jamilasad/token-by-token .
 
 ## Notes
 

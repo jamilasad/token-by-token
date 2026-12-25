@@ -50,7 +50,8 @@ def static_checks(path, cur):
             for k in ('lesson', 'practice', 'solutions'):
                 if not os.path.exists(os.path.join(ROOT, 'notebooks', wid, k + '.ipynb')):
                     errs.append('notebook not built: notebooks/%s/%s.ipynb (run tools/build_notebooks.py %s)' % (wid, k, wid))
-        if re.search(r'href="https?:', text):
+        own = re.sub(r'<!-- share:start.*?<!-- share:end -->', '', text, flags=re.S)   # the page's own address, written by tools/build_meta.py
+        if re.search(r'href="https?:', own):
             errs.append('external link in a lesson page: put sources in curriculum.js instead')
         art = re.search(r'<article[^>]*>(.*?)</article>', text, flags=re.S)
         body = re.sub(r'<(script|style|pre)[^>]*>.*?</\1>', ' ', art.group(1) if art else '', flags=re.S)
