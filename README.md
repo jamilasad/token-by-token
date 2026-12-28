@@ -88,5 +88,7 @@ Published at https://jamilasad.github.io/token-by-token/ from https://github.com
 - Progress is stored in the browser's local storage and never leaves the machine.
 - Formulas are typeset with KaTeX 0.16.11 (MIT license), bundled in `assets/vendor/katex`, so the whole course
   works offline. Only the links on the Sources page go to the web.
+- The typefaces (Inter and JetBrains Mono, SIL Open Font License 1.1) are bundled in `assets/fonts`; nothing is
+  loaded from a font service.
 - Every notebook is sized to run on a laptop CPU in about a minute, with no downloads. Topics that
   need large models or paid services use small faithful stand-ins and say how the real thing differs.

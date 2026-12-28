@@ -192,7 +192,9 @@ print("✓ Exercise 5")
 # %% [markdown]
 # ## Exercise 6 · Close the loophole
 #
-# A team trains a model to shorten a list of numbers by removing duplicates: `[3, 1, 3, 2]` should become `[3, 1, 2]` (first occurrences, original order). Their verifier is below. It pays full reward to outputs nobody wants.
+# A team trains a model to shorten a list of numbers by removing duplicates: `[3, 1, 3, 2]` should become `[3, 1, 2]` (first occurrences, original order).
+#
+# Their checker is below. A checker is the program that gives the reward. This one pays full reward to outputs nobody wants.
 #
 # 1. Write `exploit(inp)`: return an output that gets reward 1 from `weak_reward` for **every** input but is wrong for nearly all of them.
 # 2. Write `strong_reward(inp, out)`: 1.0 for exactly the right outputs and 0.0 for the rest. Do it by checking **properties**, as you would if no reference answer were available: no duplicates, nothing invented, nothing missing, order kept.
@@ -225,7 +227,7 @@ for _ in range(200):
     inp = gen.integers(0, 6, size=gen.integers(1, 8)).tolist()
     truth = list(dict.fromkeys(inp))
     hack = exploit(inp)
-    assert weak_reward(inp, hack) == 1.0, "the exploit must earn full reward from the weak verifier"
+    assert weak_reward(inp, hack) == 1.0, "the exploit must earn full reward from the weak checker"
     wrong += hack != truth
     assert strong_reward(inp, truth) == 1.0, "strong_reward rejects the correct output for %s" % inp
     assert strong_reward(inp, hack) == float(hack == truth), "strong_reward accepts the exploit for %s" % inp
@@ -248,14 +250,14 @@ print("✓ Exercise 6   the exploit was wrong on %d of 200 inputs and always got
 # **Answer.** It may depend on anything known before the action is chosen, such as the prompt or the text so far, because for a fixed state the average of the gradient of the log-probability is still zero. It may not depend on the action: then it no longer factors out of the average, and the gradient becomes biased.
 # <!-- END SOLUTION -->
 #
-# **B.** You train with a verifier for programming problems: the reward is 1 when the visible tests pass. The training reward keeps rising, and the pass rate on hidden tests stopped rising a while ago. What do you suspect, and what do you do first?
+# **B.** You train with a checker for programming problems: the reward is 1 when the visible tests pass. The training reward keeps rising, and the pass rate on hidden tests stopped rising a while ago. What do you suspect, and what do you do first?
 #
 # <!-- BEGIN SOLUTION -->
-# **Answer.** The model is probably passing visible tests by means that do not generalize, for example special-casing their inputs. First read a sample of high-reward outputs that fail the hidden tests. Then change the reward (more tests, randomized inputs, no access to the test files) and consider stopping at the checkpoint where the hidden pass rate peaked.
+# **Answer.** The model is probably passing visible tests by means that do not generalize, for example special-casing their inputs. First read a sample of high-reward outputs that fail the hidden tests. Then change the reward (more tests, randomized inputs, no access to the test files) and consider going back to the saved model where the hidden pass rate was highest.
 # <!-- END SOLUTION -->
 #
 # **C.** Every response in a group gets reward 0. What does the group-relative update do for this prompt, and what could you change so that the prompt becomes useful?
 #
 # <!-- BEGIN SOLUTION -->
-# **Answer.** All advantages are zero, so the prompt contributes nothing. You could draw more responses per prompt, start with easier versions of the problem and move up, or add partial credit. Partial credit has a price: it is a proxy, and proxies can be exploited.
+# **Answer.** All advantages are zero, so the prompt contributes nothing. You could draw more responses per prompt, start with easier versions of the problem and move up, or add partial credit. Partial credit has a price: it only stands in for the goal, and training finds such gaps.
 # <!-- END SOLUTION -->

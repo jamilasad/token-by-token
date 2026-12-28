@@ -23,167 +23,388 @@
 </head>
 <body data-page="lesson" data-id="w28">
 <main id="main">
-<article class="lesson">
+<article class="lesson v2 say-plain">
 
 <header class="lesson-head">
   <h1>Fine-tuning for classification</h1>
-  <p class="lede">You have a model that predicts the next word. Somebody needs a model that says whether a review is a complaint, and has 48 labeled examples. This week you turn the first into the second by replacing one layer, and you learn to check that the result is as good as it looks.</p>
+  <p class="lede">You have a model that predicts the next word. Somebody needs a model that says whether a review is a complaint, and has 48 labeled examples. This week you replace one layer, and the first model becomes the second. Then you check that the result is as good as it looks.</p>
 </header>
 
+<section id="before">
+  <h2>Before you start</h2>
+  <p>This lesson uses four ideas from earlier weeks. <mark>Click one for a one-minute recap.</mark> It opens beside the lesson, so you keep your place.</p>
+  <ol id="prereq"></ol>
+</section>
+
 <section id="where">
-  <h2>Where we are</h2>
-  <p>In phase 5 you trained language models from random weights and learned to evaluate them. That is expensive, and it produces a general text predictor, which is rarely what anyone wants to use directly. Phase 6 is about the step after: taking a trained model and shaping what it does. We begin with the plainest version of that step, a model that reads a text and outputs one label. Next week the output becomes text again.</p>
-  <p>Continuing to train an already trained model on new data for a new purpose is called <span class="term">fine-tuning</span>. The first training run, on lots of unlabeled text, is called <span class="term">pretraining</span>. By the end of the week you will be able to:</p>
+  <h2>The plan for this week</h2>
+  <p>You have trained language models from random weights, and you have learned to evaluate them. That is expensive. The result is a general text predictor, and few people want to use one directly.</p>
+  <p>Now comes the step after that. We take a trained model and shape what it does. We begin with the plainest version: a model that reads a text and gives one label. Next week <a href="w29-instruction-tuning.html#continue">the output becomes text again</a>.</p>
+  <p>Two words for the two training runs:</p>
+  <ul class="points">
+    <li class="x"><strong>First run.</strong> The model learns from a lot of text without labels. This is called <span class="term">pretraining</span>.</li>
+    <li class="w"><strong>Second run.</strong> The trained model learns from new data, for a new purpose. This is called <span class="term">fine-tuning</span>.</li>
+  </ul>
+  <p>The story has four stops:</p>
+  <ol class="storymap scene">
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M62 5l-6 54" class="border" style="stroke-width:2.5"/><circle cx="24" cy="20" r="5" class="fo dot"/><circle cx="38" cy="32" r="5" class="fo dot"/><circle cx="20" cy="42" r="5" class="fo dot"/><circle cx="42" cy="50" r="5" class="fo dot"/><rect x="77" y="11" width="9" height="9" rx="1.5" class="fe"/><rect x="93" y="24" width="9" height="9" rx="1.5" class="fe"/><rect x="75" y="35" width="9" height="9" rx="1.5" class="fe"/><rect x="94" y="46" width="9" height="9" rx="1.5" class="fe"/></svg><strong>What does the model already know?</strong><span>A look inside, before any label is used.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><g class="soft"><rect x="36" y="27" width="48" height="8" rx="3" class="fx"/><rect x="36" y="38" width="48" height="8" rx="3" class="fx"/><rect x="36" y="49" width="48" height="8" rx="3" class="fx"/></g><rect x="50" y="7" width="20" height="9" rx="3" class="fw"/><path d="M60 18v6" class="axis"/></svg><strong>Give it a new head</strong><span>And read the right token.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><rect x="50" y="5" width="20" height="8" rx="3" class="fw"/><rect x="36" y="16" width="48" height="9" rx="3" class="fw"/><rect x="36" y="28" width="48" height="9" rx="3" class="dim" style="opacity:.45"/><rect x="36" y="40" width="48" height="9" rx="3" class="dim" style="opacity:.45"/><rect x="36" y="52" width="48" height="9" rx="3" class="dim" style="opacity:.45"/><path d="M95 9v20M91 24l4 6 4-6" class="sw" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><strong>Decide what may change</strong><span>Freeze the body, or open part of it.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><circle cx="16" cy="18" r="4" class="fo"/><circle cx="29" cy="18" r="4" class="fo"/><circle cx="42" cy="18" r="4" class="fo"/><rect x="51" y="14" width="8" height="8" rx="1.5" class="fe"/><circle cx="68" cy="18" r="4" class="fo"/><circle cx="81" cy="18" r="4" class="fo"/><circle cx="94" cy="18" r="4" class="fo"/><circle cx="107" cy="18" r="4" class="fo"/><path d="M14 56h92" class="axis"/><rect x="28" y="33" width="16" height="22" rx="3" class="ft"/><rect x="76" y="47" width="16" height="8" rx="3" class="ft"/><path d="M52 42h15M63 38l5 4-5 4" class="axis" style="stroke-width:2"/></svg><strong>Is it as good as it looks?</strong><span>Rare classes, and lost skills.</span></li>
+  </ol>
+  <p>One question leads the whole week: <mark>you have 48 labeled reviews. How can a model learn from so few?</mark></p>
+  <p>One picture leads the week too. Think of a language model as a tall body with a head on top. We take the head off and put a much smaller one on:</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 212" role="img" aria-label="Two towers of five blue blocks. The first has a wide teal head that asks: which word comes next? The second has a small amber head that asks: complaint or fine?">
+      <g class="soft">
+        <rect x="52" y="92" width="116" height="18" rx="5" class="fx"/><rect x="52" y="114" width="116" height="18" rx="5" class="fx"/><rect x="52" y="136" width="116" height="18" rx="5" class="fx"/><rect x="52" y="158" width="116" height="18" rx="5" class="fx"/><rect x="52" y="180" width="116" height="18" rx="5" class="fx"/>
+        <rect x="272" y="92" width="116" height="18" rx="5" class="fx"/><rect x="272" y="114" width="116" height="18" rx="5" class="fx"/><rect x="272" y="136" width="116" height="18" rx="5" class="fx"/><rect x="272" y="158" width="116" height="18" rx="5" class="fx"/><rect x="272" y="180" width="116" height="18" rx="5" class="fx"/>
+      </g>
+      <rect x="32" y="58" width="156" height="28" rx="6" class="ft"/>
+      <rect x="312" y="64" width="36" height="22" rx="6" class="fw"/>
+      <text x="110" y="24" text-anchor="middle" font-size="16" font-weight="700">old head:</text><text x="110" y="45" text-anchor="middle" font-size="16">which word is next?</text>
+      <text x="330" y="24" text-anchor="middle" font-size="16" font-weight="700">new head:</text><text x="330" y="45" text-anchor="middle" font-size="16">complaint or fine?</text>
+      <path d="M200 145h36M228 138l9 7-9 7" class="axis" style="stroke-width:3"/>
+      <text x="219" y="126" text-anchor="middle" font-size="16">swap</text>
+    </svg>
+    <figcaption><strong>Same body, new head.</strong> The blue blocks are the body, and its weights are already trained. The teal head gives one score for each word. The amber head gives one score for each class, so it is far smaller.</figcaption>
+  </figure>
+  <p>By the end of the week you will be able to:</p>
   <ul class="objectives">
     <li>Explain why a pretrained model needs far fewer labels than a model trained from scratch.</li>
     <li>Replace a language-model head with a classification head, and choose which token's vector to classify from.</li>
     <li>Freeze and unfreeze parts of a model, and count what is left to train.</li>
-    <li>Compute precision, recall and F1 from a confusion matrix, and pick a decision threshold when one class is rare.</li>
+    <li>Compute precision, recall and F1 from a confusion matrix, and pick a threshold when one class is rare.</li>
     <li>Measure what a model forgot while it was learning its new task.</li>
+  </ul>
+  <h3>What the colors mean</h3>
+  <p>Every picture this week uses the same colors:</p>
+  <ul class="points">
+    <li class="x"><span class="k k-x">Blue</span>: the body, with weights that are already trained.</li>
+    <li class="w"><span class="k k-w">Amber</span>: the new head, and all parts that train now.</li>
+    <li class="o"><span class="k k-o">Green</span>: ordinary reviews, and right decisions.</li>
+    <li class="e"><span class="k k-e">Rose</span>: complaints, and wrong decisions.</li>
+    <li class="t"><span class="k k-t">Teal</span>: the old skill, predicting the next word.</li>
+    <li><strong>Gray</strong>: frozen, or not used.</li>
   </ul>
 </section>
 
-<section id="transfer">
-  <h2>Why anything transfers</h2>
-  <p>Say you want to flag complaints among short reviews. You could build a small network with random weights and train it on your 48 labeled reviews. It would memorize them. Then a customer writes “the room was gloomy”, a word that is not in your 48 examples, and the network has nothing to go on. To it, “gloomy” is an arbitrary row number.</p>
-  <p>Now consider a language model that has read thousands of unlabeled reviews. Nobody told it which were complaints. But it was asked, over and over, to predict the next word, and after “the room was gloomy” the next words were things like “sadly we left early”, while after “the room was lovely” they were things like “happily we stayed longer”. To predict well, the model had to build an internal signal that separates the two. That signal sits in its hidden vectors, ready to be reused.</p>
-  <p>Reusing what was learned on one task for another is called <span class="term">transfer learning</span>. It works when the second task depends on distinctions that the first task already forced the model to make. Next-word prediction is a remarkably broad first task, because nearly everything about a text (its topic, its grammar, its mood) helps to predict the next word a little.</p>
-  <p>The lesson notebook runs this exact comparison. A tiny GPT is pretrained on unlabeled reviews and then fine-tuned on 48 labels that cover only 10 of 32 adjectives. The test reviews use the other 22. The results from the notebook's own run:</p>
+<section id="transfer" class="step" data-min="20">
+  <h2>What the body knows</h2>
+  <p class="why"><b>Why start here</b> We have a model that predicts words, and 48 labels. Let us see what is already inside it.</p>
+  <p>You want to find the complaints among short reviews. A person has read 48 reviews and has given each one a label: “complaint” or “fine”.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 178" role="img" aria-label="Four review cards. The waiter was rude: complaint. My lamp is not awful: fine. The song was broken: complaint. The room was gloomy: question mark.">
+      <g class="soft"><rect x="12" y="12" width="202" height="70" rx="10" class="card"/><rect x="226" y="12" width="202" height="70" rx="10" class="card"/><rect x="12" y="96" width="202" height="70" rx="10" class="card"/><rect x="226" y="96" width="202" height="70" rx="10" class="card"/></g>
+      <text x="28" y="40" font-size="16">the waiter was rude</text><rect x="28" y="54" width="13" height="13" rx="2.5" class="fe"/><text x="48" y="66" font-size="16" font-weight="700">complaint</text>
+      <text x="242" y="40" font-size="16">my lamp is not awful</text><circle cx="248.5" cy="60.5" r="7" class="fo"/><text x="262" y="66" font-size="16" font-weight="700">fine</text>
+      <text x="28" y="124" font-size="16">the song was broken</text><rect x="28" y="138" width="13" height="13" rx="2.5" class="fe"/><text x="48" y="150" font-size="16" font-weight="700">complaint</text>
+      <text x="242" y="124" font-size="16">the room was gloomy</text><circle cx="248.5" cy="144.5" r="6" class="line" stroke-width="2"/><text x="262" y="150" font-size="16" font-weight="700">?</text>
+    </svg>
+    <figcaption><strong>Three reviews with a label, and a new one.</strong> A rose square marks a complaint, and a green circle marks a review that is fine. The word “gloomy” stands in none of the 48 labeled reviews.</figcaption>
+  </figure>
+  <ul class="points">
+    <li><strong>Few words have a label.</strong> The reviews use 32 adjectives, such as “lovely” and “gloomy”. Only 10 of them stand in the labeled reviews. The other 22 have no label.</li>
+    <li class="e"><strong>A network with random weights</strong> would memorize the 48 reviews. Then “gloomy” comes, and it has nothing to go on. To this network the word is only a row number.</li>
+    <li class="t"><strong>A language model</strong> has read thousands of reviews without labels. Nobody told it which ones are complaints. It had one job: <a data-recap="w12-1" href="w12-language-models.html#task">predict the next word</a>, again and again.</li>
+  </ul>
+  <p>Do that job once yourself:</p>
+  <div id="t1"></div>
+  <p>So the model had to build a signal inside that separates good words from bad ones. The signal sits in its hidden vectors. You know <a data-recap="w14-5" href="w14-embeddings.html#llm">such a space of vectors</a> already. The simulator draws it as a map.</p>
+
+  <figure class="viz" id="v-transfer">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The map inside.</strong> Each mark is one adjective, placed by the hidden vector of “the soup was …”. A green circle is a good word, a rose square is a bad one, and gray has no label. Press Next to see the map before and after pretraining, and a line made from ten labels. In the last step you place the line yourself. The places are real numbers from the notebook's small model. A vector there has 48 numbers, and the map shows the two directions in which the vectors differ most.</figcaption>
+  </figure>
+
+  <p>Reusing what was learned on one task for another task is called <span class="term">transfer learning</span>.</p>
+  <ul class="points">
+    <li class="t"><strong>When it works.</strong> The second task needs distinctions that the first task already forced the model to make.</li>
+    <li class="t"><strong>Why the next word is a good first task.</strong> Nearly everything about a text helps a little to predict the next word: its topic, its grammar, its mood. So this one task teaches a lot.</li>
+  </ul>
+  <h3>The full test</h3>
+  <p>The map uses one short sentence for each word. The notebook makes the full test with whole reviews. Each model trains on the same 48 labels.</p>
+  <p>The test reviews use the other 22 adjectives. A score of 1.00 means that all answers are right. A score of 0.50 is no better than a coin.</p>
   <table>
-    <thead><tr><th>Model</th><th>Accuracy on its 48 training reviews</th><th>Accuracy on reviews with unseen adjectives</th></tr></thead>
+    <thead><tr><th>Model</th><th>Its 48 labeled reviews</th><th>Reviews with the other 22 adjectives</th></tr></thead>
     <tbody>
-      <tr><td>Random weights, trained on the labels</td><td>1.00</td><td>0.48</td></tr>
+      <tr><td>Random weights, every layer trained on the labels</td><td>1.00</td><td>0.48</td></tr>
       <tr><td>Pretrained, only a new last layer trained</td><td>0.96</td><td>0.81</td></tr>
       <tr><td>Pretrained, every layer trained</td><td>1.00</td><td>0.83</td></tr>
     </tbody>
   </table>
-  <p>The model trained from scratch fits its examples perfectly and then guesses. The pretrained one carries over. Its remaining mistakes are nearly all on adjectives that were rare in the pretraining text. Fine-tuning can only draw on what pretraining put there.</p>
+  <ul class="points">
+    <li class="e"><strong>From random weights</strong> the model fits its examples perfectly. On new words it guesses.</li>
+    <li class="o"><strong>The pretrained model</strong> carries over to new words. Its mistakes are nearly all on adjectives that were rare in the pretraining text.</li>
+    <li><strong>The limit.</strong> Fine-tuning can only draw on what pretraining put there.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> A pretrained model needs few labels. Predicting the next word has already taught it to tell the cases apart.</p>
+  <div id="c1"></div>
 </section>
 
-<section id="head">
-  <h2>Replacing the output head</h2>
-  <p>Recall the shape of a GPT from week 21. Token embeddings go in, a stack of blocks transforms them, and out comes one hidden vector per token. A last linear layer, the <span class="term">head</span>, turns each hidden vector into one score per vocabulary entry. Everything before the head is called the <span class="term">body</span>, or backbone.</p>
-  <p>For classification the body is what we want to keep. The head answers the wrong question: it says which word comes next. So we remove it and attach a new one that maps the same hidden vector to one score per <em>class</em>. For two classes and hidden vectors of size \(d\), the new head is a \(d \times 2\) matrix plus 2 biases. It starts out random, and it is tiny. Step through the swap.</p>
+<section id="head" class="step" data-min="16">
+  <h2>A new last layer</h2>
+  <p class="why"><b>Why now</b> The knowledge is there. The last layer answers the wrong question.</p>
+  <p>Think of <a data-recap="w21-2" href="w21-build-gpt.html#model">the GPT you built</a>. Token vectors go in, and a stack of blocks changes them. One hidden vector for each token comes out. Then one last layer follows.</p>
+  <ul class="points">
+    <li class="t"><strong>The <span class="term">head</span></strong> is that last linear layer. It turns each hidden vector into one score for every word of the vocabulary.</li>
+    <li class="x"><strong>The <span class="term">body</span></strong>, or backbone, is everything before the head.</li>
+  </ul>
+  <p>We want to keep the body. The old head says which word comes next, and that is not our question. So we take it off and attach a new one. It gives one score for each <em>class</em>.</p>
+  <div id="t2"></div>
 
   <figure class="viz" id="v-swap">
     <div class="viz-stage"></div>
-    <figcaption><strong>Changing the last layer.</strong> A made-up body has produced one hidden vector of six numbers for each token of “the room was gloomy”. The steps remove the language-model head, attach a two-class head, and compute the class probabilities from the last token's vector. All numbers here come from seeded random weights, so the prediction means nothing until the head is trained; the shapes and the arithmetic are the real ones.</figcaption>
+    <figcaption><strong>Change the last layer.</strong> The body has made one hidden vector of six numbers for each token of “the room was gloomy”. Each row of a head holds six weights, one for each number of the vector. Press Next to take the old head off, to attach a new one, and to compute its two scores. In the last step you size a head yourself. All weights on this board come from seeded random numbers. The shapes and the arithmetic are the real ones.</figcaption>
   </figure>
 
-  <p>Look at the parameter counts as you step. In GPT-2 small, whose hidden vectors have 768 numbers, a two-class head has \(768 \times 2 + 2 = 1{,}538\) parameters, attached to a body of about 124 million. Those 1,538 numbers are the only ones that start from nothing. The loss is the cross-entropy you know, now over two classes in place of the whole vocabulary.</p>
+  <p>Write \(d\) for the length of a hidden vector and \(k\) for the number of classes. A bias is one extra number that is added to a score. The simulator left the biases out until its last step. With them, the new head has this many numbers:</p>
+  <div class="math-block">\[ {\underbrace{\kw{d \times k}}_{\text{weights}} + \underbrace{\kw{k}}_{\text{biases}}} \]</div>
+  <p>For GPT-2 small, with two classes:</p>
+  <div class="math-block">\[ {768 \times 2 + 2 = 1{,}538} \]</div>
+  <ul class="points">
+    <li class="w"><strong>The new head is tiny.</strong> Its 1,538 numbers sit on a body of about 124&nbsp;million. They are the only ones that start from nothing.</li>
+    <li><strong>The loss stays the same kind.</strong> It is the <a data-recap="w05-4" href="w05-probability.html#cross-entropy">cross-entropy</a> you know. It now runs over two classes in place of the whole vocabulary.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> To classify, keep the trained body and replace the head. The new head gives one score for each class, not one for each word.</p>
+  <div id="c2"></div>
 </section>
 
-<section id="position">
-  <h2>Which token do you classify from?</h2>
-  <p>The body gives one vector per token, but we need one answer per text. Which vector should the head read? In a GPT the answer follows from the causal mask of week 18. Each token may attend only to itself and to earlier tokens. The first token's vector has seen one word. The last token's vector has seen them all.</p>
+<section id="position" class="step" data-min="18">
+  <h2>Which token do you read?</h2>
+  <p class="why"><b>Why now</b> The new head reads one vector. There is one for each token, so we must choose.</p>
+  <p>We need one answer for each text. In a GPT the <a data-recap="w18-3" href="w18-multi-head-masking.html#causal">causal mask</a> settles the choice. Each token may use only itself and the tokens before it.</p>
+  <p>The simulator shows what each vector has seen. <mark>Stay in the first run, “Last real token”, for now.</mark></p>
 
   <figure class="viz" id="v-last">
     <div class="viz-stage"></div>
-    <figcaption><strong>Who has seen what.</strong> Each row is a token's output vector, and the filled cells in that row are the tokens it could attend to. Type your own text, choose a row with the slider (or tap it), and switch between a decoder with a causal mask and an encoder without one. Add padding to see why “the last column” and “the last real token” are different things.</figcaption>
+    <figcaption><strong>Who has seen what.</strong> Each row is the vector of one token. A blue cell means that this vector has seen that word. Press Next to compare a decoder with an encoder, and to put two texts into one batch. In the last step, type your own text and choose a row, with the slider or with a tap. The second run has a mistake.</figcaption>
   </figure>
 
-  <p>Set the slider to the second row in decoder mode: a classifier reading there would have to decide before the adjective arrives. The notebook tests this and gets 0.49 when classifying from the first word (guessing) and 0.80 from the last. Then switch to the encoder. Every row is full, so any position will do. Encoder models such as BERT (week 26) put a special token at the front of every text for this purpose and classify from its vector.</p>
-  <p>Now turn on padding. Texts in a batch have different lengths, so short ones are filled up with a padding token to make a rectangle. If you pick the last <em>column</em>, you read a padding token's vector for every short text. Keep the true lengths and index with them:</p>
+  <ul class="points">
+    <li class="o"><strong>The first word is not enough.</strong> The notebook trains a separate small head for each place. The one at the first word reaches 0.49, no better than a coin. The one at the last word reaches 0.80.</li>
+    <li class="x"><strong>In an encoder, any place will do.</strong> Models such as <a data-recap="w26-1" href="w26-model-families.html#mlm">BERT</a> put a special token at the front of every text for this purpose. They classify from its vector.</li>
+  </ul>
+  <h3>Texts of different length</h3>
+  <p>The texts in one batch have different lengths. Short ones are filled up with a padding token, written <code>&lt;pad&gt;</code>. So the batch becomes a rectangle.</p>
+  <div id="t3"></div>
+  <p>The code keeps the true length of each text and uses it to choose. Read its lines first. The last column shows the shape, or the values for the batch of the box:</p>
+  <table>
+    <thead><tr><th>Line</th><th>What it does</th><th>Shape or values</th></tr></thead>
+    <tbody>
+      <tr><td><code>gpt.<wbr>tok.<wbr>embedding_<wbr>dim</code></td><td>Reads \(d\), the length of a hidden vector, from the body.</td><td>768 in GPT-2 small</td></tr>
+      <tr><td><code>nn.<wbr>Linear(<wbr>…, classes)</code></td><td>Makes the new head, with random weights.</td><td>\(d\) numbers in, 2 out</td></tr>
+      <tr><td><code>self.<wbr>gpt.<wbr>hidden(<wbr>ids)</code></td><td>Runs the body.</td><td>(batch, time, \(d\))</td></tr>
+      <tr><td><code>torch.<wbr>arange(<wbr>len(ids))</code></td><td>Counts the texts.</td><td>0, 1, 2, 3</td></tr>
+      <tr><td><code>lengths - 1</code></td><td>Finds the last real token. Python counts from 0.</td><td>4, 7, 2, 6</td></tr>
+      <tr><td><code>h[…, …]</code></td><td>Takes one vector from each text.</td><td>(batch, \(d\))</td></tr>
+      <tr><td><code>self.<wbr>head(<wbr>last)</code></td><td>Gives two scores for each text.</td><td>(batch, classes)</td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">class Classifier(nn.Module):
-    def __init__(self, gpt, d, classes=2):
+    def __init__(self, gpt, classes=2):
         super().__init__()
-        self.gpt, self.head = gpt, nn.Linear(d, classes)    # new, random head
+        self.gpt = gpt
+        self.head = nn.Linear(gpt.tok.embedding_dim, classes)
 
     def forward(self, ids, lengths):
-        h = self.gpt.hidden(ids)                            # (batch, time, d)
-        last = h[torch.arange(len(ids)), lengths - 1]       # (batch, d): last REAL token
-        return self.head(last)                              # (batch, classes)</code></pre>
+        h = self.gpt.hidden(ids)
+        last = h[torch.arange(len(ids)), lengths - 1]
+        return self.head(last)</code></pre>
+  <p>What does the mistake cost? The notebook measures it with one trained head. At the last real token it reaches 0.813. At the last column it reaches 0.508, no better than a coin. In that test batch, 565 of the 600 reviews are shorter than the longest one.</p>
+  <p class="keep"><b>Keep this</b> In a decoder, classify from the last real token of each text. It is the only place that has seen the whole text.</p>
+  <div id="c3"></div>
 </section>
 
-<section id="freeze">
-  <h2>What to freeze, what to train</h2>
-  <p>You have a random head on a trained body. Should training change the body too? A parameter that is held fixed is called <span class="term">frozen</span>. In PyTorch you set <code>requires_grad = False</code> on it: no gradient is computed for it and the optimizer leaves it alone. There are three common choices.</p>
-  <ul>
-    <li><strong>Head only</strong> (also called a <span class="term">linear probe</span>). The body is a fixed feature extractor. It is fast, needs little memory, is hard to overfit and forgets nothing. It fails when the feature you need is not already laid out so that a straight line can separate it.</li>
-    <li><strong>Head plus the last few blocks.</strong> The early blocks, which handle general things such as spelling and local grammar, stay. The late ones adapt to the task.</li>
-    <li><strong>Everything</strong>, known as <span class="term">full fine-tuning</span>. It has the most room to improve, costs the most, and can both overfit and forget.</li>
+<section id="freeze" class="step" data-min="18">
+  <h2>What may change?</h2>
+  <p class="why"><b>Why now</b> The head is new. Should the body change too?</p>
+  <p>A parameter that is held fixed is called <span class="term">frozen</span>. In PyTorch you set <code>requires_grad = False</code> on it. Then it gets no gradient, and the optimizer leaves it alone.</p>
+  <p>There are three common choices:</p>
+  <ul class="points">
+    <li class="w"><strong>Head only,</strong> also called a <span class="term">linear probe</span>. The body stays as it is. This is fast, needs little memory, is hard to overfit and forgets nothing. It fails when no straight line in the hidden vectors separates the classes.</li>
+    <li class="w"><strong>Head and the last few blocks.</strong> The early blocks handle general things, such as spelling and local grammar. They stay. The late ones adapt to the task.</li>
+    <li class="w"><strong>Everything,</strong> known as <span class="term">full fine-tuning</span>. It has the most room to improve and costs the most. It can overfit, and it can forget.</li>
   </ul>
+  <p>The simulator shows the price of each choice for GPT-2 small. Training stores three extra numbers for each trained number: its gradient, and <a data-recap="w11-5" href="w11-training-deep-nets.html#regularize">two running averages of AdamW</a>. Each takes <a data-recap="w25-1" href="w25-compute-scaling.html#memory">4 bytes</a>, so one trained number costs 12 extra bytes.</p>
 
   <figure class="viz" id="v-freeze">
     <div class="viz-stage"></div>
-    <figcaption><strong>Which layers train?</strong> The parts of a GPT-2-style model with a two-class head, with parameter counts computed from the published layer sizes. Amber parts are trainable, gray parts are frozen. Tap a part to switch it, or use the slider to open blocks from the top. The readout gives the trainable share, the extra memory training needs for gradients and AdamW's two running averages at 4 bytes per number, and how far down the backward pass must travel.</figcaption>
+    <figcaption><strong>Open from the top.</strong> The tower is GPT-2 small with a two-class head. Its counts come from the published layer sizes. A part is as tall as its share of the model. Only the head and the final norm are drawn too tall. Amber parts train, and gray parts are frozen. Press Next to open parts and to follow the gradient. In the last step, tap a part or use the slider.</figcaption>
   </figure>
 
-  <p>Open one block of the small model: about 7.1 million parameters, near 6 percent. Now freeze everything and open only block 1. The trainable count is the same, but the gradient has to travel back through all the blocks above it to get there, so the backward pass is long again. That is why people unfreeze from the top.</p>
+  <ul class="points">
+    <li class="w"><strong>One open block</strong> of GPT-2 small has about 7.1&nbsp;million numbers. That is near 6&nbsp;% of the model.</li>
+    <li><strong>A deep block costs more time.</strong> It has as many numbers as the last block, but the gradient must first pass every block over it. That is why people open blocks from the top.</li>
+  </ul>
+  <p>In a larger model one block is a smaller share:</p>
+  <table>
+    <thead><tr><th>Model</th><th>Head and one open block</th><th>Share of the model</th></tr></thead>
+    <tbody>
+      <tr><td>GPT-2 small, 12 blocks</td><td>7.1&nbsp;million numbers, 85&nbsp;MB more memory</td><td>5.7&nbsp;%</td></tr>
+      <tr><td>GPT-2 medium, 24 blocks</td><td>12.6&nbsp;million numbers, 151&nbsp;MB more memory</td><td>3.6&nbsp;%</td></tr>
+      <tr><td>GPT-2 XL, 48 blocks</td><td>30.7&nbsp;million numbers, 369&nbsp;MB more memory</td><td>2.0&nbsp;%</td></tr>
+    </tbody>
+  </table>
   <h3>Smaller steps for trained weights</h3>
-  <p>The head is random and needs to move far. The body is already good and should move a little. During the first steps the random head sends large, meaningless gradients down into the body, and a big learning rate lets them wreck features that took a long pretraining run to build. The usual answer is two learning rates, for example ten times smaller for the body:</p>
-<pre><code class="language-python">for p in clf.gpt.parameters():               # freeze the whole body...
+  <ul class="points">
+    <li class="w"><strong>The head is random.</strong> It must move far.</li>
+    <li class="x"><strong>The body is already good.</strong> It should move a little.</li>
+    <li class="e"><strong>The danger is at the start.</strong> The random head sends large, meaningless gradients down into the body. With a big learning rate they damage features that took a long pretraining run to build.</li>
+  </ul>
+  <p>The usual answer is two learning rates. The one for the body is, for example, ten times smaller. Here are the important lines:</p>
+  <table>
+    <thead><tr><th>Line</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>p.<wbr>requires_<wbr>grad = False</code></td><td>Freezes one table of weights. The loop does this for the whole body.</td></tr>
+      <tr><td><code>clf.<wbr>gpt.<wbr>blocks[-1]</code></td><td>The last block. In Python, −1 counts from the end.</td></tr>
+      <tr><td><code>p.<wbr>requires_<wbr>grad = True</code></td><td>Opens one table of that block again.</td></tr>
+      <tr><td><code>"lr": 3e-3</code></td><td>0.003 for the head: new weights, large steps.</td></tr>
+      <tr><td><code>"lr": 3e-4</code></td><td>0.0003 for the open block: trained weights, small steps.</td></tr>
+    </tbody>
+  </table>
+<pre><code class="language-python"># freeze the whole body
+for p in clf.gpt.parameters():
     p.requires_grad = False
-for p in clf.gpt.blocks[-1].parameters():    # ...then open the last block
-    p.requires_grad = True
 
-optimizer = torch.optim.AdamW([
-    {"params": clf.head.parameters(),           "lr": 3e-3},   # new weights
-    {"params": clf.gpt.blocks[-1].parameters(), "lr": 3e-4},   # pretrained weights
+# then open the last block
+for p in clf.gpt.blocks[-1].parameters():
+    p.requires_grad = True</code></pre>
+<pre><code class="language-python">opt = torch.optim.AdamW([
+    {"params": clf.head.parameters(), "lr": 3e-3},
+    {"params": clf.gpt.blocks[-1].parameters(), "lr": 3e-4},
 ])</code></pre>
-  <p>A related habit is to train the head alone first, and open part of the body once the head is sensible.</p>
+  <p>A related habit is to train the head alone first. Open part of the body once the head gives sensible answers.</p>
+  <p class="keep"><b>Keep this</b> Start with the head alone. Then open blocks from the top, with a smaller learning rate than the head has.</p>
+  <div id="c4"></div>
 </section>
 
-<section id="imbalance">
+<section id="imbalance" class="step" data-min="26">
   <h2>When one class is rare</h2>
-  <p>Suppose 1 review in 10 is a complaint. A program that always answers “not a complaint” has 90 percent accuracy and is worthless. When classes are unequal in size, called <span class="term">class imbalance</span>, accuracy mostly measures how common the common class is.</p>
-  <p>So count the four things that can happen. Call the class you are looking for <em>positive</em>. Of 1,000 reviews with 100 complaints, say a model flags 90 and is right about 60 of them. Then:</p>
-  <ul>
-    <li>60 <span class="term">true positives</span>: complaints it flagged.</li>
-    <li>30 <span class="term">false positives</span>: ordinary reviews it flagged by mistake.</li>
-    <li>40 <span class="term">false negatives</span>: complaints it missed.</li>
-    <li>870 <span class="term">true negatives</span>: ordinary reviews it left alone.</li>
+  <p class="why"><b>Why now</b> The model now gives a number for each review. When is that number a complaint?</p>
+  <p>First we need a fair way to count. Say 1 review in 10 is a complaint. When the classes differ this much in size, we speak of <span class="term">class imbalance</span>.</p>
+  <p>Then accuracy, the share of right answers, mostly measures how common the common class is. The simulator starts with the laziest program there is. <mark>It always answers “fine”.</mark></p>
+
+  <figure class="viz" id="v-count">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Four things can happen.</strong> Each rose square is a complaint, and each green dot is an ordinary review. There are 1,000 reviews, and 100 are complaints. Press Next to see a lazy program and a real model at work. Then two scores are computed from the four boxes. In the last step, choose how many complaints a model finds and how many false flags it raises.</figcaption>
+  </figure>
+
+  <p>The class we look for is called <em>positive</em>. Here it is the complaints. The four boxes have names, and the table of the four is called the <span class="term">confusion matrix</span>:</p>
+  <table>
+    <thead><tr><th></th><th>Flagged</th><th>Not flagged</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Complaint</strong></td><td>60 <span class="term">true positives</span> (TP): found</td><td>40 <span class="term">false negatives</span> (FN): missed</td></tr>
+      <tr><td><strong>Fine</strong></td><td>30 <span class="term">false positives</span> (FP): false flags</td><td>870 <span class="term">true negatives</span> (TN): left alone</td></tr>
+    </tbody>
+  </table>
+  <p>Two questions about this table matter:</p>
+  <ul class="points">
+    <li class="e"><strong>When the model raises a flag, how often is it right?</strong> That is its <span class="term">precision</span>.</li>
+    <li class="e"><strong>Of all the real complaints, how many did it find?</strong> That is its <span class="term">recall</span>.</li>
   </ul>
-  <p>This two-by-two table is the <span class="term">confusion matrix</span>, and two questions about it matter. <em>When it raises a flag, how often is it right?</em> That is <span class="term">precision</span>. <em>Of all the real complaints, how many did it find?</em> That is <span class="term">recall</span>.</p>
-  <div class="math-block">\[ \text{precision} = \frac{TP}{TP+FP} = \frac{60}{90} \approx 0.67 \qquad\quad \text{recall} = \frac{TP}{TP+FN} = \frac{60}{100} = 0.60 \]</div>
-  <p>You can always buy one with the other: flag everything and recall is 1, flag only the single surest case and precision is probably 1. The <span class="term">F1 score</span> from week 27 combines the two in a way that is low if either is low: \(F_1 = 2PR/(P+R)\), here about 0.63. Meanwhile the accuracy of this model is \((60+870)/1000 = 0.93\), hardly above the do-nothing program.</p>
-  <p>The model outputs a probability, and you turn it into a decision with a <span class="term">threshold</span>. The habit of cutting at 0.5 is only a habit.</p>
+  <div id="t4"></div>
+  <p>As formulas, with the numbers of the 1,000 reviews:</p>
+  <div class="math-block">\[ {\text{precision} = \frac{TP}{TP+FP} = \frac{60}{90} \approx 0.67} \]</div>
+  <div class="math-block">\[ {\text{recall} = \frac{TP}{TP+FN} = \frac{60}{100} = 0.60} \]</div>
+  <p>You can always raise one and lose some of the other. Flag everything, and recall is 1. Flag only the single surest case, and precision is probably 1.</p>
+  <p>The <a data-recap="w27-3" href="w27-evaluation.html#benchmarks">F1 score</a> combines the two. It is low if either of them is low. Write \(P\) for precision and \(R\) for recall:</p>
+  <div class="math-block">\[ {F_1 = \frac{2PR}{P+R}} \;{\approx 0.63} \]</div>
+  <p>The accuracy of this model is \({(60 + 870)/1000} = 0.93\). That is hardly better than the 0.90 of the lazy program.</p>
+  <p class="keep"><b>Keep this</b> Precision asks how many flags were right. Recall asks how many of the real cases were found.</p>
+
+  <h3>Move the line</h3>
+  <p>The model gives a chance between 0 and 1. You turn it into a decision with a <span class="term">threshold</span>. A review is flagged when its score reaches the threshold. Cutting at 0.5 is only a habit.</p>
 
   <figure class="viz" id="v-threshold">
     <div class="viz-stage"></div>
-    <figcaption><strong>Moving the threshold.</strong> A thousand simulated reviews, each with a score from an imperfect classifier. Complaints are amber and drawn from a higher bell curve than ordinary reviews, in blue. Everything to the right of the line is flagged. Move the threshold, make complaints rarer, or make the classifier better at separating the two, and watch the four counts and the scores computed from them.</figcaption>
+    <figcaption><strong>Move the line.</strong> A thousand simulated reviews, each with a score from an imperfect classifier. Complaints are rose, and ordinary reviews are green. All reviews from the line on are flagged. Press Next to move the line and to make complaints rarer. In the last step you have three sliders: the threshold, the share of complaints, and the quality. Quality means how well the classifier separates the two groups.</figcaption>
   </figure>
 
-  <p>Put complaints at 2 percent and leave the threshold at 0.5. Accuracy stays high while precision falls apart, because even a small error rate on a huge class produces more false flags than there are real complaints. Then raise the threshold and watch precision recover as recall drains away. Which point is right depends on costs: missing a safety complaint is worse than reading one review too many.</p>
-  <p>You have three tools. Choose the threshold on a validation set. Collect or repeat more examples of the rare class. Or weight the loss, so that each rare example counts for more. In the notebook, with one complaint in ten, a plainly trained head found 5 of 100 complaints at threshold 0.5. With each complaint weighted 9 times it found 79, at the price of 123 false flags. Moving the threshold of the <em>plain</em> model to 0.24 found 68 with 70 false flags. Its ranking was reasonable all along, and its scores were only shifted low.</p>
+  <ul class="points">
+    <li class="e"><strong>A rare class is easily lost.</strong> A small error rate on a huge class gives more false flags than there are real complaints. Then accuracy stays high while precision falls apart.</li>
+    <li><strong>The line trades one for the other.</strong> A higher threshold brings precision back, and recall falls.</li>
+    <li><strong>Costs decide.</strong> A missed safety complaint is worse than one review read too many.</li>
+  </ul>
+  <h3>Three tools for a rare class</h3>
+  <ol class="walk">
+    <li><strong>Choose the threshold</strong> on a <a data-recap="w09-5" href="w09-mlp.html#overfit">validation set</a>.</li>
+    <li><strong>Get more examples</strong> of the rare class. Collect them, or repeat the ones you have.</li>
+    <li><strong>Weight the loss,</strong> so that each rare example counts for more.</li>
+  </ol>
+  <p>The notebook tries two of them. It uses 1,000 test reviews, and one in ten is a complaint:</p>
+  <table>
+    <thead><tr><th>Head</th><th>Found, of 100</th><th>False flags</th></tr></thead>
+    <tbody>
+      <tr><td>Trained plainly, threshold 0.5</td><td>5</td><td>5</td></tr>
+      <tr><td>Each complaint weighted 9 times, threshold 0.5</td><td>79</td><td>123</td></tr>
+      <tr><td>Trained plainly, threshold 0.24</td><td>68</td><td>70</td></tr>
+    </tbody>
+  </table>
+  <p>Look at the last row. It is the <em>plain</em> model again, and only the threshold is new. The model ranked the reviews reasonably all along. Its scores were only shifted low.</p>
+  <p class="keep"><b>Keep this</b> With a rare class, compare with the lazy program first. Then choose the threshold on purpose, on validation data.</p>
+  <div id="c5"></div>
 </section>
 
-<section id="forgetting">
+<section id="forgetting" class="step" data-min="16">
   <h2>What the model forgets</h2>
-  <p>Nothing in the classification loss says “and stay good at language”. If changing a weight helps with complaints and ruins grammar, gradient descent changes it. The loss of old abilities while learning new ones is called <span class="term">catastrophic forgetting</span>.</p>
-  <p>You can measure it. After fine-tuning, put the old language-model head back on the body and compute the next-word loss on held-out text, the quantity you tracked throughout phase 5.</p>
+  <p class="why"><b>Why now</b> The new task works. What happened to the old one?</p>
+  <p>Nothing in the classification loss says “and stay good at language”. A change may help with complaints and ruin the grammar. Then gradient descent still makes it.</p>
+  <p>A model can lose old abilities while it learns new ones. This is called <span class="term">catastrophic forgetting</span>.</p>
+  <div id="t5"></div>
+  <p>You can measure it. After fine-tuning, put the old head back on the body. Then compute the next-word loss on held-out text, as you did during pretraining. <mark>The first run of the simulator does this.</mark></p>
 
   <figure class="viz" id="v-forget">
     <div class="viz-stage"></div>
-    <figcaption><strong>Forgetting, measured.</strong> Rose bars show the language-model loss after fine-tuning, and the dashed green line is the loss before. Switch the view to compare accuracy on the new task. These are true results copied from the lesson notebook's run on its 94-thousand-parameter model with 48 labels and 100 steps. A large model on real data will give other numbers, and the same kind of comparison.</figcaption>
+    <figcaption><strong>What it cost.</strong> Green bars show the accuracy on the new task, on reviews with unseen adjectives. Teal bars show the next-word loss of the old skill, and rose marks how far it rose. The dashed line is the loss before fine-tuning. These are true results of the lesson notebook: 94 thousand numbers in the model, 48 labels and 100 steps. A large model on real data gives other numbers. In the last step, set a limit and choose a run.</figcaption>
   </figure>
 
-  <p>Read the two views together. In this run the loss rose from 0.82 to 2.00 in the roughest setting, while accuracy on the new task moved by a few points at most. All that damage bought almost nothing, and you would never have noticed by watching the task you were training on. Last in the list is one cure: mix batches of the old data into the training, called <span class="term">rehearsal</span>. It kept the old skill at the same rough learning rate, but it needs the old data. The other cures are to freeze more, to take smaller steps and fewer of them, or to keep the original weights and learn a small removable change beside them. That last idea is week 30.</p>
-  <p>Does forgetting matter if you only need a classifier? Often not. It matters when one model must do several jobs, and it matters in next week's instruction tuning, where the model has to keep everything it knows and change only how it answers.</p>
+  <ul class="points">
+    <li class="t"><strong>The damage bought almost nothing.</strong> In the roughest run the old loss rose from 0.82 to 2.00. The accuracy on the new task moved by a few points at most.</li>
+    <li class="e"><strong>Nobody would have noticed.</strong> The task you train on does not show it.</li>
+  </ul>
+  <p>Four things help against it:</p>
+  <ul class="points">
+    <li class="w"><strong>Mix in the old data.</strong> Some batches of the training are old text. This is called <span class="term">rehearsal</span>. It kept the old skill even at the rough learning rate, but it needs the old data.</li>
+    <li class="w"><strong>Freeze more</strong> of the body.</li>
+    <li class="w"><strong>Take smaller steps,</strong> and fewer of them.</li>
+    <li class="w"><strong>Keep the original weights,</strong> and learn a small removable change beside them. This is <a href="w30-lora-peft.html#lora">LoRA</a>, two weeks from now.</li>
+  </ul>
+  <h3>Does it matter?</h3>
+  <p>If you only need a classifier, often not. It matters when one model must do several jobs. It also matters in <a href="w29-instruction-tuning.html#continue">instruction tuning</a>, next week. There the model must keep everything it knows and change only how it answers.</p>
+  <p class="keep"><b>Keep this</b> The score of the new task cannot show forgetting. Measure the old skill before and after fine-tuning.</p>
+  <div id="c6"></div>
 </section>
 
-<section id="recipe">
-  <h2>A recipe to start from</h2>
-  <ol>
-    <li>Look at the data. Count the classes. Hold out a validation set and a test set that look like real use.</li>
-    <li>Write down the score of the laziest baseline: always answer the most common class.</li>
-    <li>Train the head only. It takes minutes and tells you whether the features are there.</li>
-    <li>Open the last block or two with a learning rate well below the head's. Keep the change only if validation improves.</li>
-    <li>Pick the threshold on the validation set, then report precision, recall and the confusion matrix on the test set, once.</li>
-    <li>If the model has other jobs, measure those before and after.</li>
+<section id="recipe" class="step" data-min="8">
+  <h2>A recipe</h2>
+  <p class="why"><b>Why now</b> You have all the parts. Here is an order to use them in.</p>
+  <ol class="walk">
+    <li><strong>Look at the data.</strong> Count the classes. Hold out a validation set and a test set that look like real use.</li>
+    <li><strong>Write down the laziest score.</strong> Always answer the most common class. Your model must beat that.</li>
+    <li><strong>Train the head only.</strong> It takes minutes, and it tells you whether the features are there.</li>
+    <li><strong>Open the last block or two.</strong> Use a learning rate well under the one of the head. Keep the change only if the validation score improves.</li>
+    <li><strong>Pick the threshold on the validation set.</strong> Then report precision, recall and the confusion matrix on the test set, once.</li>
+    <li><strong>Check the other jobs.</strong> If the model has any, measure them before and after.</li>
   </ol>
-  <p>It is fair to ask whether you need any of this when you could ask a large chat model “is this a complaint?”. For a few hundred texts, asking is quicker. For millions of texts a day, a small fine-tuned classifier is cheaper and faster, gives a score you can put a threshold on, and behaves the same way tomorrow.</p>
+  <h3>Or ask a chat model?</h3>
+  <p>You could also ask a large chat model: “Is this a complaint?” So do you need any of this? It depends on how many texts you have:</p>
+  <ul class="points">
+    <li><strong>A few hundred texts.</strong> Asking is quicker.</li>
+    <li><strong>Millions of texts a day.</strong> A small fine-tuned classifier is cheaper and faster. It gives a score that you can put a threshold on. And it behaves the same way tomorrow.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> Start cheap: the lazy score, then the head alone, then a few open blocks. Stop when the validation score stops improving.</p>
 </section>
 
 <section id="confusions">
   <h2>Common confusions</h2>
-  <ul>
-    <li><strong>“Fine-tuning teaches the model new knowledge from scratch.”</strong> With a few dozen labels it mostly learns to read out distinctions that are already in the hidden vectors. If pretraining never touched the subject, a small labeled set will not make up for it.</li>
-    <li><strong>“Freezing a layer means skipping it.”</strong> A frozen layer still runs in the forward pass and shapes the output. Only its weights stay fixed. If a trainable layer sits below it, gradients still flow <em>through</em> it.</li>
-    <li><strong>“Use the last position in the batch.”</strong> Use the last <em>real</em> token of each text. With right padding, the last column is padding for every text but the longest.</li>
-    <li><strong>“High accuracy means it works.”</strong> Compare with the always-answer-the-majority baseline first. On a set with 2 percent positives, 98 percent accuracy can mean nothing was learned.</li>
-    <li><strong>“Precision and recall describe the model.”</strong> They describe the model <em>at one threshold, on data with one class balance</em>. Move the threshold or change how rare the class is, and precision changes with the same weights.</li>
-    <li><strong>“If the new task works, nothing was lost.”</strong> The new task's metrics cannot see forgetting. You have to test the old skill.</li>
+  <ul class="points">
+    <li><strong>“Fine-tuning teaches the model new knowledge from scratch.”</strong> With a few dozen labels it mostly learns to read out differences. The differences were there before. On the map, ten labels were enough, because the two groups already stood apart. If pretraining never touched the subject, a small labeled set will not make up for it.</li>
+    <li><strong>“Freezing a layer means skipping it.”</strong> A frozen layer still runs in the forward pass and shapes the output. Only its weights stay fixed. If an open layer sits deeper, gradients still flow <em>through</em> the frozen one.</li>
+    <li><strong>“Use the last position in the batch.”</strong> Use the last <em>real</em> token of each text. In the notebook, the last column drops the accuracy from 0.813 to 0.508.</li>
+    <li><strong>“High accuracy means it works.”</strong> Compare with the lazy program first. If 2&nbsp;% of the reviews are complaints, “always fine” already scores 98&nbsp;%.</li>
+    <li><strong>“Precision and recall describe the model.”</strong> They describe it <em>at one threshold, on data with one share of complaints</em>. In the simulator the share fell from 10&nbsp;% to 2&nbsp;%. Precision fell from 0.40 to 0.09, with the same model and the same line.</li>
+    <li><strong>“If the new task works, nothing was lost.”</strong> The best plain run had 0.845 on the new task. Its old loss had more than doubled. You have to test the old skill.</li>
   </ul>
 </section>
 
@@ -192,23 +413,37 @@ optimizer = torch.optim.AdamW([
   <div class="lenses">
     <div class="callout research">
       <span class="callout-title">Research lens</span>
-      <p>A head trained on frozen features is a measuring instrument. If a linear layer can read a property from the hidden vectors at some depth, the model represents that property there in a simple form. This is called probing, and it is one of the first tools in the interpretability weeks. Its known weakness is that a property can be readable without the model ever using it.</p>
+      <p>A head on frozen features is a measuring instrument. Say a linear layer can read a property from the hidden vectors at some depth. Then the model holds that property there in a simple form.</p>
+      <p>This is called probing. It is one of the first tools in the interpretability weeks. It has a known weakness: a property can be readable without the model ever using it.</p>
     </div>
     <div class="callout industry">
       <span class="callout-title">Industry lens</span>
-      <p>The model is usually the smaller half of the work. What decides success is a labeled set that looks like production traffic, a threshold agreed with the people who carry the cost of each kind of mistake, and monitoring, because the share of positives drifts and precision drifts with it. Store the threshold next to the weights, versioned.</p>
+      <p>The model is usually the smaller half of the work. The labeled set must look like production traffic. The threshold must be agreed with the people who carry the cost of each kind of mistake.</p>
+      <p>Then keep watching. The share of positives drifts, and precision drifts with it. Store the threshold next to the weights, with a version.</p>
     </div>
   </div>
 </section>
 
 <section id="recap" class="recap">
-  <h2>Recap</h2>
+  <h2>Recap: the page to keep</h2>
+  <table>
+    <thead><tr><th>Question</th><th>Answer</th><th>This week's numbers</th></tr></thead>
+    <tbody>
+      <tr><td>What is reused?</td><td>the trained body</td><td>new words: 0.81 to 0.83, not 0.48</td></tr>
+      <tr><td>What is new?</td><td>a head with \(\kw{d \times k + k}\) numbers</td><td>1,538 for GPT-2 small</td></tr>
+      <tr><td>Which token does it read?</td><td>the last real one: length&nbsp;−&nbsp;1 in code</td><td>0.80, and 0.49 from the first word</td></tr>
+      <tr><td>What may train?</td><td>the head, then blocks from the top</td><td>one block is 5.7&nbsp;%</td></tr>
+      <tr><td>Are the flags right?</td><td>precision \(= \frac{TP}{TP+FP}\)</td><td>60 of 90: 0.67</td></tr>
+      <tr><td>Are the cases found?</td><td>recall \(= \frac{TP}{TP+FN}\)</td><td>60 of 100: 0.60</td></tr>
+      <tr><td>What was lost?</td><td>old head back on, next-word loss</td><td>0.82 before, 2.00 after rough training</td></tr>
+    </tbody>
+  </table>
   <ul>
-    <li>Pretraining on unlabeled text builds features that a small labeled set can reuse, so fine-tuning works with few labels.</li>
+    <li>Pretraining on unlabeled text builds features. A small labeled set can reuse them, so fine-tuning works with few labels.</li>
     <li>To classify, replace the language-model head with a linear layer from the hidden size to the number of classes.</li>
-    <li>In a decoder, read the last real token, because the causal mask lets only that position see the whole text.</li>
-    <li>Start with the head only, then open blocks from the top, with a smaller learning rate for pretrained weights.</li>
-    <li>When a class is rare, use precision, recall, F1 and a chosen threshold, and always compare with the majority baseline.</li>
+    <li>In a decoder, read the last real token. The causal mask lets only that position see the whole text.</li>
+    <li>Start with the head only. Then open blocks from the top, with a smaller learning rate for pretrained weights.</li>
+    <li>When a class is rare, use precision, recall, F1 and a chosen threshold. Always compare with the lazy program.</li>
     <li>Fine-tuning can silently destroy old skills, and the only way to know is to measure them.</li>
   </ul>
 </section>
@@ -224,228 +459,827 @@ optimizer = torch.optim.AdamW([
 <script src="../assets/js/curriculum.js"></script>
 <script src="../assets/js/viz.js"></script>
 <script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
+<script src="../assets/js/recaps/w05.js"></script>
+<script src="../assets/js/recaps/w09.js"></script>
+<script src="../assets/js/recaps/w11.js"></script>
+<script src="../assets/js/recaps/w12.js"></script>
+<script src="../assets/js/recaps/w14.js"></script>
+<script src="../assets/js/recaps/w18.js"></script>
+<script src="../assets/js/recaps/w21.js"></script>
+<script src="../assets/js/recaps/w25.js"></script>
+<script src="../assets/js/recaps/w26.js"></script>
+<script src="../assets/js/recaps/w27.js"></script>
 <script>
 (function () {
   'use strict';
   var C = VZ.colors;
+
+  /* ================================================================ shared helpers */
+  /* numbers with a real minus sign, so that "−5.0" reads as one thing */
+  function nd(v, d) { var t = VZ.fmt(Math.abs(v), d); return (v < 0 && +t !== 0 ? '−' : '') + t; }
+  function n1(v) { return nd(v, 1); } function n2(v) { return nd(v, 2); } function n3(v) { return nd(v, 3); }
   function commas(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  /* several pieces of text on one line, each with its own color: [[text, color, weight], ...]. seqC stands centred on x. */
+  function seq(ctx, parts, x, y, size, alpha) { parts.forEach(function (p) { if (p[0] !== '') x += VZ.text(ctx, p[0], x, y, { size: size || 13.5, mono: true, color: p[1] || C.ink, weight: p[2] || 500, alpha: alpha }); }); return x; }
+  function seqW(ctx, parts, size) { return VZ.sum(parts.map(function (p) { return VZ.measure(ctx, p[0], { size: size || 13.5, mono: true, weight: p[2] || 500 }); })); }
+  function seqC(ctx, parts, cx, y, size, alpha) { return seq(ctx, parts, cx - seqW(ctx, parts, size) / 2, y, size, alpha); }
 
-  /* ---------------------------------------------------------------- figure 1: swapping the head */
-  (function () {
-    var toks = ['the', 'room', 'was', 'gloomy'], d = 6, r = VZ.rng(5);
-    function rand(n, m, k) { return VZ.range(n).map(function () { return VZ.range(m).map(function () { return Math.round(r.normal() * k * 10) / 10; }); }); }
-    var H = rand(4, d, 0.9), LM = rand(d, 7, 0.7), W = rand(d, 2, 0.7), words = ['sadly', 'so', 'and', 'we', 'the', 'left', '.'];
-    var lmOut = VZ.matmul(H, LM), last = H[3], logits = VZ.matvec(VZ.transpose(W), last), p = VZ.softmax(logits);
-    VZ.stage('#v-swap', {
-      height: function (w) { return w < 620 ? 560 : w < 720 ? 610 : 400; },
-      controls: [{ type: 'steps', key: 'step', captions: [
-        'The language model: the body gives one vector per token (4 × 6). The head multiplies each by a 6 × 7 matrix to score every word of a toy vocabulary of 7.',
-        'Cut the old head off. The body and its hidden vectors stay exactly as they were.',
-        'Attach a new head: a random 6 × 2 matrix. Same input, two scores in place of seven. (The two biases start near zero and are left out here.)',
-        'Classify from the last token only, because only its vector has seen all four words.',
-        'Multiply that vector by the new head to get two logits, then softmax to get class probabilities.'] }],
-      draw: function (ctx, s, st) {
-        var nar = s.w < 720, mid = nar && s.w >= 620, k = VZ.prog(s.stepT, 0.6, 0.05), step = st.step, lw = 62;
-        var hb = nar ? { x: 8, y: 40, w: s.w - 20, h: 150 } : { x: 14, y: 70, w: Math.min(380, s.w * 0.45), h: 190 };
-        var ob = nar ? { x: 6, y: 252, w: s.w - 12, h: 190 } : { x: hb.x + hb.w + 74, y: 46, w: s.w - hb.x - hb.w - 96, h: 214 };
-        VZ.text(ctx, 'Hidden vectors from the body  (4 × 6)', hb.x + (nar ? 4 : lw), hb.y - 18, { size: 13, weight: 600 });
-        VZ.heatmap(ctx, H, hb, { scale: 'div', rowLabels: toks, labelW: lw, fmt: function (v) { return VZ.fmt(v, 1); }, hiRow: step >= 3 ? 3 : null, alpha: step >= 3 ? function (i) { return i === 3 ? 1 : 1 - 0.7 * (step === 3 ? k : 1); } : null });
-        /* connector */
-        if (step !== 1) {
-          var ax = step > 1 ? Math.min(s.w / 2, 170) : s.w / 2;
-          if (nar) VZ.arrow(ctx, ax, hb.y + hb.h + 6, ax, ob.y - 34, { color: C.dim, width: 2 });
-          else VZ.arrow(ctx, hb.x + hb.w + 12, hb.y + hb.h / 2, ob.x - 12, hb.y + hb.h / 2, { color: C.dim, width: 2 });
-        }
-        if (step <= 1) {
-          var fade = step === 0 ? 1 : 1 - k, off = step === 1 ? k * 40 : 0;
-          if (fade > 0.02) {
-            ctx.save(); ctx.globalAlpha = fade;
-            VZ.text(ctx, 'Language-model head  (6 × 7 = 42 weights)', ob.x, ob.y - 14 + off, { size: 13, weight: 600, color: C.rose });
-            VZ.heatmap(ctx, LM, { x: ob.x, y: ob.y + off, w: ob.w, h: ob.h - 10 }, { scale: 'div', colLabels: words, fmt: function (v) { return VZ.fmt(v, 1); } });
-            ctx.restore();
-          }
-          if (step === 1) VZ.text(ctx, 'no head: the vectors answer no question yet', ob.x + ob.w / 2, ob.y + ob.h / 2, { size: 13, color: C.dim, align: 'center', alpha: k });
-        } else {
-          var a = step === 2 ? k : 1, ww = Math.min(ob.w, 200);
-          ctx.save(); ctx.globalAlpha = a;
-          VZ.text(ctx, 'New head  (6 × 2 = 12 weights)', ob.x, ob.y - 14, { size: 13, weight: 600, color: C.amber });
-          VZ.heatmap(ctx, W, { x: ob.x, y: ob.y, w: ww, h: ob.h - 10 }, { scale: 'div', colLabels: ['not', 'complaint'], fmt: function (v) { return VZ.fmt(v, 1); } });
-          ctx.restore();
-        }
-        var fy = nar ? 456 : s.h - 118;
-        if (step === 0) {
-          var best = VZ.argmax(lmOut[3]);
-          VZ.wrap(ctx, 'Output: a 4 × 7 table of scores, one row per token. The last row scores the word after “gloomy”; its highest score is “' + words[best] + '” at ' + VZ.fmt(lmOut[3][best], 2) + '.', 14, fy + 10, s.w - 28, { size: 13, color: C.dim });
-        } else if (step === 4) {
-          ctx.save(); ctx.globalAlpha = k;
-          var fmtTerm = function (c) { return last.map(function (v, i) { return '(' + VZ.fmt(v, 1) + ')(' + VZ.fmt(W[i][c], 1) + ')'; }).join('+') + ' = ' + VZ.fmt(logits[c], 2); };
-          if (!nar) {
-            VZ.text(ctx, 'logit(not)       = ' + fmtTerm(0), 14, fy + 8, { size: 12, mono: true, color: C.ink });
-            VZ.text(ctx, 'logit(complaint) = ' + fmtTerm(1), 14, fy + 28, { size: 12, mono: true, color: C.ink });
-          } else if (mid) {
-            ['not', 'complaint'].forEach(function (n, c) {
-              VZ.text(ctx, 'logit(' + n + ') =', 14, fy + 4 + c * 38, { size: 12, mono: true, color: C.ink });
-              VZ.text(ctx, fmtTerm(c), 28, fy + 21 + c * 38, { size: 12, mono: true, color: C.ink });
-            });
-          } else VZ.text(ctx, 'logits = [' + VZ.fmt(logits[0], 2) + ', ' + VZ.fmt(logits[1], 2) + ']', 14, fy + 4, { size: 12.5, mono: true });
-          VZ.bars(ctx, p, { x: 14, y: fy + (mid ? 78 : nar ? 20 : 46), w: Math.min(s.w - 28, 460), h: 60 }, { labels: ['not', 'complaint'], labelW: 84, max: 1, color: function (i) { return i ? C.amber : C.blue; } });
-          ctx.restore();
-        } else VZ.wrap(ctx, step === 1 ? 'Removed: 42 weights. In a real model with a vocabulary of 50,000 this is the largest single layer.' : step === 2 ? 'In GPT-2 small the same new head would be 768 × 2 weights plus 2 biases: 1,538 numbers.' : 'The other three vectors are computed and then ignored.', 14, fy + 10, s.w - 28, { size: 13, color: C.dim });
-      }
-    });
-  })();
+  /* things made one after another: the first slowly (a seconds), the second faster (b), the rest fast (c each).
+     paced gives their start times; part says how far thing i is at time t, 0 to 1; done says how many are finished. */
+  function paced(n, a, b, c, start) { var S = [start || 0], i; for (i = 0; i < n; i++) S.push(S[i] + (i === 0 ? a : i === 1 ? b : c)); return S; }
+  function part(t, S, i) { return VZ.clamp((t - S[i]) / (S[i + 1] - S[i]), 0, 1); }
+  function done(t, S) { for (var i = 0; i < S.length - 1; i++) if (t < S[i + 1]) return i; return S.length - 1; }
 
-  /* ---------------------------------------------------------------- figure 2: which token has seen everything */
+  /* seconds since something was changed by hand (the step clock runs only from the start of a step) */
+  function stamp(st, api, sec) { st.t0 = performance.now(); if (api) api.kick(sec || 1.5); }
+  function since(st, s) { return s.reduced || !st.t0 ? 99 : (performance.now() - st.t0) / 1000; }
+
+  /* a green tick or a rose cross on a small disc */
+  function mark(ctx, x, y, ok, r, alpha) {
+    r = r || 9; ctx.save(); if (alpha != null) ctx.globalAlpha *= alpha; VZ.circle(ctx, x, y, r, { fill: VZ.mix(C.bg, ok ? C.green : C.rose, 0.25), stroke: ok ? C.green : C.rose, width: 1.5 });
+    var o = { color: ok ? C.green : C.rose, width: 2 }, a = r * 0.42;
+    if (ok) { VZ.line(ctx, x - a, y, x - a * 0.2, y + a * 0.8, o); VZ.line(ctx, x - a * 0.2, y + a * 0.8, x + a * 1.1, y - a * 0.8, o); }
+    else { VZ.line(ctx, x - a, y - a, x + a, y + a, o); VZ.line(ctx, x - a, y + a, x + a, y - a, o); }
+    ctx.restore();
+  }
+  /* a padlock: "these numbers are frozen". x, y is its middle, s its width */
+  function lock(ctx, x, y, s, color, alpha) {
+    ctx.save(); if (alpha != null) ctx.globalAlpha *= alpha; ctx.strokeStyle = color || C.dim; ctx.lineWidth = Math.max(1.5, s / 7);
+    ctx.beginPath(); ctx.arc(x, y - s * 0.18, s * 0.29, Math.PI, 0); ctx.lineTo(x + s * 0.29, y + s * 0.05); ctx.moveTo(x - s * 0.29, y - s * 0.18); ctx.lineTo(x - s * 0.29, y + s * 0.05); ctx.stroke(); ctx.restore();
+    VZ.rrect(ctx, x - s / 2, y - s * 0.05, s, s * 0.65, s / 7, { fill: color || C.dim, alpha: alpha });
+  }
+  /* a tinted plate with a title: rose for the mistake, green for the fix */
+  function plate(ctx, x, y, w, h, title, c, alpha) { VZ.rrect(ctx, x, y, w, h, 9, { fill: VZ.alpha(c, 0.07), stroke: VZ.alpha(c, 0.5), width: 1.25, alpha: alpha }); if (title) VZ.text(ctx, title, x + 12, y + 17, { size: 12.5, weight: 700, color: c, alpha: alpha }); }
+  /* the answer of a last step: a light plate when it is found, a quiet one that says how far off it is */
+  function verdict(ctx, ok, str, cx, y, maxW) {
+    var size = 13; while (size > 11.5 && VZ.measure(ctx, str, { size: size, weight: 650 }) + 20 > maxW) size -= 0.5;
+    var w = VZ.measure(ctx, str, { size: size, weight: 650 }) + 20; VZ.rrect(ctx, cx - w / 2, y - 14, w, 28, 8, { fill: ok ? C.white : C.panel }); VZ.text(ctx, str, cx, y + 0.5, { size: size, weight: 650, align: 'center', color: ok ? C.bg : C.ink });
+  }
+  /* one word on a plate, centred on x, y. o: size, w, h, fill, stroke, dash, color, alpha */
+  function word(ctx, str, x, y, o) {
+    o = o || {}; var size = o.size || 13, h = o.h || size + 14, w = o.w || Math.max(h, VZ.measure(ctx, str, { size: size, mono: true, weight: 600 }) + 16);
+    VZ.rrect(ctx, x - w / 2, y - h / 2, w, h, 6, { fill: o.fill === undefined ? C.panel : o.fill, stroke: o.stroke || null, dash: o.dash, width: o.width || 1.75, alpha: o.alpha });
+    if (str) VZ.text(ctx, str, x, y + 0.5, { size: size, mono: true, weight: 600, align: 'center', color: o.color || C.ink, alpha: o.alpha });
+    return w;
+  }
+  function head(ctx, str, x, y, c, o) { return VZ.text(ctx, str, x, y, Object.assign({ size: 12.5, weight: 650, color: c || C.dim }, o)); }
+  /* the two kinds of review, different in color and in shape: a complaint is a rose square, a fine one a green circle.
+     o: gray (no label yet), hollow, alpha */
+  function kind(ctx, x, y, bad, r, o) {
+    o = o || {}; var c = o.gray ? C.faint : bad ? C.rose : C.green, q = { fill: o.hollow ? VZ.mix(C.bg, c, 0.3) : c, stroke: o.hollow ? c : null, width: 1.75, alpha: o.alpha };
+    if (bad && !o.gray) VZ.rrect(ctx, x - r * 0.92, y - r * 0.92, r * 1.84, r * 1.84, 2, q); else VZ.circle(ctx, x, y, r, q);
+  }
+  /* a bar on a dark track: v is the share of the track, 0 to 1 */
+  function bar(ctx, x, y, w, h, v, c, alpha) { VZ.rrect(ctx, x, y, w, h, h / 3, { fill: C.panel, alpha: alpha }); if (v > 0) VZ.rrect(ctx, x, y, Math.max(2, w * Math.min(1, v)), h, h / 3, { fill: c, alpha: alpha }); }
+
+  /* ================================================================ 1. the map inside */
   (function () {
-    var hm = null, padN = 0, toks = [];
-    function parse(st) {
-      toks = (st.text || '').trim().split(/\s+/).filter(Boolean).slice(0, 7).map(function (t) { return t.length > 9 ? t.slice(0, 8) + '…' : t; });
-      if (!toks.length) toks = ['(empty)'];
-      padN = st.pad ? 2 : 0;
+    /* the hidden vectors of "the soup was …" in the notebook's model, along the two directions in which they differ most.
+       Before (random weights) and after pretraining. [word, 1 = a bad word, x, y] */
+    var MAP = {
+      before: [['tasty', 0, 0.58, 1.1], ['lovely', 0, -0.29, -0.47], ['superb', 0, -2.25, -1.02], ['bright', 0, -1.15, 0.7], ['friendly', 0, -2.99, -0.16], ['comfy', 0, -1.43, -0.33], ['quick', 0, 3.0, -0.55], ['fresh', 0, -0.39, -0.26], ['charming', 0, -1.96, -0.58], ['neat', 0, 2.25, 1.48], ['sturdy', 0, -0.95, -0.46], ['pleasant', 0, -1.1, 0.97], ['crisp', 0, 2.67, -1.25], ['cozy', 0, 0.44, -0.04], ['smooth', 0, -0.79, 3.39], ['delightful', 0, -1.1, -1.82], ['awful', 1, -0.14, 0.08], ['bland', 1, 3.12, 0.07], ['broken', 1, -2.23, 3.18], ['rude', 1, 0.36, 1.28], ['noisy', 1, 0.75, -2.61], ['dirty', 1, 0.52, -2.51], ['slow', 1, -0.58, -0.38], ['stale', 1, -1.64, 0.87], ['boring', 1, 2.67, 2.3], ['flimsy', 1, 0.38, 0.37], ['cold', 1, -0.74, -2.37], ['gloomy', 1, 1.47, -0.95], ['damp', 1, -1.68, -1.97], ['clumsy', 1, 1.05, 0.73], ['bitter', 1, 0.11, 1.96], ['dreadful', 1, 2.03, -0.72]],
+      after: [['tasty', 0, -2.27, -0.28], ['lovely', 0, -2.06, -0.88], ['superb', 0, -2.59, -0.81], ['bright', 0, -2.05, -0.34], ['friendly', 0, -1.99, -1.0], ['comfy', 0, -1.23, 0.73], ['quick', 0, -2.5, 0.22], ['fresh', 0, -1.69, -0.22], ['charming', 0, -1.67, -0.37], ['neat', 0, -1.54, 0.14], ['sturdy', 0, -2.92, 0.65], ['pleasant', 0, -1.91, -0.61], ['crisp', 0, 0.46, 0.33], ['cozy', 0, -3.27, 2.14], ['smooth', 0, -1.35, -0.38], ['delightful', 0, -0.98, 0.38], ['awful', 1, 1.89, -0.95], ['bland', 1, 2.84, -0.06], ['broken', 1, 2.21, -0.88], ['rude', 1, 2.65, -1.1], ['noisy', 1, 2.88, -0.45], ['dirty', 1, 3.03, 0.19], ['slow', 1, 2.51, 0.31], ['stale', 1, 2.22, -0.21], ['boring', 1, 1.83, 0.25], ['flimsy', 1, 1.88, 0.22], ['cold', 1, 0.94, 0.16], ['gloomy', 1, 1.87, 3.66], ['damp', 1, 0.46, 0.36], ['clumsy', 1, 1.26, -0.34], ['bitter', 1, -0.59, -0.86], ['dreadful', 1, 1.69, 0.02]]
+    };
+    var SEEN = ['tasty', 'lovely', 'superb', 'bright', 'friendly', 'awful', 'bland', 'broken', 'rude', 'noisy'], N = 32;
+    function seen(i) { return SEEN.indexOf(MAP.after[i][0]) >= 0; }
+    /* a line from the ten labeled words only: gradient descent on the cross-entropy, 3,000 steps. The same code for both maps. */
+    function train(M) {
+      var S = M.filter(function (a, i) { return seen(i); }), w = [0, 0, 0];
+      for (var t = 0; t < 3000; t++) { var g = [0, 0, 0]; S.forEach(function (a) { var e = VZ.sigmoid(w[0] * a[2] + w[1] * a[3] + w[2]) - a[1]; g[0] += e * a[2]; g[1] += e * a[3]; g[2] += e; }); w = w.map(function (x, i) { return x - 0.05 * (g[i] / S.length + 0.02 * (i < 2 ? x : 0)); }); }
+      return w;
     }
-    VZ.stage('#v-last', {
-      height: function (w) { return w < 620 ? 470 : 430; },
+    var LINE = { before: train(MAP.before), after: train(MAP.after) };
+    function side(w, a) { return w[0] * a[2] + w[1] * a[3] + w[2] > 0 ? 1 : 0; }
+    /* the reader's line: turned by st.turn degrees (0 lies flat, 90 stands upright), moved by st.move. The side with more bad words counts as "complaint". */
+    function own(st) {
+      var a = st.turn * Math.PI / 180, w = [Math.sin(a), Math.cos(a), -st.move], M = MAP[st.map], ok = M.filter(function (q) { return side(w, q) === q[1]; }).length;
+      return ok >= N - ok ? w : w.map(function (v) { return -v; });
+    }
+    function wrongs(w, M) { return M.filter(function (a) { return side(w, a) !== a[1]; }).map(function (a) { return a[0]; }); }
+    var IN = paced(N, 1.5, 1, 0.05, 0.3), TINT = 4.6, SHOW = paced(22, 0.5, 0.35, 0.07, 0.3), SHOW2 = paced(22, 0.3, 0.2, 0.06, 2.6);
+    var REST = VZ.range(N).filter(function (i) { return !seen(i); });
+    function goodRest(t, S, w, M) { var n = 0; REST.forEach(function (i, q) { if (q < done(t, S) && side(w, M[i]) === M[i][1]) n++; }); return n; }
+    VZ.stage('#v-transfer', {
+      title: 'The map inside', height: function (w) { return w < 620 ? Math.min(302, (w - 28) / 7.6 * 7.2) + 144 : 396; }, state: { map: 'after', turn: 0, move: 0 }, knobCols: 2,
+      onChange: function (key, val, st, api) { if (key === 'map' && st.step === 4) { st.from = val === 'after' ? 'before' : 'after'; stamp(st, api, 1.3); } },
+      reset: function (st) { st.t0 = 0; st.from = null; },
       controls: [
-        { type: 'text', key: 'text', label: 'Text', value: 'the room was gloomy', maxLength: 44 },
-        { type: 'seg', key: 'mode', label: 'Model', options: [['dec', 'Decoder (causal)'], ['enc', 'Encoder']] },
-        { type: 'slider', key: 'row', label: 'Classify from row', min: 1, max: 9, step: 1, value: 4, fmt: function (v) { return String(v); } },
-        { type: 'toggle', key: 'pad', label: 'Add padding' }
+        { type: 'steps', steps: [
+          { dur: 5.6, say: '<b>Before pretraining,</b> all weights are random. Each mark is one of the 32 adjectives. Ten of them have a label: <em class="m-o">5 good words</em> and <em class="m-e">5 bad ones</em>. On this map they are mixed.' },
+          { dur: 4, say: '<b>Now the model reads 4,000 reviews without labels.</b> It learns to predict the next word, and its vectors move. The good words gather on one side and the bad words on the other. Nobody told it which is which.' },
+          { dur: 1.6, say: 'We draw a line between the 10 labeled words. The other 22 are still gray. The line has never used them. <b>How many of these 22 are on the correct side?</b>',
+            ask: { options: ['About half', 'Almost all', 'All of them'], answer: 1, dur: 2.9, why: '<b>Almost all: 20 of 22.</b> “gloomy” is on the correct side too. Only “crisp” and “bitter” are wrong, and both are rare in the text. Ten labels were enough, because the two groups were already apart.' } },
+          { dur: 4.6, say: '<b>The same method in the random map.</b> We train a line on the same ten labels. It gets only 12 of the other 22 correct, about as good as a coin. Here the labels alone cannot help.' },
+          { set: function (st) { st.t0 = 0; st.from = null; return { map: 'after', turn: 0, move: 0 }; }, say: function (st) {
+            var n = wrongs(own(st), MAP[st.map]).length;
+            return '<b>Your turn.</b> Turn and move the line yourself. <b>After pretraining, find a line with at most 2 mistakes among all 32 words.</b> ' + (st.map === 'before' ? 'In this random map even the best line has 10 mistakes.' : n <= 2 ? 'This one has ' + n + '. Now try the random map.' : 'This one has ' + n + '.');
+          } }
+        ] },
+        { type: 'seg', key: 'map', label: 'Pretraining', options: [['before', 'Before'], ['after', 'After']], value: 'after', from: 4 },
+        { type: 'slider', key: 'turn', label: 'Turn', min: 0, max: 175, step: 5, value: 0, from: 4, fmt: function (v) { return v + '°'; } },
+        { type: 'slider', key: 'move', label: 'Move', min: -3, max: 3, step: 0.1, value: 0, from: 4, fmt: n1 }
       ],
-      init: parse0, onChange: function (k, v, st) { parse(st); },
-      onPointer: function (type, p, s, st) { if (type !== 'down' || !hm) return; var c = hm.cellAt(p); if (c) st.row = c.r + 1; },
-      draw: function (ctx, s, st) {
-        var n = toks.length + padN, all = toks.concat(VZ.range(padN).map(function () { return '<pad>'; })), row = Math.min(st.row, n) - 1, real = toks.length;
-        var M = VZ.range(n).map(function (i) { return VZ.range(n).map(function (j) { return j < real && (st.mode === 'enc' || j <= i) ? 1 : 0; }); });
-        var lw = 78, size = Math.min(s.w - 24 - lw, s.h - 150), box = { x: (s.w - size - lw) / 2 - (s.w > 620 ? 20 : 0), y: 34, w: size + lw, h: size };
-        VZ.text(ctx, 'tokens it could attend to →', box.x + lw, 18, { size: 12, color: C.dim });
-        hm = VZ.heatmap(ctx, M, box, { rowLabels: all, labelW: lw, values: false, min: 0, max: 1, color: C.blue, hiRow: row, alpha: function (i) { return i === row ? 1 : 0.5; } });
-        for (var j = 0; j < n; j++) if (hm.cw > 30) { var rc = hm.rect(row, j); VZ.text(ctx, M[row][j] ? '✓' : '·', rc.cx, rc.cy, { size: 14, align: 'center', color: M[row][j] ? VZ.on(C.blue) : C.faint }); }
-        var seen = all.filter(function (t, i) { return M[row][i]; }), full = seen.length === real, isPad = row >= real, y = box.y + box.h + 18;
-        var msg = isPad ? 'This row is padding. It is not a token of your text, and the model was never trained to put a summary here. Reading the last column of a padded batch lands here by accident.'
-          : full ? (st.mode === 'enc' ? 'An encoder has no causal mask, so every row has seen the whole text.' : 'This is the last real token: the only row that has seen the whole text. Classify from here.')
-          : 'This vector has seen “' + seen.join(' ') + '” and nothing after it. The missing words cannot influence a decision made here.';
-        VZ.label(ctx, 'row ' + (row + 1) + ', “' + all[row] + '”: ' + (isPad ? 'padding' : seen.length + ' of ' + real + ' tokens seen'), 14, y + 6, { color: isPad ? C.rose : full ? C.green : C.amber, size: 12.5 });
-        VZ.wrap(ctx, msg, 14, y + 26, s.w - 28, { size: 13, color: C.dim });
-      }
-    });
-    function parse0(st) { parse(st); }
-  })();
-
-  /* ---------------------------------------------------------------- figure 3: freezing sandbox */
-  (function () {
-    var MODELS = { small: { name: 'GPT-2 small', d: 768, L: 12 }, medium: { name: 'GPT-2 medium', d: 1024, L: 24 }, xl: { name: 'GPT-2 XL', d: 1600, L: 48 } }, V = 50257, CTX = 1024;
-    function sizes(m) { return { emb: (V + CTX) * m.d, block: 12 * m.d * m.d + 13 * m.d, ln: 2 * m.d, head: 2 * m.d + 2 }; }
-    var on = [], emb = false, rects = [];
-    function reset(st) { var m = MODELS[st.model]; on = VZ.range(m.L).map(function (i) { return i >= m.L - st.top; }); emb = false; }
-    VZ.stage('#v-freeze', {
-      height: function (w) { return w < 620 ? 500 : 360; },
-      controls: [
-        { type: 'select', key: 'model', label: 'Model', options: [['small', 'GPT-2 small (12 blocks)'], ['medium', 'GPT-2 medium (24 blocks)'], ['xl', 'GPT-2 XL (48 blocks)']] },
-        { type: 'slider', key: 'top', label: 'Blocks open, from the top', min: 0, max: 12, step: 1, value: 1, fmt: function (v) { return String(v); } },
-        { type: 'button', label: 'Open only block 1', onClick: function (st, stage) { stage.set({ top: 0 }); reset(st); on[0] = true; } },
-        { type: 'button', label: 'Train everything', onClick: function () { on = on.map(function () { return true; }); emb = true; } },
-        { type: 'button', label: 'Head only', onClick: function (st, stage) { stage.set({ top: 0 }); reset(st); } }
-      ],
-      init: reset, onChange: function (k, v, st) { reset(st); },
-      onPointer: function (type, p) {
-        if (type !== 'down') return;
-        for (var i = 0; i < rects.length; i++) if (VZ.inRect(p, rects[i])) { if (i === 0) emb = !emb; else on[i - 1] = !on[i - 1]; return; }
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99;
+        if (k < 2) return [['words', '32'], ['with a label', '10'], ['pretraining', k ? 'done' : 'not yet']];
+        if (k === 2) return [['labeled words', '10 of 10'], ['the others', st.pick == null ? '?' : goodRest(t, SHOW, LINE.after, MAP.after) + ' of 22']];
+        if (k === 3) return [['labeled words', t < 2.4 ? '…' : '7 of 10'], ['the others', t < 2.6 ? '…' : goodRest(t, SHOW2, LINE.before, MAP.before) + ' of 22', 'e']];
+        return [['pretraining', st.map === 'after' ? 'done' : 'not yet'], ['mistakes', wrongs(own(st), MAP[st.map]).length + ' of 32']];
       },
       draw: function (ctx, s, st) {
-        var m = MODELS[st.model], z = sizes(m), nar = s.w < 620, x0 = 14, W = s.w - 28, per = nar ? 12 : Math.min(24, m.L), rows = Math.ceil(m.L / per), y = 52, bh = nar ? 30 : 38;
-        VZ.text(ctx, nar ? m.name + ' + two-class head' : m.name + ' with a two-class head:  input at the top left, output at the bottom right', x0, 20, { size: 13, weight: 600 });
-        rects = [];
-        function part(x, yy, w, label, act) { VZ.rrect(ctx, x + 1.5, yy, w - 3, bh, 6, { fill: act ? C.amber : C.panel, stroke: act ? null : C.axis, width: 1 }); if (label) VZ.text(ctx, label, x + w / 2, yy + bh / 2 + 0.5, { size: 12, align: 'center', weight: 600, color: act ? C.bg : C.dim }); return { x: x, y: yy, w: w, h: bh }; }
-        rects.push(part(x0, y, nar ? W : W * 0.5, 'embeddings  ' + commas(z.emb), emb)); y += bh + 24;
-        VZ.text(ctx, m.L + ' blocks of ' + commas(z.block) + ' each', x0, y - 11, { size: 12, color: C.dim });
-        for (var i = 0; i < m.L; i++) { var q = i % per, ro = Math.floor(i / per), cw = W / per; rects.push(part(x0 + q * cw, y + ro * (bh + 5), cw, cw > 22 ? String(i + 1) : '', on[i])); }
-        y += rows * (bh + 5) + 8;
-        var open = on.filter(Boolean).length, lnOn = open > 0;
-        part(x0, y, W * 0.5, 'final norm  ' + commas(z.ln), lnOn); part(x0 + W * 0.5, y, W * 0.5, 'new head  ' + commas(z.head), true); y += bh + 24;
-        var total = z.emb + m.L * z.block + z.ln + z.head, tr = (emb ? z.emb : 0) + open * z.block + (lnOn || emb ? z.ln : 0) + z.head, low = emb ? -1 : on.indexOf(true), share = tr / total;
-        VZ.rrect(ctx, x0, y, W, 12, 6, { fill: C.panel }); VZ.rrect(ctx, x0, y, Math.max(3, W * share), 12, 5, { fill: C.amber }); y += 32;
-        var mb = tr * 12 / 1e6, pass = low === -1 && !emb ? 'the head only' : emb ? 'all ' + m.L + ' blocks and the embeddings' : (m.L - low) + ' of ' + m.L + ' blocks';
-        var rowsT = [['Trainable', commas(tr) + ' of ' + commas(total)], ['Share', (share * 100 < 0.1 ? (share * 100).toFixed(4) : (share * 100).toFixed(1)) + ' %'], ['Extra training memory', mb < 1 ? Math.round(tr * 12 / 1e3) + ' kB' : mb < 1000 ? Math.round(mb) + ' MB' : (mb / 1000).toFixed(1) + ' GB'], ['Backward pass covers', pass]];
-        rowsT.forEach(function (t, i) { var cx = nar ? x0 : x0 + (i % 2) * W * 0.5, cy = y + (nar ? i : Math.floor(i / 2)) * 22; VZ.text(ctx, t[0] + ':', cx, cy, { size: 12.5, color: C.dim }); var vx = cx + VZ.measure(ctx, t[0] + ':', { size: 12.5 }) + 8, over = vx + VZ.measure(ctx, t[1], { size: 12.5, weight: 600 }) > s.w - 10; VZ.text(ctx, t[1], over ? cx : vx, over ? cy + 19 : cy, { size: 12.5, weight: 600, color: C.ink }); });
-      }
-    });
-  })();
-
-  /* ---------------------------------------------------------------- figure 4: threshold explorer */
-  (function () {
-    var N = 1000, items = [], cnt = {}, r = VZ.rng(21), base = VZ.range(N).map(function () { return r.normal(); });
-    function build(st) {
-      var nPos = Math.round(N * st.rare); items = base.map(function (z, i) { var pos = i < nPos, x = z + (pos ? st.sep / 2 : -st.sep / 2); return { pos: pos, p: VZ.sigmoid(1.6 * x) }; });
-    }
-    VZ.stage('#v-threshold', {
-      height: function (w) { return w < 620 ? 610 : 420; },
-      controls: [
-        { type: 'slider', key: 'th', label: 'Threshold', min: 0.02, max: 0.98, step: 0.01, value: 0.5, fmt: function (v) { return v.toFixed(2); } },
-        { type: 'slider', key: 'rare', label: 'Share of complaints', min: 0.02, max: 0.5, step: 0.01, value: 0.1, fmt: function (v) { return Math.round(v * 100) + ' %'; } },
-        { type: 'slider', key: 'sep', label: 'Classifier quality', min: 0, max: 4, step: 0.1, value: 2, fmt: function (v) { return v.toFixed(1); } }
-      ],
-      init: build, onChange: function (k, v, st) { if (k !== 'th') build(st); },
-      draw: function (ctx, s, st) {
-        var nar = s.w < 620, B = 25, hp = VZ.range(B).map(function () { return 0; }), hn = hp.slice(), tp = 0, fp = 0, fn = 0, tn = 0;
-        items.forEach(function (o) { var b = Math.min(B - 1, Math.floor(o.p * B)); (o.pos ? hp : hn)[b]++; var f = o.p >= st.th; if (o.pos) f ? tp++ : fn++; else f ? fp++ : tn++; });
-        var L = nar ? { x: 4, y: 34, w: s.w - 8, h: 230 } : { x: 4, y: 34, w: s.w * 0.56, h: s.h - 44 };
-        VZ.legend(ctx, [{ label: 'complaint', color: C.amber }, { label: 'ordinary', color: C.blue }], L.x + 52, 18);
-        var ym = Math.max(20, VZ.max(hp.map(function (v, i) { return v + hn[i]; }))) * 1.12;
-        var P = VZ.plot(ctx, L, { xmin: 0, xmax: 1, ymin: 0, ymax: ym, xlabel: 'score given by the classifier', ylabel: 'number of reviews' });
-        VZ.rrect(ctx, P.X(st.th), P.y, P.x + P.w - P.X(st.th), P.h, 0, { fill: VZ.alpha(C.green, 0.09) });
-        for (var i = 0; i < B; i++) { var x = P.X(i / B) + 1, w = P.w / B - 2, y1 = P.Y(hn[i]), y2 = P.Y(hn[i] + hp[i]); VZ.rrect(ctx, x, y1, w, P.Y(0) - y1, 1, { fill: C.blue }); if (hp[i]) VZ.rrect(ctx, x, y2, w, y1 - y2, 1, { fill: C.amber }); }
-        VZ.line(ctx, P.X(st.th), P.y, P.X(st.th), P.y + P.h, { color: C.green, width: 2.5 });
-        VZ.label(ctx, 'flagged →', P.X(st.th) + (st.th > 0.7 ? -6 : 6), P.y + 14, { color: C.green, align: st.th > 0.7 ? 'right' : 'left', size: 12 });
-        var x0 = nar ? 14 : s.w * 0.56 + 22, W = nar ? s.w - 28 : s.w * 0.44 - 38, y0 = nar ? 290 : 24, lab = 74, cw = (W - lab) / 2, ch = nar ? 50 : 56;
-        VZ.text(ctx, 'flagged', x0 + lab + cw / 2, y0, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, 'not flagged', x0 + lab + cw * 1.5, y0, { size: 12, color: C.dim, align: 'center' });
-        [['complaint', [['TP', tp, C.green], ['FN', fn, C.rose]]], ['ordinary', [['FP', fp, C.rose], ['TN', tn, C.green]]]].forEach(function (row, ri) {
-          var cy = y0 + 14 + ri * (ch + 5); VZ.text(ctx, row[0], x0 + lab - 8, cy + ch / 2, { size: 12, color: ri ? C.blue : C.amber, align: 'right' });
-          row[1].forEach(function (c, ci) { var cx = x0 + lab + ci * cw; VZ.rrect(ctx, cx + 2, cy, cw - 4, ch, 7, { fill: VZ.mix(C.panel, c[2], 0.12 + 0.4 * Math.min(1, c[1] / 300)), stroke: VZ.alpha(c[2], 0.6), width: 1 }); VZ.text(ctx, String(c[1]), cx + cw / 2, cy + ch / 2 - 7, { size: 17, weight: 700, align: 'center' }); VZ.text(ctx, c[0], cx + cw / 2, cy + ch / 2 + 13, { size: 11, align: 'center', color: C.dim }); });
+        var nw = s.w < 620, k = st.step, t = s.stepT, u = nw ? Math.min((s.w - 28) / 7.6, 302 / 7.2) : Math.min(s.w * 0.54 / 7.6, 340 / 7.2), W = 7.6 * u, H = 7.2 * u, x0 = nw ? (s.w - W) / 2 : 14, y0 = 32;
+        function X(v) { return x0 + (v + 3.8) * u; } function Y(v) { return y0 + H - (v + 3.2) * u; }
+        /* which map stands on the board: the marks travel between the two */
+        var mv = k === 0 ? 0 : k === 1 ? VZ.prog(t, 2.4, 0.5) : k === 2 ? 1 : k === 3 ? 1 - VZ.prog(t, 1.1, 0.1) : null;
+        if (k === 4) { var tr = st.from ? VZ.prog(since(st, s), 1) : 1; mv = st.map === 'after' ? tr : 1 - tr; }
+        function at(i) { var a = MAP.before[i], b = MAP.after[i]; return { x: X(VZ.lerp(a[2], b[2], mv)), y: Y(VZ.lerp(a[3], b[3], mv)) }; }
+        var isAfter = mv > 0.5, M = isAfter ? MAP.after : MAP.before;
+        VZ.rrect(ctx, x0, y0, W, H, 8, { fill: VZ.alpha(C.panel, 0.55) });
+        VZ.line(ctx, X(-3.8), Y(0), X(3.8), Y(0), { color: C.grid, width: 1.25 }); VZ.line(ctx, X(0), Y(-3.2), X(0), Y(4), { color: C.grid, width: 1.25 });
+        head(ctx, isAfter ? 'after pretraining' : 'before pretraining: random weights', x0, 16, isAfter ? C.ink : C.dim);
+        /* the line and its two sides */
+        var w = k === 2 ? LINE.after : k === 3 ? LINE.before : k === 4 ? own(st) : null, lp = k === 2 ? (st.pick == null ? VZ.prog(t, 0.9, 0.4) : 1) : k === 3 ? VZ.prog(t, 0.9, 1.4) : 1;
+        if (w && lp > 0) {
+          var g = cut(w); VZ.poly(ctx, g.bad, { fill: VZ.alpha(C.rose, 0.09 * lp) }); VZ.poly(ctx, g.good, { fill: VZ.alpha(C.green, 0.07 * lp) });
+          if (g.ends.length === 2) { var a = g.ends[0], b = g.ends[1]; VZ.line(ctx, a[0], a[1], VZ.lerp(a[0], b[0], lp), VZ.lerp(a[1], b[1], lp), { color: C.white, width: 2.5 }); }
+        }
+        /* the marks: first the ones without a label, then the ten with one */
+        var tint = k === 0 ? VZ.lin(t, 0.6, TINT) : 1, r = nw ? 5 : 5.6, crosses = [];
+        VZ.range(N).sort(function (a, b) { return seen(a) - seen(b) || (MAP.after[b][0] === 'crisp' ? -1 : MAP.after[a][0] === 'crisp' ? 1 : 0); }).forEach(function (i) {
+          var p = at(i), lab = seen(i), bad = MAP.after[i][1] === 1, q = REST.indexOf(i), born = k === 0 ? part(t, IN, i) : 1, open = lab ? tint : k === 2 ? (st.pick == null ? 0 : part(t, SHOW, q)) : k === 3 ? part(t, SHOW2, q) : k === 4 ? 1 : 0;
+          if (born <= 0) return;
+          if (k === 0 && i < 2 && born < 1) { VZ.line(ctx, p.x, Y(0), p.x, VZ.lerp(Y(0), p.y, VZ.prog(born, 0.5, 0.1)), { color: C.dim, width: 1.25, dash: [3, 3] }); VZ.line(ctx, X(0), p.y, VZ.lerp(X(0), p.x, VZ.prog(born, 0.5, 0.1)), p.y, { color: C.dim, width: 1.25, dash: [3, 3] }); }
+          if (k === 0 && i < 2 && born < 0.55) return;
+          kind(ctx, p.x, p.y, bad, r, open >= 1 ? { hollow: !lab } : { gray: true, alpha: k === 0 && i > 1 ? born : 1 });
+          if (k === 0 && i < 2 && t < IN[2] + 0.4) VZ.label(ctx, MAP.before[i][0] + ': ' + n2(MAP.before[i][2]) + ' and ' + n2(MAP.before[i][3]), p.x, p.y - 20, { align: 'center', size: 12 });
+          if (w && open >= 1 && side(w, M[i]) !== M[i][1] && (k < 4 || true)) crosses.push([p, MAP.after[i][0]]);
         });
-        var pr = tp + fp ? tp / (tp + fp) : 0, re = tp + fn ? tp / (tp + fn) : 0, f1 = pr + re ? 2 * pr * re / (pr + re) : 0, acc = (tp + tn) / N, lazy = Math.max(tp + fn, fp + tn) / N, by = y0 + 14 + 2 * (ch + 5) + 12;
-        VZ.bars(ctx, [pr, re, f1, acc, lazy], { x: x0, y: by, w: W, h: nar ? 140 : Math.min(190, s.h - by - 14) }, { labels: ['precision', 'recall', 'F1', 'accuracy', 'lazy acc.'], labelW: 84, max: 1, color: function (i) { return i < 3 ? C.amber : i === 3 ? C.blue : C.faint; } });
-        if (nar) VZ.text(ctx, 'lazy acc. = always answer the common class', x0, by + 152, { size: 11.5, color: C.dim });
+        crosses.forEach(function (c) { mark(ctx, c[0].x + r + 5, c[0].y - r - 4, false, 6); });
+        if (k === 2 && st.pick != null || k === 4 && isAfter && crosses.length <= 4) crosses.forEach(function (c) { VZ.text(ctx, c[1], c[0].x + (c[1] === 'crisp' ? -4 : -12), c[0].y + 18, { size: 12, weight: 650, align: c[1] === 'crisp' ? 'left' : 'center' }); });
+        /* a pointer to the word of the example */
+        if (k > 0 || t > IN[27]) { var gp = at(27); VZ.circle(ctx, gp.x, gp.y, r + 4.5, { stroke: C.ink, width: 1.5 }); if (isAfter) VZ.text(ctx, '“gloomy”', gp.x + r + 9, gp.y + 0.5, { size: 12.5, weight: 650 }); else VZ.text(ctx, '“gloomy”', gp.x, gp.y + r + 16, { size: 12.5, weight: 650, align: 'center' }); }
+        /* what the marks mean, and the count */
+        var lx = nw ? 14 : x0 + W + 28, ly = nw ? y0 + H + 19 : 44, rw = s.w - 14 - lx, open2 = k === 3 ? t > SHOW2[22] - 0.6 : k === 4 || (k === 2 && st.pick != null);
+        var rows = [[false, false, '5 good words with a label'], [true, false, '5 bad words with a label'], [null, false, open2 ? '22 words without a label: hollow' : '22 words without a label']];
+        rows.forEach(function (z, i) {
+          var y = ly + i * (nw ? 19 : 25); if (z[0] === null && open2) { kind(ctx, lx + 6, y, false, 5, { hollow: true }); kind(ctx, lx + 21, y, true, 5, { hollow: true }); } else kind(ctx, lx + 6, y, z[0], 5.4, { gray: z[0] === null || (k === 0 && tint < 1) });
+          VZ.text(ctx, z[2], lx + (z[0] === null && open2 ? 34 : 19), y + 0.5, { size: 12.5, color: C.ink });
+        });
+        var vy = nw ? s.h - 20 : ly + 104, cx = nw ? s.w / 2 : lx + rw / 2;
+        if (k === 2 && st.pick != null) count(goodRest(t, SHOW, LINE.after, MAP.after), t >= SHOW[22], C.green); else if (k === 2) count(null); else if (k === 3 && t > 2.6) count(goodRest(t, SHOW2, LINE.before, MAP.before), t >= SHOW2[22], C.rose);
+        else if (k === 4) {
+          var m = crosses.length, ok = isAfter && st.map === 'after' && m <= 2;
+          verdict(ctx, ok, ok ? 'Found it: ' + (m === 1 ? 'only 1 mistake' : m + ' mistakes') : st.map === 'before' ? m + ' mistakes. The best here has 10' : m + ' mistakes, ' + (m - 2) + ' too many', cx, vy, nw ? s.w - 28 : rw);
+        } else if (!nw && k < 2) VZ.wrap(ctx, k ? 'No label was used to move the marks.' : 'Two numbers place each word on the map.', lx, ly + 84, rw, { size: 13, color: C.dim });
+        function count(n, end, c) {
+          var parts = [[n == null ? '?' : String(n), n == null ? C.ink : end ? c : C.ink, 700], [' of 22 correct', C.dim]];
+          if (nw) seqC(ctx, parts, cx, vy, 16); else { VZ.text(ctx, 'words without a label', lx, vy - 8, { size: 12.5, color: C.dim }); seq(ctx, [[parts[0][0], parts[0][1], 700], [' of 22', C.dim]], lx, vy + 20, 26); VZ.text(ctx, 'on the correct side', lx, vy + 46, { size: 12.5, color: C.dim }); }
+        }
+        /* cut the map along a line: the two sides, and the two points where the line meets the frame */
+        function cut(q) {
+          var B = [[-3.8, -3.2], [3.8, -3.2], [3.8, 4], [-3.8, 4]], f = function (p) { return q[0] * p[0] + q[1] * p[1] + q[2]; }, bad = [], good = [], ends = [];
+          B.forEach(function (p, i) { var n = B[(i + 1) % 4], a = f(p), b = f(n), px = [X(p[0]), Y(p[1])]; (a > 0 ? bad : good).push(px); if ((a > 0) !== (b > 0)) { var z = a / (a - b), c = [X(VZ.lerp(p[0], n[0], z)), Y(VZ.lerp(p[1], n[1], z))]; bad.push(c); good.push(c); ends.push(c); } });
+          return { bad: bad, good: good, ends: ends };
+        }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 5: forgetting (numbers from the executed lesson notebook) */
+  /* ================================================================ 2. change the last layer */
   (function () {
-    var ROWS = [['head only', 0.824, 0.813], ['last block, lr 3e-4', 0.827, 0.827], ['all, lr 3e-5', 0.824, 0.835], ['all, lr 3e-4', 0.989, 0.830], ['all, lr 3e-3', 2.004, 0.845], ['same + rehearsal', 0.817, 0.878]], before = 0.824, cur = null;
-    VZ.stage('#v-forget', {
-      height: function (w) { return w < 620 ? 340 : 330; },
-      controls: [{ type: 'seg', key: 'view', label: 'Show', options: [['lm', 'Old skill: language-model loss'], ['acc', 'New task: accuracy']] }],
+    var TOK = ['the', 'room', 'was', 'gloomy'], WORDS = ['sadly', 'so', 'and', 'we', 'the', 'left', '.'], CLS = ['fine', 'complaint'], d = 6, r = VZ.rng(5);
+    function rand(n, m, k) { return VZ.range(n).map(function () { return VZ.range(m).map(function () { return Math.round(r.normal() * k * 10) / 10; }); }); }
+    /* the hidden vectors, the old head and the new head. A head is stored with one row for each score, so that its six weights stand over the six numbers of a vector. */
+    var H = rand(4, d, 0.9), OLD = VZ.transpose(rand(d, 7, 0.7)), NEW = VZ.transpose(rand(d, 2, 0.7)), LAST = H[3];
+    var LM = VZ.matvec(OLD, LAST), LOG = VZ.matvec(NEW, LAST), P = VZ.softmax(LOG), BEST = VZ.argmax(LM);
+    var A1 = paced(7, 3.2, 1.6, 0.4, 0.8), A5 = paced(2, 3.6, 2, 1, 0.3), CH = 6.2, SIZES = [6, 48, 768, 1600], GOAL = 6404;
+    function count(st) { return st.d * st.k + st.k; }
+    /* which row of the head is multiplied now, and how far: { i: row, p: 0..1 } */
+    function now(st, t) { var S = st.step === 0 ? A1 : A5, n = S.length - 1, i = done(t, S); return i >= n ? { i: st.step === 0 ? BEST : 0, p: 1, n: n } : { i: i, p: part(t, S, i), n: i }; }
+    VZ.stage('#v-swap', {
+      title: 'Change the last layer', height: function (w) { return w < 700 ? 406 : 424; }, state: { d: 768, k: 2 }, knobCols: 1,
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 7.8, say: '<b>The old head</b> has <em class="m-t">7 rows of 6 weights</em>, one row for each word of a tiny vocabulary. It multiplies the last vector by each row and adds up. That gives seven scores for the next word. “so” wins with 2.15.' },
+          { dur: 2.4, say: '<b>Take the old head off.</b> Its 42 weights are gone. The <em class="m-x">body</em> and its vectors stay exactly as they were. But now nothing answers a question. With a real vocabulary of 50,000 words, the part we removed is very large.' },
+          { dur: 2.6, say: '<b>Attach a new head.</b> It has <em class="m-w">2 rows of 6 weights</em>: one row for “fine” and one for “complaint”. These 12 weights are random. They are the only new numbers in the model.' },
+          { say: 'The new head reads one vector and gives one answer for the whole text. There are four vectors, one for each word. <b>Which one should it read?</b>',
+            ask: { options: ['the', 'room', 'was', 'gloomy'], answer: 3, dur: 2, why: '<b>gloomy.</b> Its vector is the only one that has seen all four words. The vector of “was” has seen three, and the word that matters is missing. The other three vectors are computed and then not used.' } },
+          { dur: 8.4, say: '<b>Six products, one sum.</b> The row for “complaint” gives 0.05, and the row for “fine” gives 1.51. As chances that is 0.19 and 0.81. So the model says <em class="m-o">fine</em>. The head is still random, so this answer means nothing yet.' },
+          { set: { d: 768, k: 2 }, say: function (st) {
+            var n = count(st); return '<b>Your turn.</b> Somebody built a head with exactly 6,404 numbers, biases included. <b>Find the length of the vectors and the number of classes.</b> ' + (n === GOAL ? 'Each of the 4 classes has 1,600 weights and 1 bias.' : 'Your head has ' + commas(n) + '.');
+          } }
+        ] },
+        { type: 'seg', key: 'd', label: 'Vector length', options: SIZES.map(function (v) { return [v, commas(v)]; }), value: 768, from: 5 },
+        { type: 'slider', key: 'k', label: 'Classes', min: 2, max: 10, step: 1, value: 2, from: 5, fmt: function (v) { return String(v); } }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99;
+        if (k === 0) return [['old head', '42 weights', 't'], ['scores for the next word', String(now(st, t).n), 't']];
+        if (k === 1) return [['head', t < 1.2 ? 'coming off' : 'none'], ['body', 'not changed', 'x']];
+        if (k === 2) return [['new head', '12 weights', 'w'], ['body', 'not changed', 'x']];
+        if (k === 3) return [['the head reads', st.pick == null ? '?' : 'gloomy', 'w'], ['words seen', st.pick == null ? '?' : '4 of 4']];
+        if (k === 4) return [['fine', t < CH ? '…' : n2(P[0]), 'o'], ['complaint', t < CH ? '…' : n2(P[1]), 'e']];
+        return [['weights', commas(st.d * st.k), 'w'], ['biases', String(st.k), 'w'], ['head', commas(count(st)) + ' numbers', 'w']];
+      },
       draw: function (ctx, s, st) {
-        var lm = st.view === 'lm', max = lm ? 2.3 : 1, lw = s.w < 620 ? 128 : 160, vals = ROWS.map(function (r) { return lm ? r[1] : r[2]; });
-        if (!cur) cur = vals.map(function (v) { return v / max; });
-        cur = cur.map(function (v, i) { return VZ.follow(v, vals[i] / max, s, 8); });
-        VZ.text(ctx, lm ? 'Loss on held-out text (lower is better)' : 'Accuracy on unseen adjectives (higher is better)', 14, 20, { size: 13, weight: 600 });
-        var box = { x: 10, y: 52, w: s.w - 24, h: s.h - 72 };
-        VZ.bars(ctx, cur, box, { labels: ROWS.map(function (r) { return r[0]; }), labelW: lw, max: 1, mono: false, color: function (i) { return lm ? C.rose : C.green; }, fmt: (function () { var i = 0; return function () { return VZ.fmt(vals[i++], 2); }; })() });
-        var wmax = box.w - lw - 46, x = box.x + lw + wmax * (lm ? before / max : 0.5);
-        VZ.line(ctx, x, box.y - 6, x, box.y + box.h, { color: lm ? C.green : C.dim, width: 2, dash: [5, 4] });
-        VZ.text(ctx, lm ? 'before fine-tuning: 0.82' : 'guessing: 0.50', x + 6, box.y - 9, { size: 12, color: lm ? C.green : C.dim });
+        var nw = s.w < 700, k = st.step, t = s.stepT, W = nw ? s.w - 28 : Math.min(540, s.w * 0.6), lab = s.w < 310 ? 54 : nw ? 74 : 90, sc = s.w < 310 ? 40 : nw ? 48 : 58, cw = s.w < 310 ? 29 : (W - lab - sc) / d, x0 = 14 + lab, sz = nw ? 11.5 : 12.5, xs = x0 + 6 * cw + sc / 2 + 2;
+        var rh = nw ? 21 : 22, y1 = 32, yb = y1 + 7 * rh, yH = yb + 30, hh = nw ? 23 : 23, yB = yH + 4 * hh + 8, yP = yB + 58;
+        if (k === 5) { size(); return; }
+        var q = now(st, t), live = k === 0 || k === 4, read = k === 0 || k === 4 || (k === 3 && st.pick != null);
+        var asked = k === 3 && st.pick != null;
+        /* the head */
+        if (k <= 1) {
+          var off = k === 1 ? VZ.prog(t, 1.3, 0.4) : 0; ctx.save(); ctx.globalAlpha = 1 - off; if (off > 0) ctx.translate(0, -off * 10);
+          if (off < 1) table(OLD, WORDS, y1, C.teal, { title: 'old head: 7 rows, 42 weights', hot: k === 0 ? q.i : -1, score: k === 0 ? function (i) { return i < q.n || (i === q.i && q.p >= 1) ? LM[i] : null; } : null, best: k === 0 && q.n === 7 ? BEST : -1 }); ctx.restore();
+          if (off > 0) { VZ.rrect(ctx, 14, y1 - 6, W, 7 * rh + 6, 8, { stroke: C.faint, dash: [5, 4], width: 1.5, alpha: off }); VZ.text(ctx, s.w < 310 ? 'no head, so no question is answered' : 'no head: these vectors answer no question yet', 14 + W / 2, y1 + 3.5 * rh - 3, { size: nw ? 12.5 : 13.5, color: C.dim, align: 'center', alpha: VZ.lin(off, 0.25, 0.75) }); }
+        } else {
+          var inn = k === 2 ? VZ.prog(t, 1.1, 0.3) : 1; ctx.save(); ctx.globalAlpha = inn; if (inn < 1) ctx.translate(0, -(1 - inn) * 50);
+          table(NEW, CLS, yb - 2 * rh, C.amber, { title: 'new head: 2 rows, 12 random weights', hot: k === 4 ? (q.n >= 2 ? -1 : 1 - q.i) : -1, score: k === 4 ? function (i) { var o = 1 - i; return o < q.n || (o === q.i && q.p >= 1) ? LOG[i] : null; } : null, best: -1 }); ctx.restore();
+          if (k === 2) note(['The scores for words are gone.', s.w < 310 ? 'Two scores will come out, one per class.' : 'Two scores will come out: one for each class.'], 14, y1 + 8);
+          if (k === 3) note(asked ? ['Only “gloomy” has seen the whole text.', 'So the head reads its vector, and no other.'] : ['One text needs one answer.', 'So the head reads one vector.'], 14, y1 + 8);
+        }
+        /* the vectors, and the body under them */
+        head(ctx, s.w < 310 ? '4 tokens, hidden vectors of 6 numbers' : 'hidden vectors: 4 tokens, 6 numbers each', 14, yH - 14, C.blue);
+        var dim = asked ? 1 - 0.72 * VZ.prog(t, 0.6, 1) : k === 4 ? 0.28 : 1;
+        H.forEach(function (row, i) {
+          var a = i < 3 ? dim : 1; VZ.text(ctx, TOK[i], x0 - (s.w < 310 ? 4 : 8), yH + (i + 0.5) * hh, { size: s.w < 310 ? 11.5 : 12.5, mono: true, align: 'right', weight: read && i === 3 ? 700 : 500, color: read && i === 3 ? C.ink : C.dim, alpha: Math.max(a, 0.55) });
+          row.forEach(function (v, j) { cell(v, x0 + j * cw, yH + i * hh, cw, hh, C.blue, 1.7, a); });
+          if (k === 3) { var sh = st.pick == null ? '?' : i < done(t, paced(4, 0.25, 0.25, 0.25, 0)) ? (i + 1) + ' of 4' : ''; VZ.text(ctx, sh, xs, yH + (i + 0.5) * hh, { size: s.w < 310 ? 11.5 : 12, mono: true, align: 'center', weight: 650, color: st.pick != null && i === 3 ? C.ink : C.dim }); }
+        });
+        if (k === 3) VZ.text(ctx, 'seen', xs, yH - 14, { size: 12, align: 'center', color: C.dim });
+        if (read) VZ.rrect(ctx, x0 - 1, yH + 3 * hh - 1, 6 * cw + 2, hh + 2, 6, { stroke: C.white, width: 2, alpha: asked ? VZ.lin(t, 0.4, 1) : 1 });
+        VZ.rrect(ctx, 14, yB, W, 27, 7, { fill: VZ.mix(C.bg, C.blue, 0.5) }); VZ.text(ctx, nw ? 'the body: trained, not changed' : 'the body: its weights are trained, and the swap does not change them', 14 + W / 2, yB + 14, { size: 12.5, weight: 650, align: 'center' });
+        /* the products of one row, number by number */
+        if (live) {
+          var row = k === 0 ? OLD[q.i] : NEW[1 - q.i], nm = k === 0 ? WORDS[q.i] : CLS[1 - q.i]; if (k === 4 && q.n >= 2) { row = NEW[0]; nm = CLS[0]; }
+          var pr = LAST.map(function (v, j) { return v * row[j]; }), c = k === 0 ? C.teal : C.amber, S = paced(6, 0.22, 0.14, 0.1, 0.06), tot = S[6] + 0.02;
+          head(ctx, 'last vector × row “' + nm + (nw ? '”' : '”, number by number'), 14, yP - 14, c); var px = nw ? 14 : x0, pw = nw ? W / 6 : cw;
+          pr.forEach(function (v, j) { if (q.p >= S[j]) { cell(v, px + j * pw, yP, pw, hh, c, 1.4, VZ.lin(q.p, 0.06, S[j]), 2); } if (q.p < 1 && q.p >= S[j] && q.p < S[j + 1]) { ring(j, yH + 3 * hh, hh); ring(j, k === 0 ? y1 + q.i * rh : yb - 2 * rh + (1 - q.i) * rh, rh); } });
+          if (!nw) VZ.text(ctx, 'products', x0 - 8, yP + hh / 2, { size: 12, align: 'right', color: C.dim });
+          if (q.p >= tot) { VZ.text(ctx, (nw ? 'sum ' : '= ') + n2(VZ.sum(pr)), nw ? 14 + W : xs, nw ? yP - 14 : yP + hh / 2, { size: nw ? 13 : 14, mono: true, weight: 700, align: nw ? 'right' : 'center', alpha: VZ.lin(q.p, 0.08, tot) }); }
+        }
+        if (!live) note([k === 1 ? 'It still gives 4 vectors of 6 numbers.' : k === 2 ? (s.w < 310 ? '2 rows × 6 = 12 new numbers, all random.' : '2 rows × 6 = 12 new numbers, and all are random.') : asked ? 'The other three vectors are not used.' : 'It gives one vector for each word.'], 14, yB + 46);
+        /* the chances, or the scores as bars */
+        if (k === 4) chances(14, y1, W);
+        if (!nw) {
+          var rx = 14 + W + 34, rw = s.w - 14 - rx;
+          if (k === 0) { head(ctx, 'seven scores', rx, y1 - 14, C.teal); WORDS.forEach(function (w, i) { var on = i < q.n, y = y1 + i * 27; VZ.text(ctx, w, rx + 48, y + 10, { size: 12.5, mono: true, align: 'right', color: on && i === BEST && q.n === 7 ? C.ink : C.dim, weight: on && i === BEST && q.n === 7 ? 700 : 500 }); var zero = rx + 58 + (rw - 58 - 48) * 0.18, sp = (rw - 58 - 48) * 0.82 / 2.2; VZ.rrect(ctx, rx + 58, y, rw - 58 - 48, 19, 5, { fill: C.panel }); if (on) { VZ.rrect(ctx, Math.min(zero, zero + LM[i] * sp), y, Math.max(2, Math.abs(LM[i]) * sp), 19, 4, { fill: VZ.alpha(C.teal, i === BEST && q.n === 7 ? 1 : 0.5) }); VZ.text(ctx, n2(LM[i]), rx + rw, y + 10, { size: 12.5, mono: true, align: 'right', weight: 650 }); } });
+            if (q.n === 7) VZ.wrap(ctx, 'The highest score wins: the next word is “so”.', rx, y1 + 7 * 27 + 12, rw, { size: 13, color: C.dim }); }
+          if (k === 1) VZ.wrap(ctx, 'Removed: 7 rows of 6 weights, one row for each word.', rx, y1, rw, { size: 13.5, color: C.dim, alpha: VZ.lin(t, 0.6, 1.2) });
+          if (k === 2) VZ.wrap(ctx, 'Two rows in place of seven. The same vectors go in. The two biases are left out here.', rx, y1, rw, { size: 13.5, color: C.dim, alpha: VZ.lin(t, 0.6, 1.2) });
+          if (asked) VZ.wrap(ctx, 'The causal mask hides later words. So only the last vector has seen the whole text.', rx, yH - 8, rw, { size: 13.5, color: C.dim });
+          if (k === 4) VZ.wrap(ctx, 'The head is random. So these chances mean nothing until it has been trained.', rx, y1 - 6, rw, { size: 13.5, color: C.dim, alpha: VZ.lin(t, 0.6, CH + 0.5) });
+        }
+        function cell(v, x, y, w, h, c, top, a, dec) { var f = VZ.mix(C.panel, c, 0.12 + 0.4 * Math.min(1, Math.abs(v) / top)); VZ.rrect(ctx, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 4, { fill: f, alpha: a }); VZ.text(ctx, nd(v, dec || 1), x + w / 2, y + h / 2 + 0.5, { size: dec && cw < 36 ? 11 : sz, mono: true, align: 'center', weight: 600, alpha: a }); }
+        function ring(j, y, h) { VZ.rrect(ctx, x0 + j * cw, y, cw, h, 5, { stroke: C.white, width: 2 }); }
+        function note(lines, x, y) { lines.forEach(function (l, i) { VZ.text(ctx, l, x, y + i * 19, { size: 12.5, color: C.dim, alpha: VZ.lin(t, 0.6, 1) }); }); }
+        /* one head: a row of weights for each score */
+        function table(M, names, y, c, o) {
+          head(ctx, o.title, 14, y - 14, c); if (o.score) VZ.text(ctx, 'score', xs, y - 14, { size: 12, align: 'center', color: C.dim });
+          M.forEach(function (row, i) {
+            var on = o.hot === i, v = o.score ? o.score(i) : null; VZ.text(ctx, names[i], x0 - (s.w < 310 ? 4 : 8), y + (i + 0.5) * rh, { size: s.w < 310 ? 11.5 : 12, mono: true, align: 'right', color: on ? C.ink : C.dim, weight: on ? 700 : 500 });
+            row.forEach(function (z, j) { cell(z, x0 + j * cw, y + i * rh, cw, rh, c, 1.5, o.hot >= 0 && !on && o.best < 0 ? 0.55 : 1); });
+            if (on) VZ.rrect(ctx, x0 - 1, y + i * rh - 1, 6 * cw + 2, rh + 2, 6, { stroke: C.white, width: 1.75 });
+            if (v != null) VZ.text(ctx, n2(v), xs, y + (i + 0.5) * rh, { size: s.w < 310 ? 11.5 : 12.5, mono: true, align: 'center', weight: o.best === i ? 700 : 600, color: o.best < 0 || o.best === i ? C.ink : C.dim });
+          });
+        }
+        function chances(x, y, w) {
+          var p = VZ.prog(t, 1, CH - 0.8); head(ctx, 'the two scores as chances (softmax)', x, y - 14);
+          CLS.forEach(function (c, i) { var yy = y + i * 28; VZ.text(ctx, c, x + 74, yy + 11, { size: 12.5, mono: true, align: 'right', color: C.dim }); bar(ctx, x + 84, yy, w - 84 - 48, 21, P[i] * p, i ? C.rose : C.green); if (p > 0) VZ.text(ctx, n2(P[i] * p), x + w, yy + 11, { size: 13, mono: true, weight: 700, align: 'right' }); });
+        }
+        /* the last step: a head of any size, one strip for each class, drawn to scale */
+        function size() {
+          var WW = s.w - 28, n = count(st), ok = n === GOAL, hS = 21, yT = 26 + (10 - st.k) * hS, full = WW - (nw ? 96 : 130), len = Math.max(5, full * st.d / 1600), x = 14 + (nw ? 84 : 118);
+          for (var i = st.k; i < 10; i++) VZ.rrect(ctx, x, 26 + (9 - i) * hS + 1.5, full, hS - 3, 4, { stroke: C.grid, width: 1, alpha: 0.55 });
+          for (i = 0; i < st.k; i++) { VZ.text(ctx, 'class ' + (i + 1), x - 10, yT + (i + 0.5) * hS, { size: 12, mono: true, align: 'right', color: C.dim }); VZ.rrect(ctx, x, yT + i * hS + 1.5, len, hS - 3, 4, { fill: VZ.alpha(C.amber, 0.75) }); VZ.rrect(ctx, x + len + 3, yT + i * hS + 1.5, 5, hS - 3, 2, { fill: C.amber }); }
+          VZ.text(ctx, s.w < 310 ? 'one row per class: ' + commas(st.d) + ' weights, 1 bias' : 'one row of ' + commas(st.d) + ' weights and 1 bias for each class', 14, 13, { size: nw ? 12 : 13, weight: 650, color: C.amber });
+          var yy = 26 + 10 * hS + 12; VZ.rrect(ctx, 14, yy, WW, 30, 8, { fill: VZ.mix(C.bg, C.blue, 0.5) }); VZ.text(ctx, nw ? 'the body: vectors of ' + commas(st.d) + ' numbers' : 'the body gives vectors of ' + commas(st.d) + ' numbers' + ({ 6: ', as on this board', 48: ', as in the notebook', 768: ', as in GPT-2 small', 1600: ', as in GPT-2 XL' })[st.d], s.w / 2, yy + 15.5, { size: 12.5, weight: 650, align: 'center' });
+          seqC(ctx, [[commas(st.d) + ' × ' + st.k, C.amber, 700], [' + ', C.dim], [String(st.k), C.amber, 700], [' = ', C.dim], [commas(n), C.ink, 700]], s.w / 2, yy + 60, nw ? 17 : 20);
+          VZ.text(ctx, 'wanted: 6,404 numbers', s.w / 2, yy + 86, { size: 13, color: C.dim, align: 'center' });
+          verdict(ctx, ok, ok ? 'Found it: 1,600 numbers and 4 classes' : n < GOAL ? commas(GOAL - n) + ' too few' : commas(n - GOAL) + ' too many', s.w / 2, yy + 120, WW);
+        }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- checkpoint */
+  /* ================================================================ 3. who has seen what */
+  (function () {
+    var hit = null, BASE = 'the room was gloomy';
+    /* texts of different length in one batch. The first pair is for the good run, the four texts for the run with the mistake. */
+    var PAIR = ['the room was gloomy', 'i found the soup not bland today'].map(split), FOUR = ['the soup was not cold', 'the room was damp sadly we left early', 'a cold room', 'i found the soup not bland today'].map(split);
+    function split(x) { return x.split(' '); }
+    function words(st) { var w = (st.text || '').trim().split(/\s+/).filter(Boolean).slice(0, 7); return w.length ? w.map(function (x) { return x.length > 9 ? x.slice(0, 8) + '…' : x; }) : ['…']; }
+    /* may the vector of row r use word c? A decoder reads backwards only. */
+    function sees(mode, r, c, real) { return c < real && (mode === 'enc' || c <= r); }
+    /* which column does the head read in a text of this length? The whole difference between the two runs. */
+    function column(run, len, width) { return run === 'column' ? width : len; }
+    function wrong(run) { return FOUR.filter(function (x) { return column(run, x.length, 8) !== x.length; }).length; }
+    var ROWS = [0.4, 1.6, 3.4, 4.2, 5], ENC = 1.4, FILL = paced(4, 0.9, 0.7, 0.4, 0.6);
+    function found(st) { var w = words(st); return st.mode === 'dec' && st.pad && w.length === 6 && st.row === 6; }
+    VZ.stage('#v-last', {
+      title: 'Who has seen what', height: function (w) { return w < 620 ? 362 : 372; }, state: { text: BASE, row: 4 }, knobCols: 2,
+      runs: [['good', 'Last real token'], ['column', 'Read the last column', 'broken']],
+      onChange: function (key, val, st, api) { if (st.step === 4 && st.run === 'good' && (key === 'row' || key === 'text' || key === 'pad')) { var n = words(st).length + (st.pad ? 2 : 0); if (st.row > n) api.set({ row: n }); } },
+      onPointer: function (type, p, s, st, api) { if (type !== 'down' || !hit || st.run !== 'good' || st.step !== 4) return; var r = hit(p); if (r >= 0) api.set({ row: r + 1 }); },
+      controls: [
+        { type: 'steps', steps: {
+          good: [
+            { dur: 5.2, say: '<b>A decoder,</b> such as GPT. Each row is the vector of one token. A <em class="m-x">blue cell</em> means: this vector has seen that word. Row 2 has seen “the” and “room”, and nothing after them.' },
+            { say: 'The review is a complaint, and the word that says so is “gloomy”. A head must decide from one row. <b>Which row can know that the review is bad?</b>',
+              ask: { options: ['Row 1', 'Row 3', 'Row 4'], answer: 2, dur: 1.8, why: '<b>Row 4.</b> It is the only row that has seen “gloomy”. Row 3 has seen “the room was”. A head that reads there must decide before the adjective arrives.' } },
+            { dur: 3, say: '<b>An encoder,</b> such as BERT. It has no causal mask, so every row sees the whole text. All 16 cells are filled. The head may read any row, even the first.' },
+            { dur: 3.6, say: '<b>Back to the decoder, with two texts in one batch.</b> The first text has 4 tokens, so three places are filled with padding. Its length says where to read: column 4. The second text is read at column 7.' },
+            { set: function (st) { return { text: BASE, mode: 'dec', row: 4, pad: false }; }, say: '<b>Your turn.</b> Choose the decoder. Write a text of 6 words and switch on the padding. <b>Which row must the head read?</b> Set it with the slider, or tap the row.' }
+          ],
+          column: [
+            { dur: 3.4, say: 'Four texts of 5, 8, 3 and 7 tokens stand in one batch. The batch is as wide as the longest text: 8 columns. The gray places are padding.' },
+            { dur: 3.8, say: '<b>This run has a mistake.</b> The head reads the last column, column 8, for every text. Only text 2 has a real token there. <em class="m-e">For 3 of 4 texts the head reads a padding vector.</em> No error is raised.' },
+            { dur: 3.2, say: '<b>The fix:</b> read each text at its own length. Now every text is read at its last real token. In code this is length&nbsp;−&nbsp;1, because Python counts from 0.' }
+          ]
+        } },
+        { type: 'seg', key: 'mode', label: 'Model', options: [['dec', 'Decoder'], ['enc', 'Encoder']], value: 'dec', from: 4, when: function (st) { return st.run === 'good'; } },
+        { type: 'toggle', key: 'pad', label: 'Add padding', value: false, from: 4, when: function (st) { return st.run === 'good'; } },
+        { type: 'text', key: 'text', label: 'Text', value: BASE, maxLength: 44, from: 4, when: function (st) { return st.run === 'good'; } },
+        { type: 'slider', key: 'row', label: 'Row', min: 1, max: 9, step: 1, value: 4, from: 4, when: function (st) { return st.run === 'good'; }, fmt: function (v) { return String(v); } }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99;
+        if (st.run === 'column') return k === 0 ? [['texts', '4'], ['columns', '8']] : [['last column', (k === 1 ? done(t, FILL) < 4 ? '…' : wrong('column') + ' of 4 wrong' : wrong('column') + ' of 4 wrong'), 'e']].concat(k === 2 ? [['own length', wrong('good') + ' of 4 wrong', 'o']] : []);
+        if (k === 0) return [['model', 'decoder'], ['row 2 has seen', '2 of 4', 'x']];
+        if (k === 1) return [['model', 'decoder'], ['read row', st.pick == null ? '?' : '4', 'o']];
+        if (k === 2) return [['model', 'encoder'], ['every row has seen', '4 of 4', 'x']];
+        if (k === 3) return [['text 1', 'read column 4', 'o'], ['text 2', 'read column 7', 'o']];
+        var w = words(st), n = w.length; return [['words', String(n)], ['row', String(st.row)], ['has seen', st.row > n ? 'padding' : (st.mode === 'enc' ? n : st.row) + ' of ' + n, 'x']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT; hit = null;
+        if (st.run === 'column') { mistake(); return; }
+        if (k === 3) { pair(); return; }
+        /* the grid: rows are vectors, columns are words */
+        var W = k === 4 ? words(st) : split(BASE), real = W.length, all = W.concat(k === 4 && st.pad ? ['<pad>', '<pad>'] : []), n = all.length, mode = k === 2 ? 'enc' : k === 4 ? st.mode : 'dec', lab = nw ? 82 : 96;
+        var room = nw ? s.w - 28 - lab : Math.min(s.w * 0.5, 460), c = Math.min(room / n, (nw ? 262 : 292) / n, nw ? 62 : 70), gx = nw ? 14 + lab + (room - c * n) / 2 : 14 + lab, gy = 52, side = c * n, row = k === 0 ? 1 : k === 4 ? Math.min(st.row, n) - 1 : k === 1 && st.pick != null ? 3 : -1;
+        var fits = all.every(function (w) { return VZ.measure(ctx, w, { size: 12, mono: true }) + 5 <= c; });
+        VZ.text(ctx, 'the words it has seen', gx + side / 2, 14, { size: 12.5, weight: 650, color: C.blue, align: 'center' });
+        all.forEach(function (w, i) {
+          VZ.text(ctx, fits ? w : String(i + 1), gx + (i + 0.5) * c, gy - 13, { size: 12, mono: true, align: 'center', color: i >= real ? C.faint : C.dim });
+          VZ.text(ctx, (i + 1) + ' ' + w, gx - 9, gy + (i + 0.5) * c, { size: 12, mono: true, align: 'right', color: i === row ? C.ink : i >= real ? C.faint : C.dim, weight: i === row ? 700 : 500 });
+        });
+        for (var r = 0; r < n; r++) for (var j = 0; j < n; j++) {
+          var on = sees(mode, r, j, real), p = on ? 1 : 0; if (k === 0 && on) p = VZ.lin(t, 0.3, ROWS[r] + j * (r < 2 ? 0.55 : 0.12)); if (k === 2 && on && j > r) p = VZ.lin(t, 0.3, ENC - 1 + (r * n + j) * 0.12);
+          VZ.rrect(ctx, gx + j * c + 1.25, gy + r * c + 1.25, c - 2.5, c - 2.5, 5, { fill: j >= real || r >= real ? VZ.alpha(C.panel, 0.45) : C.panel });
+          if (p > 0) VZ.rrect(ctx, gx + j * c + 1.25, gy + r * c + 1.25, c - 2.5, c - 2.5, 5, { fill: VZ.alpha(C.blue, r === row ? 0.95 : 0.5), alpha: p });
+        }
+        var ok = k === 1 ? st.pick != null : k === 4 ? row < real && (mode === 'enc' || row === real - 1) : false;
+        if (row >= 0 && (k !== 0 || t > 3)) VZ.rrect(ctx, gx - 1, gy + row * c - 1, side + 2, c + 2, 7, { stroke: k === 0 ? C.white : ok ? C.green : row >= real ? C.rose : C.white, width: 2.25, alpha: k === 1 ? VZ.lin(t, 0.4, 0.2) : 1 });
+        if (k === 1) { var gj = 3; if (st.pick != null) VZ.range(3).forEach(function (r) { var a = VZ.lin(t, 0.3, 0.7 + r * 0.25); VZ.text(ctx, 'not seen', gx + (gj + 0.5) * c, gy + (r + 0.5) * c, { size: c < 56 ? 11 : 12, color: C.dim, align: 'center', alpha: a }); }); }
+        hit = function (p) { var r = Math.floor((p.y - gy) / c); return p.x >= gx - lab && p.x <= gx + side && r >= 0 && r < n ? r : -1; };
+        /* what the board says about it */
+        var tx = nw ? 14 : gx + side + 40, tw = s.w - 14 - tx, ty = nw ? gy + side + 26 : gy + 14;
+        if (k === 0) line2('row 2 has seen', '“the room”', VZ.lin(t, 0.5, 2.8));
+        if (k === 1) line2(st.pick == null ? 'which row has seen “gloomy”?' : 'read row 4', st.pick == null ? '' : 'it has seen “the room was gloomy”', 1);
+        if (k === 2) line2('every row has seen', '“the room was gloomy”', VZ.lin(t, 0.5, 2.4));
+        if (k === 4) {
+          var f = found(st), seen = row >= real ? 'padding: not a token of your text' : mode === 'enc' ? 'row ' + (row + 1) + ' has seen all ' + real + ' words' : 'row ' + (row + 1) + ' has seen ' + (row + 1) + ' of ' + real + ' words';
+          var msg = f ? 'Found it: row 6, the last real token' : mode === 'enc' ? 'In an encoder any row will do. Choose the decoder' : real < 6 ? 'Write ' + (6 - real) + (6 - real === 1 ? ' more word' : ' more words') : real > 6 ? 'One word too many' : !st.pad ? 'Now switch on the padding' : row >= real ? 'Row ' + (row + 1) + ' is padding' : 'Row ' + (row + 1) + ' has not seen ' + (real - row - 1) + (real - row - 1 === 1 ? ' word' : ' words');
+          if (nw) { VZ.text(ctx, seen, s.w / 2, gy + side + 20, { size: 12.5, color: C.dim, align: 'center' }); verdict(ctx, f, msg, s.w / 2, s.h - 20, s.w - 28); }
+          else { VZ.wrap(ctx, seen, tx, ty - 8, tw, { size: 14, weight: 650 }); VZ.wrap(ctx, row >= real ? 'The model was never trained to put a summary here.' : ok ? 'This vector can decide about the whole text.' : 'The missing words cannot change a decision made here.', tx, ty + 34, tw, { size: 13, color: C.dim }); verdict(ctx, f, msg, tx + tw / 2, ty + 118, tw); }
+        }
+        function line2(a, b, al) { if (nw) { VZ.text(ctx, a, s.w / 2, ty, { size: 13, color: b ? C.dim : C.ink, align: 'center', alpha: al }); if (b) VZ.text(ctx, b, s.w / 2, ty + 21, { size: 14, weight: 700, align: 'center', alpha: al }); } else { VZ.wrap(ctx, a, tx, ty - 8, tw, { size: 13.5, color: b ? C.dim : C.ink, alpha: al }); if (b) VZ.wrap(ctx, b, tx, ty + 16, tw, { size: 16, weight: 700, alpha: al }); } }
+        /* texts as rows of a batch: o.at(i) is the column that the head reads (from 1), o.fill how far the padding is there */
+        function batch(T, wd, x, y, cw, rh, o) {
+          T.forEach(function (w, i) {
+            var yy = y + i * rh; VZ.text(ctx, 'text ' + (i + 1) + ', length ' + w.length, x, yy, { size: 12, color: C.dim, weight: 600 });
+            VZ.range(wd).forEach(function (j) {
+              var pad = j >= w.length, a = pad ? VZ.lin(o.fill, 0.3, i * 0.18 + (j - w.length) * 0.06) : 1; if (a <= 0) return;
+              word(ctx, pad ? '<pad>' : w[j], x + (j + 0.5) * cw, yy + 24, { w: cw - 3, h: 27, size: cw < 50 ? 11 : cw < 60 ? 12 : 13, fill: pad ? null : C.panel, stroke: pad ? C.grid : null, width: 1.25, color: pad ? C.faint : C.ink, alpha: a });
+            });
+          });
+        }
+        function frame(x, y, cw, rh, i, col, c2, a) { VZ.rrect(ctx, x + (col - 1) * cw + 0.5, y + i * rh + 9.5, cw - 1, 29, 7, { stroke: c2, width: 2.5, alpha: a }); }
+        function pair() {
+          var cw = Math.min((s.w - 28) / 7, 92), x = (s.w - 7 * cw) / 2, y = nw ? 58 : 66, rh = nw ? 116 : 120;
+          head(ctx, 'one batch: 2 texts, 7 columns', x, 20, C.ink); batch(PAIR, 7, x, y, cw, rh, { fill: VZ.lin(t, 1, 0.3) });
+          PAIR.forEach(function (w, i) { var a = VZ.lin(t, 0.5, 1.5 + i * 0.8), cx = x + (w.length - 0.5) * cw, yy = y + i * rh; frame(x, y, cw, rh, i, w.length, C.green, a); ctx.save(); ctx.globalAlpha = a; VZ.arrow(ctx, cx, yy + 62, cx, yy + 43, { color: C.green, width: 2 }); var right = cx > s.w * 0.6; VZ.text(ctx, 'read column ' + w.length, right ? x + 7 * cw : cx, yy + 73, { size: 13, weight: 700, color: C.green, align: right ? 'right' : 'center' }); ctx.restore(); });
+          VZ.wrap(ctx, 'The three <pad> places are not words. No head should read them.', x, y + 2 * rh + 6, 7 * cw, { size: 13, color: C.dim, alpha: VZ.lin(t, 0.5, 2.8) });
+        }
+        function mistake() {
+          var cw = Math.min((s.w - 28) / 8, 92), x = (s.w - 8 * cw) / 2, y = 44, rh = nw ? 56 : 54, fixed = k === 2;
+          if (!nw || k !== 1) head(ctx, 'one batch: 4 texts, 8 columns', x, 18, C.ink); batch(FOUR, 8, x, y, cw, rh, { fill: k === 0 ? VZ.lin(t, 1.6, 0.9) : 1 });
+          var by = y + 4 * rh + (nw ? 4 : 6);
+          if (k === 1) {
+            VZ.rrect(ctx, x + 7 * cw - 1, y + 7, cw + 2, 4 * rh - 14, 8, { stroke: C.rose, width: 2, dash: [5, 4], alpha: VZ.lin(t, 0.4) }); VZ.text(ctx, 'mistake: always column 8', x + 8 * cw, 18, { size: 12.5, weight: 700, color: C.rose, align: 'right', alpha: VZ.lin(t, 0.4) });
+            FOUR.forEach(function (w, i) { var p = part(t, FILL, i); if (p <= 0) return; var good = column('column', w.length, 8) === w.length; frame(x, y, cw, rh, i, 8, good ? C.green : C.rose, p); if (p > 0.5) VZ.text(ctx, good ? 'reads “early”' : 'reads padding', x + 7 * cw - 7, y + i * rh, { size: 12, weight: 650, color: good ? C.green : C.rose, align: 'right' }); });
+            if (done(t, FILL) === 4) plate2(by, 'mistake: last column', wrong('column') + ' of 4 read wrong', C.rose, 0, 1);
+            if (done(t, FILL) === 4 && !nw) VZ.text(ctx, 'The program runs, and no error is raised.', x + 8 * cw * 0.5 + 24, by + 40, { size: 13, color: C.dim });
+          }
+          if (k === 0) VZ.text(ctx, nw ? '3 + 0 + 5 + 1 = 9 padding places' : 'padding: 3 + 0 + 5 + 1 = 9 places that are not words', x, by + 24, { size: 13, color: C.dim, alpha: VZ.lin(t, 0.4, 2.8) });
+          if (fixed) {
+            FOUR.forEach(function (w, i) { var a = VZ.prog(t, 0.6, 0.3 + i * 0.4), col = VZ.lerp(8, column('good', w.length, 8), a); frame(x, y, cw, rh, i, col, a >= 1 ? C.green : C.dim, 1); if (a >= 1) VZ.text(ctx, 'read column ' + w.length, x + 8 * cw - 2, y + i * rh, { size: 12, weight: 650, color: C.green, align: 'right' }); });
+            plate2(by, 'mistake: last column', wrong('column') + ' of 4 read wrong', C.rose, 0, 1); plate2(by, 'fixed: own length', wrong('good') + ' of 4 read wrong', C.green, 1, VZ.lin(t, 0.5, 2.3));
+          }
+          function plate2(yy, a, b, c2, i, al) { var w = 8 * cw / 2 - 5, xx = x + i * (w + 10); plate(ctx, xx, yy, w, 68, a, c2, al); VZ.text(ctx, b, xx + 12, yy + 45, { size: nw ? 13.5 : 16, weight: 700, alpha: al }); }
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 4. open from the top */
+  (function () {
+    /* the published sizes of GPT-2 small, with a head for two classes */
+    var L = 12, dm = 768, EMB = (50257 + 1024) * dm, BLOCK = 12 * dm * dm + 13 * dm, NORM = 2 * dm, HEAD = 2 * dm + 2, ALL = EMB + L * BLOCK + NORM + HEAD, LIMIT = 0.2;
+    var open = VZ.range(L).map(function () { return false; }), emb = false, rects = [];
+    /* o[i]: is block i + 1 open. The final norm trains as soon as something under it does. */
+    function count(o, e) { var n = o.filter(Boolean).length; return (e ? EMB : 0) + n * BLOCK + (n || e ? NORM : 0) + HEAD; }
+    function pass(o, e) { var low = o.indexOf(true); return e ? L : low < 0 ? 0 : L - low; }
+    function only(i) { return VZ.range(L).map(function (j) { return j === i; }); }
+    function top(n) { return VZ.range(L).map(function (j) { return j >= L - n; }); }
+    function setTop(st) { open = top(st.top); emb = false; }
+    function mem(n) { var b = n * 12; return b < 1e6 ? Math.round(b / 1e3) + ' kB' : b < 1e9 ? Math.round(b / 1e6) + ' MB' : n1(b / 1e9) + ' GB'; }
+    function pct(v) { return (v < 0.0001 ? VZ.fmt(v * 100, 4) : v > 0.9999 ? '100' : VZ.fmt(v * 100, 1)) + ' %'; }
+    function found() { return !emb && open.filter(Boolean).length === 3; }
+    /* what trains at each step, how far down the gradient has come (0 to 1 of its way), and whether the answer is hidden */
+    function view(st, s) {
+      var k = st.step, t = s ? s.stepT : 99, v = { o: open, e: emb, go: 1, wait: false, grow: 1 };
+      if (k === 0) { v.o = top(0); v.e = false; }
+      if (k === 1) { v.o = top(1); v.e = false; v.go = VZ.prog(t, 1.2, 0.5); v.grow = VZ.prog(t, 1.2, 1.8); }
+      if (k === 2) { v.o = only(3); v.e = false; v.wait = st.pick == null; v.go = v.wait ? 0 : VZ.lin(t, 2.6, 0.3); }
+      if (k === 3) { v.o = top(12); v.e = true; v.go = VZ.lin(t, 2.2, 0.3); v.grow = VZ.prog(t, 2.2, 0.4); }
+      v.n = count(v.o, v.e); v.shown = k === 1 || k === 3 ? VZ.lerp(k === 1 ? HEAD : BLOCK + NORM + HEAD, v.n, v.grow) : v.n; v.pass = pass(v.o, v.e); return v;
+    }
+    VZ.stage('#v-freeze', {
+      title: 'Open from the top', height: function (w) { return w < 620 ? 468 : 432; }, state: { top: 0 },
+      reset: function () { open = top(0); emb = false; },
+      onChange: function (key, val, st) { if (key === 'top') setTop(st); },
+      onPointer: function (type, p, s, st, api) {
+        if (type !== 'down' || st.step !== 4) return;
+        rects.forEach(function (r) { if (VZ.inRect(p, r)) { if (r.i < 0) emb = !emb; else open[r.i] = !open[r.i]; } }); api.kick(0.5); api.set({});
+      },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 2.4, say: '<b>Head only.</b> Every part of the body is frozen, so it is gray and has a padlock. Only the <em class="m-w">new head</em> trains: 1,538 of about 124 million numbers. The gradient stops right after the head.' },
+          { dur: 3.4, say: '<b>Open block 12, the one next to the head.</b> The gradient now passes one block. About 7.1 million numbers train, 5.7 % of the model. The final norm trains too, but it is tiny. Training needs 85 MB of extra memory.' },
+          { say: 'Now block 12 is frozen again, and only block 4 is open. All 12 blocks have the same size. <b>How many numbers train now?</b>',
+            ask: { options: ['More', 'Fewer', 'The same'], answer: 2, dur: 3.2, why: '<b>The same: 7,090,946.</b> But look at the way of the gradient. It must pass 9 blocks to reach block 4. The frozen blocks do not change, and still they take time. So people open blocks from the top.' } },
+          { dur: 3, say: '<b>Open everything.</b> All 124 million numbers train, and the gradient passes the whole tower. The extra memory is 1.5 GB. This is full fine-tuning. For a model of this size that is fine. For a large one it is a problem.' },
+          { set: function (st) { emb = false; return { top: 0 }; }, say: function (st) {
+            return '<b>Your turn.</b> Tap a part to open or freeze it, or open blocks from the top with the slider. <b>Open as many blocks as possible, with less than 20 % of the numbers training.</b> Now it is ' + pct(count(open, emb) / ALL) + '.';
+          } }
+        ] },
+        { type: 'button', label: 'Open only block 2', from: 4, onClick: function (st, api) { api.set({ top: 0 }); open = only(1); emb = false; api.set({}); } },
+        { type: 'button', label: 'Open everything', from: 4, onClick: function (st, api) { api.set({ top: 12 }); open = top(12); emb = true; api.set({}); } },
+        { type: 'slider', key: 'top', label: 'Blocks open, from the top', min: 0, max: 12, step: 1, value: 0, from: 4, fmt: function (v) { return String(v); } }
+      ],
+      watch: function (st, s) { var v = view(st, s); return [['training', v.wait ? '?' : commas(v.shown), 'w'], ['extra memory', v.wait ? '?' : mem(v.shown)], ['the gradient passes', v.wait ? '?' : v.pass + (v.pass === 1 ? ' block' : ' blocks')]]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, v = view(st, s), lane = nw ? 78 : 96, TW = nw ? s.w - 28 - lane : Math.min(300, s.w * 0.42), x = 14, bh = nw ? 17.5 : 19, hh = 24, nh = 17, eh = bh * EMB / BLOCK, y = 12, tap = k === 4; rects = [];
+        /* one part of the tower */
+        function piece(yy, h, name, n, on, i) {
+          var hot = on > 0; VZ.rrect(ctx, x, yy + 0.75, TW, h - 1.5, Math.min(5, h / 3), { fill: VZ.mix(C.panel, C.amber, 0.72 * on), stroke: hot ? null : C.grid, width: 1 });
+          var c = on > 0.6 ? C.bg : C.dim, z = Math.min(12, h - 5), two = s.w < 310 && i === -1; VZ.text(ctx, name, x + 9, yy + h / 2 + (two ? -9 : 0.5), { size: Math.max(11, z), weight: 650, color: c }); VZ.text(ctx, commas(n), two ? x + 9 : x + TW - (hot ? 9 : 26), yy + h / 2 + (two ? 10 : 0.5), { size: Math.max(11, z), mono: true, color: c, align: two ? 'left' : 'right' });   /* the tall table box takes two lines on the smallest phones */ if (!hot) lock(ctx, x + TW - 12, yy + h / 2, 10, C.faint);
+          if (i != null) rects.push({ x: x, y: yy, w: TW, h: h, i: i });
+        }
+        var flip = k === 1 || k === 3 ? VZ.lin(t, 0.4, k === 1 ? 1.2 : 0) : 1, yH = y; piece(y, hh, 'new head', HEAD, 1); y += hh + 5;
+        piece(y, nh, 'final norm', NORM, v.pass || v.e ? flip : 0); y += nh + 4; var yT = y;
+        for (var i = L - 1; i >= 0; i--) { var was = k === 3 && i === L - 1, on = v.o[i] ? (k === 3 ? (was ? 1 : VZ.lin(v.go * L, 0.6, L - 1 - i)) : k === 1 ? flip : 1) : 0; piece(y, bh, 'block ' + (i + 1), BLOCK, on, i); y += bh; }
+        y += 4; piece(y, eh, nw ? 'token + place table' : 'token and place table', EMB, v.e ? (k === 3 ? VZ.lin(t, 0.4, 2.4) : 1) : 0, -1); var yE = y + eh;
+        /* the way of the gradient, beside the tower */
+        var gx = x + TW + (nw ? 14 : 20), g0 = yH + hh / 2, low = v.pass ? yT + (v.pass - 0.5) * bh : yH + hh / 2; if (v.e) low = yE - eh / 2;
+        if (!v.wait) {
+          var gy = VZ.lerp(g0, low, v.go); if (v.pass || v.e) { VZ.line(ctx, x + TW + 4, g0, gx, g0, { color: C.amber, width: 2.5 }); VZ.arrow(ctx, gx, g0, gx, Math.max(g0 + 6, gy), { color: C.amber, width: 2.5, head: 10 }); if (v.go >= 1) VZ.line(ctx, gx, low, x + TW + 4, low, { color: C.amber, width: 2.5 }); }
+          var ly = v.pass > 3 ? VZ.lerp(g0, low, 0.5) : Math.max(g0 + 34, low + 22), al = VZ.lin(v.go, 0.2, 0.8);
+          if (v.pass === 0 && !v.e) { VZ.text(ctx, 'gradient', gx - 4, g0 - 1, { size: 12, color: C.amber, weight: 650 }); VZ.text(ctx, 'stops here', gx - 4, g0 + 16, { size: 12, color: C.dim }); }
+          else { VZ.text(ctx, 'gradient', gx + 10, ly - 17, { size: 12, color: C.amber, weight: 650, alpha: al }); VZ.text(ctx, 'passes', gx + 10, ly, { size: 12, color: C.dim, alpha: al }); VZ.text(ctx, v.pass + (v.pass === 1 ? ' block' : ' blocks'), gx + 10, ly + 18, { size: nw ? 13 : 14.5, weight: 700, alpha: al }); }
+        } else VZ.text(ctx, '?', gx + 8, (yT + yE) / 2, { size: 26, weight: 700, color: C.dim });
+        /* the share that trains, and its price */
+        var share = v.shown / ALL;
+        if (nw) {
+          var by = yE + 22; VZ.text(ctx, 'training: ' + (v.wait ? '?' : pct(share)) + (k === 4 ? '' : ' of 124,441,346'), k === 4 ? s.w - 14 : 14, by, { align: k === 4 ? 'right' : 'left', size: 13, weight: 650 }); shareBar(14, by + 14, s.w - 28, 14); if (k === 4) verdict(ctx, found(), said(), s.w / 2, by + 52, s.w - 28); else VZ.text(ctx, v.wait ? 'extra memory: ?' : 'extra memory: 12 bytes for each = ' + mem(v.shown), 14, by + 48, { size: 12.5, color: C.dim });
+        } else {
+          var rx = x + TW + lane + 34, rw = s.w - 14 - rx; head(ctx, 'numbers that train', rx, 24, C.amber); VZ.text(ctx, v.wait ? '?' : commas(v.shown), rx, 54, { size: rw < 210 ? 22 : 28, mono: true, weight: 700 }); VZ.text(ctx, 'of ' + commas(ALL), k === 4 ? rx + rw : rx, k === 4 ? 24 : 82, { size: 13, color: C.dim, align: k === 4 ? 'right' : 'left' }); shareBar(rx, 98, rw, 16); VZ.text(ctx, v.wait ? '?' : pct(share), rx, 131, { size: 16, weight: 700, color: C.amber });
+          head(ctx, 'extra memory', rx, 178); VZ.text(ctx, v.wait ? '?' : mem(v.shown), rx, 206, { size: 24, mono: true, weight: 700 }); VZ.wrap(ctx, '12 bytes for each trained number: a gradient and two averages', rx, 224, rw, { size: 13, color: C.dim });
+          if (k === 4) verdict(ctx, found(), said(), rx + rw / 2, 316, rw);
+          if (k === 2 && !v.wait) VZ.wrap(ctx, 'Block 12 needed 1 step down. Block 4 needs 9.', rx, 296, rw, { size: 13.5, weight: 650, alpha: VZ.lin(t, 0.5, 2.8) });
+        }
+        function said() { var n = open.filter(Boolean).length, q = count(open, emb) / ALL; return found() ? 'Found it: 3 blocks, 17.1 %' : q >= LIMIT ? pct(q) + ' is ' + pct(q - LIMIT).replace(' %', '') + ' % too much' : emb ? 'Freeze the tables at the bottom first' : pct(q) + ': one more block still fits'; }
+        function shareBar(bx, yy, w, h) { bar(ctx, bx, yy, w, h, v.wait ? 0 : share, C.amber); if (k === 4) { var lx = bx + w * LIMIT; VZ.line(ctx, lx, yy - 4, lx, yy + h + 4, { color: C.white, width: 2 }); VZ.text(ctx, 'limit 20 %', lx, yy - 11, { size: 11.5, weight: 650, align: 'center' }); } }
+      }
+    });
+  })();
+
+  /* ================================================================ 5a. four things can happen */
+  (function () {
+    var N = 1000, POS = 100, r = VZ.rng(4), SLOT = VZ.range(N), GOAL = { tp: 80, p: 0.8 };
+    for (var z = N - 1; z > 0; z--) { var q = r.int(z + 1), w = SLOT[z]; SLOT[z] = SLOT[q]; SLOT[q] = w; }   /* the reviews stand in a mixed order; numbers 0 to 99 are the complaints */
+    /* the four boxes for a model that finds tp complaints and raises fp false flags */
+    function boxes(tp, fp) { return { tp: tp, fn: POS - tp, fp: fp, tn: N - POS - fp }; }
+    function box(i, tp, fp) { return i < POS ? (i < tp ? 0 : 1) : i - POS < fp ? 2 : 3; }
+    function prec(b) { return b.tp + b.fp ? b.tp / (b.tp + b.fp) : 0; } function rec(b) { return b.tp / POS; } function acc(b) { return (b.tp + b.tn) / N; }
+    var M = boxes(60, 30), NAME = ['found', 'missed', 'false flags', 'left alone'];
+    /* when each review leaves its place: the first flag slowly, then the other flags, then the rest */
+    var GO = VZ.range(N).map(function (i) { var b = box(i, 60, 30); return b === 0 ? (i === 0 ? 0.4 : i === 1 ? 1.5 : 2.1 + (i - 2) * 0.018) : b === 2 ? 3.2 + (i - POS) * 0.02 : b === 1 ? 4 + (i - 60) * 0.012 : 4.5 + (i - 130) * 0.0012; });
+    var FLY = 0.8, END = 6.4;
+    function found(b) { return b.tp === GOAL.tp && b.fp === 20; }
+    VZ.stage('#v-count', {
+      title: 'Four things can happen', height: function (w) { return w < 310 ? 434 : w < 620 ? 406 : 372; }, state: { tp: 60, fp: 60 }, knobCols: 2,
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 4.2, say: '<b>A lazy program</b> says “fine” to every review. It is right for all 900 ordinary ones, so its accuracy is 0.90. But it finds <em class="m-e">0 of 100 complaints</em>. High accuracy, and no use.' },
+          { dur: 6.6, say: '<b>Now a real model.</b> It raises 90 flags, and each review moves into one of four boxes. It finds 60 complaints and misses 40. It raises 30 false flags and leaves 870 reviews alone.' },
+          { dur: 3, say: '<b>When it raises a flag, how often is it right?</b> Look only at the flagged column. Of its 90 flags, 60 are complaints: 60 / 90 = <b>0.67</b>. This share is called precision.' },
+          { dur: 3, say: '<b>How many of the complaints did it find?</b> Look only at the row of complaints. There are 100, and 60 are found: 60 / 100 = <b>0.60</b>. This share is called recall.' },
+          { say: 'The lazy program had an accuracy of 0.90, and it found nothing. This model finds 60 complaints. Accuracy counts all right answers, from two of the four boxes. <b>What is the accuracy of this model?</b>',
+            ask: { options: ['0.60', '0.67', '0.93'], answer: 2, dur: 2.6, why: '<b>0.93.</b> It is right 60 + 870 = 930 times in 1,000. That is hardly more than the lazy 0.90. Accuracy almost does not see the 60 complaints that were found.' } },
+          { set: { tp: 60, fp: 60 }, say: function (st) {
+            var b = boxes(st.tp, st.fp); return '<b>Your turn.</b> Set the number of complaints found to 80. <b>How many false flags are allowed, if precision must stay at 0.80 or more?</b> ' + (found(b) ? '80 of 100 flags are right, so precision is exactly 0.80.' : 'Now precision is ' + n2(prec(b)) + '.');
+          } }
+        ] },
+        { type: 'slider', key: 'tp', label: 'Complaints found', min: 0, max: 100, step: 1, value: 60, from: 5, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 'fp', label: 'False flags', min: 0, max: 200, step: 1, value: 60, from: 5, fmt: function (v) { return String(v); } }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, wait = k === 4 && st.pick == null, b = k === 5 ? boxes(st.tp, st.fp) : M;
+        if (k === 0) return [['accuracy', t < 3.4 ? '…' : '0.90'], ['complaints found', '0 of 100', 'e']];
+        if (k === 1) { var c = arrived(t); return [['flags', String(c[0] + c[2])], ['found', String(c[0]), 'e'], ['false flags', String(c[2])]]; }
+        return [['precision', k === 2 && t < 1.8 ? '…' : n2(prec(b))], ['recall', k === 3 && t < 1.8 ? '…' : n2(rec(b))], ['accuracy', wait ? '?' : n2(acc(b))]].slice(0, Math.min(3, k - 1));
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, W = nw ? s.w - 28 : Math.min(540, s.w * 0.56), x = 14, b = k === 5 ? boxes(st.tp, st.fp) : M, i;
+        var u0 = Math.min(W / 40, nw ? 8 : 11.5), g0 = { x: x + (W - 40 * u0) / 2, y: nw ? 42 : 40 };
+        function spot(n) { var q = SLOT[n]; return [g0.x + (q % 40 + 0.5) * u0, g0.y + (Math.floor(q / 40) + 0.5) * u0]; }
+        /* the four boxes */
+        var bw = (W - 8) / 2, u = nw ? 5 : Math.sqrt((bw - 12) * 205 / 900), per = Math.floor((bw - 12) / u), h1 = nw ? 62 : 72, h2 = Math.ceil(900 / per) * u + 36, y1 = 28, y2 = y1 + h1 + 7, B = [[x, y1, h1], [x + bw + 8, y1, h1], [x, y2, h2], [x + bw + 8, y2, h2]];
+        function seat(n, bx, j) { var q = B[bx]; return [q[0] + 8 + (j % per + 0.5) * u, q[1] + 29 + (Math.floor(j / per) + 0.5) * u]; }
+        function one(p, bad, a, big) { var e = (big ? u0 : u) * 0.38; ctx.globalAlpha = a; ctx.fillStyle = bad ? C.rose : C.green; if (bad) ctx.fillRect(p[0] - e, p[1] - e, 2 * e, 2 * e); else { ctx.beginPath(); ctx.arc(p[0], p[1], e * 0.86, 0, 7); ctx.fill(); } }
+        if (k === 0) {
+          head(ctx, '1,000 reviews: 100 are complaints', x, 18, C.ink); var sweep = VZ.lin(t, 2.4, 0.8);
+          ctx.save(); for (i = 0; i < N; i++) { var p0 = spot(i), seen = SLOT[i] / N < sweep; one(p0, i < POS, i < POS ? 1 : seen ? 0.95 : 0.4, true); } ctx.restore();
+          var yy = g0.y + 25 * u0; if (sweep > 0 && sweep < 1) VZ.line(ctx, g0.x, g0.y + 25 * u0 * sweep, g0.x + 40 * u0, g0.y + 25 * u0 * sweep, { color: C.white, width: 2 });
+          var right = 0, cm = 0; for (i = 0; i < N; i++) if (SLOT[i] / N < sweep) { if (i < POS) cm++; else right++; }
+          if (nw) { lazy(x, yy + 32, W, right, cm); } else lazy(x + W + 34, 58, s.w - 14 - (x + W + 34), right, cm);
+          return;
+        }
+        var cnt = k === 1 ? arrived(t) : [b.tp, b.fn, b.fp, b.tn], look = k === 2 ? [1, 0, 1, 0] : k === 3 ? [1, 1, 0, 0] : k === 4 && st.pick != null ? [1, 0, 0, 1] : [1, 1, 1, 1], fade = VZ.prog(t, 0.6, 0.2);
+        VZ.text(ctx, 'flagged', x + bw / 2, 13, { size: 12.5, weight: 650, align: 'center', color: C.ink }); VZ.text(ctx, 'not flagged', x + bw + 8 + bw / 2, 13, { size: 12.5, weight: 650, align: 'center', color: C.ink });
+        B.forEach(function (q, j) {
+          var a = VZ.lerp(1, look[j] ? 1 : 0.25, fade), okBox = j === 0 || j === 3; VZ.rrect(ctx, q[0], q[1], bw, q[2], 8, { fill: VZ.alpha(C.panel, 0.7), stroke: look[j] && k >= 2 && k < 5 && !(k === 4 && st.pick == null) ? C.white : C.grid, width: look[j] && k >= 2 && k < 5 && !(k === 4 && st.pick == null) ? 2 : 1, alpha: Math.max(a, 0.5) });
+          var tw = VZ.text(ctx, String(cnt[j]), q[0] + 9, q[1] + 15, { size: 16, weight: 700, mono: true, alpha: a }); VZ.text(ctx, NAME[j], q[0] + 16 + tw, q[1] + 16, { size: 12.5, color: C.dim, alpha: a }); mark(ctx, q[0] + bw - 14, q[1] + 15, okBox, 7, a);
+        });
+        /* the reviews: in flight at step 2, in their boxes from then on */
+        ctx.save(); var place = [0, 0, 0, 0];
+        for (i = 0; i < N; i++) {
+          var bx = box(i, b.tp, b.fp), j = place[bx]++, e = seat(i, bx, j), a = VZ.lerp(1, look[bx] ? 1 : 0.2, fade), p = e;
+          if (k === 1) { var f = VZ.prog(t, FLY, GO[i]), o = spot(i); o = [o[0], Math.min(o[1], s.h - 20)]; p = [VZ.lerp(o[0], e[0], f), VZ.lerp(o[1], e[1], f)]; a = f >= 1 ? 1 : f > 0 ? 1 : 0.28; if (f > 0 && f < 1 && i < 2) { ctx.save(); ctx.globalAlpha = 1; VZ.circle(ctx, p[0], p[1], 9, { stroke: C.white, width: 2 }); ctx.restore(); } }
+          one(p, i < POS, a);
+        }
+        ctx.restore();
+        /* the arithmetic */
+        var ax = nw ? x : x + W + 34, aw = nw ? W : s.w - 14 - ax, ay = nw ? y2 + h2 + 24 : 40;
+        if (k === 1) { if (nw) VZ.text(ctx, cnt[0] + cnt[2] + ' flags, ' + (cnt[1] + cnt[3]) + ' reviews not flagged', s.w / 2, ay + 14, { size: 13, color: C.dim, align: 'center' }); else { VZ.text(ctx, String(cnt[0] + cnt[2]), ax, ay + 16, { size: 30, mono: true, weight: 700 }); VZ.text(ctx, 'flags so far', ax, ay + 44, { size: 13, color: C.dim }); VZ.wrap(ctx, 'A tick marks the boxes with right decisions. A cross marks the boxes with wrong ones.', ax, ay + 72, aw, { size: 13, color: C.dim }); } }
+        if (k === 2) parts('of the 90 flags', 60, 30, C.rose, C.green, 'found', 'false', '60 / 90', '0.67', 'precision', ay);
+        if (k === 3) parts('of the 100 complaints', 60, 40, C.rose, C.faint, 'found', 'missed', '60 / 100', '0.60', 'recall', ay);
+        if (k === 4) {
+          if (st.pick == null) { if (nw) VZ.text(ctx, 'accuracy = right answers / 1,000 = ?', s.w / 2, ay + 16, { size: 13.5, weight: 650, align: 'center' }); else VZ.wrap(ctx, 'accuracy = right answers / 1,000 = ?', ax, ay + 6, aw, { size: 15, weight: 650 }); }
+          else { var g = VZ.prog(t, 1.2, 0.6); row2(ay, 'this model: 60 + 870 = 930 right', 0.93 * g, n2(0.93 * g), C.green); row2(ay + (nw ? 40 : 66), 'the lazy program: 900 right', 0.9 * g, n2(0.9 * g), C.dim); }
+        }
+        if (k === 5) {
+          var pr = prec(b), ok = found(b), msg = ok ? 'Found it: 20 false flags' : b.tp !== 80 ? 'Set “complaints found” to 80 first' : pr > 0.8 ? 'Precision is ' + n2(pr) + ': more are allowed' : 'Precision is ' + n2(pr) + ', under 0.80';
+          row2(ay - (nw ? 6 : 0), b.tp + b.fp ? 'precision: ' + b.tp + ' of ' + (b.tp + b.fp) + ' flags' : 'precision: no flags yet', pr, n2(pr), pr >= 0.8 ? C.green : C.rose, 0.8); if (!nw) row2(ay + 66, 'recall: ' + b.tp + ' of 100 complaints', rec(b), n2(rec(b)), C.dim); verdict(ctx, ok, msg, ax + aw / 2, nw ? ay + 56 : ay + 160, aw);
+        }
+        /* one bar in two parts, and the division */
+        function parts(title, m, n, c1, c2, a1, a2, frac, res, name, yy) {
+          var g = VZ.prog(t, 1, 0.6), T = m + n, w1 = aw * m / T, on = VZ.lin(t, 0.4, 1.7); VZ.text(ctx, title, ax, yy, { size: 13, weight: 650 });
+          VZ.rrect(ctx, ax, yy + 13, aw, 24, 6, { fill: C.panel }); VZ.rrect(ctx, ax, yy + 13, Math.max(3, w1 * g), 24, 6, { fill: VZ.alpha(c1, 0.75) }); if (g > 0.98) VZ.rrect(ctx, ax + w1 + 2, yy + 13, aw - w1 - 2, 24, 6, { fill: VZ.alpha(c2, 0.5) });
+          VZ.text(ctx, m + ' ' + a1, ax + 9, yy + 25.5, { size: 12.5, weight: 700, alpha: VZ.lin(g, 0.2, 0.6), color: C.bg }); VZ.text(ctx, n + ' ' + a2, ax + w1 + 10, yy + 25.5, { size: 12.5, weight: 700, alpha: g > 0.98 ? 1 : 0 });
+          if (nw) seqC(ctx, [[name + ' = ', C.dim], [frac, C.ink, 700], [' = ', C.dim], [res, C.ink, 700]], s.w / 2, yy + 62, 15, on); else { VZ.text(ctx, name, ax, yy + 74, { size: 13.5, color: C.dim, alpha: on }); seq(ctx, [[frac, C.ink, 700], [' = ', C.dim], [res, C.ink, 700]], ax, yy + 102, aw < 250 ? 19 : 26, on); }
+        }
+        function row2(yy, title, v, str, c, goal) { VZ.text(ctx, title, ax, yy, { size: 13, weight: 650 }); bar(ctx, ax, yy + 11, aw - 46, 16, v, c); VZ.text(ctx, str, ax + aw, yy + 19, { size: 13.5, mono: true, weight: 700, align: 'right' }); if (goal) { var gx = ax + (aw - 46) * goal; VZ.line(ctx, gx, yy + 6, gx, yy + 32, { color: C.white, width: 2 }); } }
+        function lazy(lx, ly, lw, right, cm) {
+          var a = VZ.lin(t, 0.4, 3.3); if (nw) { seqC(ctx, [['right: ', C.dim], [String(right), C.ink, 700], [' of 1,000', C.dim]], s.w / 2, ly, 14); seqC(ctx, [['accuracy ', C.dim], ['0.90', C.ink, 700]], s.w / 2, ly + 26, 14, a); seqC(ctx, [['complaints found: ', C.dim], ['0', C.rose, 700], [' of ' + cm, C.dim]], s.w / 2, ly + 62, 14); VZ.text(ctx, 'it says “fine” ' + commas(right + cm) + ' times', s.w / 2, ly + 88, { size: 12.5, color: C.dim, align: 'center' }); }
+          else { VZ.text(ctx, 'it says “fine” ' + commas(right + cm) + ' times', lx, ly - 18, { size: 13, color: C.dim }); VZ.text(ctx, String(right), lx, ly + 20, { size: 32, mono: true, weight: 700 }); VZ.text(ctx, 'of 1,000 are right', lx, ly + 50, { size: 13.5, color: C.dim }); VZ.text(ctx, 'accuracy 0.90', lx, ly + 76, { size: 16, weight: 700, alpha: a }); VZ.text(ctx, '0', lx, ly + 132, { size: 32, mono: true, weight: 700, color: C.rose }); VZ.text(ctx, 'complaints found, of ' + cm, lx, ly + 162, { size: 13.5, color: C.dim }); }
+        }
+      }
+    });
+    function arrived(t) { var c = [0, 0, 0, 0]; for (var i = 0; i < N; i++) if (t >= GO[i] + FLY * 0.9) c[box(i, 60, 30)]++; return c; }
+  })();
+
+  /* ================================================================ 5b. move the line */
+  (function () {
+    var N = 1000, B = 25, r = VZ.rng(21), Z = VZ.range(N).map(function () { return r.normal(); }), items = [];
+    /* a score for each review: complaints come from a higher bell curve than ordinary reviews */
+    function build(rare, sep) { var n = Math.round(N * rare); return Z.map(function (z, i) { var pos = i < n; return { pos: pos, p: VZ.sigmoid(1.6 * (z + (pos ? sep / 2 : -sep / 2))) }; }); }
+    function hist(A) { var p = VZ.range(B).map(function () { return 0; }), n = p.slice(); A.forEach(function (o) { (o.pos ? p : n)[Math.min(B - 1, Math.floor(o.p * B))]++; }); return { p: p, n: n }; }
+    function tally(A, th) { var c = { tp: 0, fp: 0, fn: 0, tn: 0 }; A.forEach(function (o) { var f = o.p >= th; if (o.pos) f ? c.tp++ : c.fn++; else f ? c.fp++ : c.tn++; }); c.P = c.tp + c.fp ? c.tp / (c.tp + c.fp) : 0; c.R = c.tp + c.fn ? c.tp / (c.tp + c.fn) : 0; c.F = c.P + c.R ? 2 * c.P * c.R / (c.P + c.R) : 0; c.acc = (c.tp + c.tn) / N; c.lazy = Math.max(c.tp + c.fn, c.fp + c.tn) / N; return c; }
+    var TEN = build(0.1, 2), TWO = build(0.02, 2), H10 = hist(TEN), H2 = hist(TWO), YM = 1.1 * VZ.max(H2.n.map(function (v, i) { return v + H2.p[i]; }));
+    function find(pos) { return TEN.findIndex(function (o) { return o.pos === pos && (pos ? o.p > 0.8 && o.p < 0.9 : o.p > 0.28 && o.p < 0.34); }); }
+    var A1 = TEN[find(true)], A2 = TEN[find(false)];
+    /* the line on the board now, and whether the counts may be shown */
+    function view(st, s) {
+      var k = st.step, t = s ? s.stepT : 99, v = { th: st.th, A: items, wait: k === 2 && st.pick == null, on: 1 };
+      if (k === 0) { v.th = 0.5; v.A = TEN; v.on = VZ.lin(t, 0.6, 4.9); }
+      if (k === 1) { v.th = VZ.lerp(0.5, 0.8, VZ.prog(t, 2.6, 0.5)); v.A = TEN; }
+      if (k === 2) { v.th = 0.5; v.A = TWO; v.on = v.wait ? 0 : VZ.lin(t, 0.6, 0.4); }
+      v.c = tally(v.A, v.th); return v;
+    }
+    function base(st) { return Math.abs(st.rare - 0.1) < 0.001 && Math.abs(st.sep - 2) < 0.01; }
+    function found(st) { return base(st) && Math.abs(st.th - 0.48) < 0.001; }
+    VZ.stage('#v-threshold', {
+      title: 'Move the line', height: function (w) { return w < 620 ? 470 : 404; }, state: { th: 0.5, rare: 0.1, sep: 2 }, knobCols: 3,
+      init: function (st) { items = build(st.rare, st.sep); }, reset: function (st) { items = build(st.rare, st.sep); },
+      onChange: function (key, val, st) { if (key !== 'th') items = build(st.rare, st.sep); },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 5.8, set: { th: 0.5, rare: 0.1, sep: 2 }, say: '<b>A thousand scores.</b> Each review falls into the chart at its score. From the line on, a review is flagged. With the line at 0.50 the model finds 89 of 100 complaints. But it also raises 132 false flags, so precision is only 0.40.' },
+          { dur: 3.4, set: { th: 0.8, rare: 0.1, sep: 2 }, say: '<b>Move the line to 0.80.</b> The false flags fall from 132 to 25, so precision rises to 0.70. But some complaints are now under the line. The model finds only 57, and recall falls to 0.57.' },
+          { set: { th: 0.5, rare: 0.02, sep: 2 }, say: 'The line is back at 0.50. The model is the same. But now only 20 of the 1,000 reviews are complaints, not 100. Before, precision was 0.40. <b>What happens to the precision?</b>',
+            ask: { options: ['It stays about the same', 'It falls far', 'It rises'], answer: 1, dur: 1.6, why: '<b>It falls far: from 0.40 to 0.09.</b> The 980 ordinary reviews still give 146 false flags. Only 15 complaints are found among them. So 15 of 161 flags are right. Accuracy hides this: it is still 0.85.' } },
+          { set: { th: 0.6, rare: 0.1, sep: 2 }, say: function (st) {
+            var c = tally(items, st.th); return '<b>Your turn.</b> Somebody asks for at least 90 of the 100 complaints. Keep the share at 10 % and the quality at 2.0. <b>What is the highest threshold that does it?</b> ' + (base(st) ? 'Now ' + c.tp + ' are found.' : 'The two other sliders are for playing later.');
+          } }
+        ] },
+        { type: 'slider', key: 'th', label: 'Threshold', min: 0.02, max: 0.98, step: 0.01, value: 0.5, from: 3, fmt: n2 },
+        { type: 'slider', key: 'rare', label: 'Complaints', min: 0.02, max: 0.5, step: 0.01, value: 0.1, from: 3, fmt: function (v) { return Math.round(v * 100) + ' %'; } },
+        { type: 'slider', key: 'sep', label: 'Quality', min: 0, max: 4, step: 0.1, value: 2, from: 3, fmt: n1 }
+      ],
+      watch: function (st, s) { var v = view(st, s), h = v.wait, q = function (x) { return h ? '?' : v.on < 1 ? '…' : x; }; return [['threshold', n2(v.th)], ['precision', q(n2(v.c.P))], ['recall', q(n2(v.c.R))], ['F1', q(n2(v.c.F))]]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, v = view(st, s), c = v.c, H = k === 3 ? hist(items) : k === 2 ? H2 : H10, grow = k === 0 ? VZ.prog(t, 1.6, 2.7) : 1, i;
+        if (k === 2 && st.pick == null) { var m = VZ.prog(t, 1.2, 0.3); H = { p: H10.p.map(function (q, j) { return VZ.lerp(q, H2.p[j], m); }), n: H10.n.map(function (q, j) { return VZ.lerp(q, H2.n[j], m); }) }; }
+        var L = nw ? { x: 2, y: 28, w: s.w - 6, h: 214 } : { x: 2, y: 30, w: s.w * 0.55, h: s.h - 38 }, ym = k === 3 ? Math.max(YM, 1.1 * VZ.max(H.n.map(function (q, j) { return q + H.p[j]; }))) : YM;
+        kind(ctx, 20, 15, true, 5); var lx = 31 + VZ.text(ctx, 'complaint', 31, 15.5, { size: 12.5, color: C.dim }) + 22; kind(ctx, lx, 15, false, 5); VZ.text(ctx, 'fine', lx + 11, 15.5, { size: 12.5, color: C.dim });
+        var P = VZ.plot(ctx, L, { xmin: 0, xmax: 1, ymin: 0, ymax: ym, xticks: [0, 0.2, 0.4, 0.6, 0.8, 1], xlabel: 'score from the model', ylabel: 'reviews' });
+        var lineOn = k === 0 ? VZ.lin(t, 0.4, 4.4) : 1, X = P.X(v.th);
+        VZ.rrect(ctx, X, P.y, P.x + P.w - X, P.h, 0, { fill: VZ.alpha(C.white, 0.07), alpha: lineOn });
+        for (i = 0; i < B; i++) { var x = P.X(i / B) + 1, w = P.w / B - 2, a = H.n[i] * grow, b = H.p[i] * grow, y1 = P.Y(a), y2 = P.Y(a + b); if (a > 0) VZ.rrect(ctx, x, y1, w, P.Y(0) - y1, 1, { fill: VZ.alpha(C.green, 0.75) }); if (b > 0) VZ.rrect(ctx, x, y2, w, y1 - y2, 1, { fill: C.rose }); }
+        if (k === 0) [[A1, 0.3, 1.3], [A2, 1.7, 0.9]].forEach(function (z) { var o = z[0], p = VZ.prog(t, z[2], z[1]); if (t < z[1] || t > 3) return; var py = VZ.lerp(P.y + 22, P.Y(0) - 7, p); kind(ctx, P.X(o.p), py, o.pos, 6); VZ.label(ctx, n2(o.p), P.X(o.p), py - 18, { align: 'center', size: 12, mono: true }); });
+        VZ.line(ctx, X, P.y, X, P.y + P.h, { color: C.white, width: 2.5, alpha: lineOn }); var late = v.th > 0.72; VZ.label(ctx, 'flagged →', X + (late ? -6 : 6), P.y + 15, { color: C.ink, align: late ? 'right' : 'left', size: 12, alpha: lineOn });
+        /* the four boxes and the scores */
+        var x0 = nw ? 14 : s.w * 0.55 + 22, W = s.w - 14 - x0, y0 = nw ? 256 : 22, lab = nw ? 74 : 80, cw = (W - lab) / 2, ch = nw ? 32 : 46, hide = v.wait || v.on < 1;
+        VZ.text(ctx, 'flagged', x0 + lab + cw / 2, y0, { size: 12, color: C.dim, align: 'center' }); VZ.text(ctx, 'not flagged', x0 + lab + cw * 1.5, y0, { size: 12, color: C.dim, align: 'center' });
+        [['complaint', [['TP', c.tp, true], ['FN', c.fn, false]], C.rose], ['fine', [['FP', c.fp, false], ['TN', c.tn, true]], C.green]].forEach(function (row, ri) {
+          var cy = y0 + 12 + ri * (ch + 4); VZ.text(ctx, row[0], x0 + lab - 9, cy + ch / 2, { size: 12.5, weight: 650, color: row[2], align: 'right' });
+          row[1].forEach(function (q, ci) { var cx = x0 + lab + ci * cw; VZ.rrect(ctx, cx + 2, cy, cw - 4, ch, 7, { fill: VZ.mix(C.bg, q[2] ? C.green : C.rose, 0.16), stroke: VZ.alpha(q[2] ? C.green : C.rose, 0.55), width: 1.25 }); VZ.text(ctx, hide ? (v.wait ? '?' : '…') : String(q[1]), cx + cw / 2 + 8, cy + ch / 2, { size: nw ? 15 : 17, weight: 700, mono: true, align: 'center' }); VZ.text(ctx, q[0], cx + 11, cy + ch / 2, { size: 11.5, color: C.dim }); });
+        });
+        var by = y0 + 12 + 2 * (ch + 4) + (nw ? 5 : 14), rh = nw ? 17 : 27, bl = nw ? 74 : 80, vals = [['precision', c.P, C.white], ['recall', c.R, C.white], ['F1', c.F, C.white], ['accuracy', c.acc, C.dim], ['lazy', c.lazy, C.faint]];
+        vals.forEach(function (q, j) { var yy = by + j * rh; VZ.text(ctx, q[0], x0 + bl - 9, yy + rh / 2 - 1, { size: 12, align: 'right', color: j < 3 ? C.ink : C.dim, weight: j < 3 ? 650 : 500 }); var h2 = hide && j < 4; bar(ctx, x0 + bl, yy + 2, W - bl - 42, rh - 6, h2 ? 0 : q[1], q[2]); VZ.text(ctx, h2 ? (v.wait ? '?' : '…') : n2(q[1]), x0 + W, yy + rh / 2 - 1, { size: 12.5, mono: true, weight: j < 3 ? 700 : 500, align: 'right', color: j < 3 ? C.ink : C.dim }); });
+        if (!nw) VZ.text(ctx, 'lazy: the accuracy of always “fine”', x0, by + 5 * rh + 10, { size: 12, color: C.dim });
+        if (k === 3) { var ok = found(st), msg = !base(st) ? 'Set complaints to 10 % and quality to 2.0' : ok ? 'Found it: 0.48 finds exactly 90' : c.tp >= 90 ? c.tp + ' found: the line can still go up' : c.tp + ' found: ' + (90 - c.tp) + ' too few'; verdict(ctx, ok, msg, x0 + W / 2, nw ? s.h - 17 : s.h - 26, W); }
+        else if (nw) VZ.text(ctx, 'lazy: the accuracy of always “fine”', s.w / 2, by + 5 * rh + 14, { size: 12, color: C.dim, align: 'center' });
+      }
+    });
+  })();
+
+  /* ================================================================ 6. what it cost */
+  (function () {
+    /* true results of the lesson notebook: [how it was trained, the next-word loss afterwards, the accuracy on the new task] */
+    var RUN = [['head only', 0.824, 0.813], ['last block, rate 3e-4', 0.827, 0.827], ['all layers, rate 3e-5', 0.824, 0.835], ['all layers, rate 3e-4', 0.989, 0.830], ['all layers, rate 3e-3', 2.004, 0.845], ['the same + old text', 0.817, 0.878]];
+    var BEFORE = 0.824, MAX = 2.2, A0 = paced(5, 1.2, 0.8, 0.45, 0.4), B0 = paced(3, 1.2, 0.8, 0.6, 0.9), C0 = paced(2, 1, 1.3, 1, 0.3), hit = null;
+    /* the best run whose loss may stay under the limit, without the old text */
+    function allowed(i, lim) { return RUN[i][1] - BEFORE <= lim + 1e-9; }
+    function best(lim) { var b = -1; for (var i = 0; i < 5; i++) if (allowed(i, lim) && (b < 0 || RUN[i][2] > RUN[b][2])) b = i; return b; }
+    function found(st) { return Math.abs(st.lim - 0.05) < 0.001 && st.pickrun - 1 === best(0.05); }
+    /* how far the bars of run i are drawn: accuracy, loss, and whether "?" stands for a loss that is not known yet */
+    function view(st, s) {
+      var k = st.step, t = s ? s.stepT : 99;
+      if (st.run === 'blind') return { n: 5, acc: function (i) { return k === 0 ? part(t, A0, i) : 1; }, loss: function (i) { return k === 1 && i === 4 ? VZ.lin(t, 1.4, 1.2) : 0; }, ask: function (i) { return !(k === 1 && i === 4 && t > 1.2); } };
+      return { n: k >= 3 ? 6 : 5,
+        acc: function (i) { return k === 0 ? part(t, A0, i) : k === 3 && i === 5 ? VZ.lin(t, 1.2, 2.2) : 1; },
+        loss: function (i) { return k === 0 ? 0 : k === 1 ? (i < 3 ? part(t, B0, i) : 0) : k === 2 ? (i < 3 ? 1 : st.pick == null ? 0 : part(t, C0, i - 3)) : k === 3 && i === 5 ? VZ.lin(t, 1.2, 0.6) : 1; },
+        ask: function (i) { return k === 1 ? i > 2 : k === 2 ? i > 2 && st.pick == null : false; } };
+    }
+    VZ.stage('#v-forget', {
+      title: 'What it cost', height: function (w) { return w < 620 ? 398 : 372; }, state: { lim: 0.5, pickrun: 5 }, knobCols: 2,
+      runs: [['both', 'Measure both skills'], ['blind', 'Watch only the new task', 'broken']],
+      onPointer: function (type, p, s, st, api) { if (type !== 'down' || !hit || st.run !== 'both' || st.step !== 4) return; var r = hit(p); if (r >= 0 && r < 5) api.set({ pickrun: r + 1 }); },
+      controls: [
+        { type: 'steps', steps: {
+          both: [
+            { dur: 3.8, say: '<b>The new task first.</b> The notebook trains the same model in five ways. The <em class="m-o">green bars</em> show the accuracy on reviews with unseen words. All five are close: from 0.813 to 0.845. The run with the largest steps, rate 3e-3, is the best.' },
+            { dur: 3.8, say: '<b>Now the old skill.</b> We put the old head back on and measure the <em class="m-t">next-word loss</em>. Lower is better. Before fine-tuning it was 0.82, the dashed line. The three careful runs stay there: nothing is lost.' },
+            { say: 'Two runs are left. They train all layers with larger steps. Rate 3e-3 is the roughest. It gains 0.010 on the new task, against rate 3e-5. <b>What does it lose on the old skill?</b>',
+              ask: { options: ['Nothing', 'A little', 'Its loss more than doubles'], answer: 2, dur: 2.8, why: '<b>The loss more than doubles: from 0.82 to 2.00.</b> The <em class="m-e">rose part</em> is the damage. The middle rate already does some: 0.99. The new task shows nothing of this.' } },
+            { dur: 3.8, say: '<b>One cure: mix old text into the training.</b> The rate is the same rough 3e-3. The old loss stays at <em class="m-t">0.82</em>, and the new task even reaches 0.878. But this needs the old text, and often nobody has it.' },
+            { set: { lim: 0.5, pickrun: 5 }, say: '<b>Your turn.</b> You have no old text, and the old loss may rise by at most 0.05. <b>Which run is the best one you can use?</b> Set the limit with the first slider. Then choose a run with the second, or tap it.' }
+          ],
+          blind: [
+            { dur: 3.8, say: 'A team trains the model in five ways. It looks at one number: the accuracy on the new task. The best run has 0.845, so the team ships that one. The other column stays empty.' },
+            { dur: 3.4, say: '<b>The mistake shows up later.</b> Another part of the product uses the same model to write text, with its old head. Its next-word loss is now <em class="m-e">2.00</em>. Before fine-tuning it was 0.82. Nobody had looked.' },
+            { dur: 2.6, say: '<b>The fix:</b> put the old head back on and measure before you ship. Then the team takes the run with rate 3e-5. It gives up 0.010 on the new task, and the old skill is <em class="m-t">still there</em>.' }
+          ]
+        } },
+        { type: 'slider', key: 'lim', label: 'Loss may rise by', min: 0, max: 1.2, step: 0.05, value: 0.5, from: 4, when: function (st) { return st.run === 'both'; }, fmt: n2 },
+        { type: 'slider', key: 'pickrun', label: 'Run', min: 1, max: 5, step: 1, value: 5, from: 4, when: function (st) { return st.run === 'both'; }, fmt: function (v) { return String(v); } }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99;
+        if (st.run === 'blind') return k === 0 ? [['best new accuracy', t < A0[5] ? '…' : '0.845', 'o'], ['old loss', '?', 't']] : k === 1 ? [['new accuracy', '0.845', 'o'], ['old loss', t < 2.6 ? '…' : '2.00', 'e']] : [['shipped', '0.845 and 2.00', 'e'], ['better', '0.835 and 0.82', 'o']];
+        if (k === 0) return [['runs', '5'], ['best new accuracy', t < A0[5] ? '…' : '0.845', 'o']];
+        if (k === 1) return [['old loss before', '0.82', 't'], ['careful runs', t < B0[3] ? '…' : '0.82 to 0.83', 't']];
+        if (k === 2) return [['old loss before', '0.82', 't'], ['roughest run', st.pick == null ? '?' : t < C0[2] ? '…' : '2.00', 'e']];
+        if (k === 3) return [['old loss', t < 1.8 ? '…' : '0.82', 't'], ['new accuracy', t < 3.4 ? '…' : '0.878', 'o']];
+        var r = RUN[st.pickrun - 1]; return [['old loss', n2(r[1]), 't'], ['it rose by', n2(Math.max(0, r[1] - BEFORE)), 'e'], ['new accuracy', n3(r[2]), 'o']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, v = view(st, s), blind = st.run === 'blind'; hit = null;
+        if (blind && k === 2) { twice(); return; }
+        var lab = nw ? 0 : Math.min(200, s.w * 0.26), gap = s.w < 310 ? 24 : nw ? 14 : 34, W = s.w - 28 - lab, cw = (W - gap) / 2, xa = 14 + lab, xb = xa + cw + gap, y0 = nw ? 50 : 58, few = nw ? 57 : 54, all = nw ? 49 : 46, rh = k === 4 ? all : k === 3 ? VZ.lerp(few, all, VZ.prog(t, 0.6)) : few, vw = nw ? 44 : 52, h = nw ? 15 : 19, i, task = k === 4 && !blind;
+        VZ.text(ctx, 'new task', xa, 14, { size: 13, weight: 700, color: C.green }); VZ.text(ctx, s.w < 310 ? 'accuracy, more is better' : 'accuracy, higher is better', xa, 31, { size: nw ? 11.5 : 12, color: C.dim });
+        VZ.text(ctx, 'old skill', xb, 14, { size: 13, weight: 700, color: C.teal }); VZ.text(ctx, nw ? 'loss, lower is better' : 'next-word loss, lower is better', xb, 31, { size: nw ? 11.5 : 12, color: C.dim });
+        function lx(q) { return xb + (cw - vw) * q / MAX; }
+        for (i = 0; i < v.n; i++) {
+          var y = y0 + i * rh, by = nw ? y + 18 : y + 6, r = RUN[i], off = task && (i === 5 || !allowed(i, st.lim)), a = off ? 0.28 : 1, pick = task && st.pickrun - 1 === i;
+          if (pick) VZ.rrect(ctx, 6, y - (nw ? 8 : 7), s.w - 12, (nw ? 46 : 43), 8, { fill: VZ.alpha(C.white, 0.06), stroke: C.white, width: 1.75 });
+          VZ.text(ctx, (task && i < 5 ? (i + 1) + '  ' : '') + r[0], 14, nw ? y + 4 : by + h / 2, { size: nw ? 12.5 : 13, weight: 650, color: C.ink, alpha: off ? 0.45 : 1 });
+          var pa = v.acc(i), pl = v.loss(i); bar(ctx, xa, by, cw - vw, h, r[2] * pa, C.green, a); if (pa > 0) VZ.text(ctx, n3(r[2] * pa), xa + cw, by + h / 2 + 0.5, { size: 12.5, mono: true, weight: 700, align: 'right', alpha: a });
+          var now = r[1] * pl, okp = Math.min(now, BEFORE); bar(ctx, xb, by, cw - vw, h, okp / MAX, C.teal, a); if (now > BEFORE + 0.02) VZ.rrect(ctx, lx(BEFORE), by, lx(now) - lx(BEFORE), h, 4, { fill: C.rose, alpha: a });
+          if (pl > 0) VZ.text(ctx, n2(now), xb + cw, by + h / 2 + 0.5, { size: 12.5, mono: true, weight: 700, align: 'right', color: now > BEFORE + 0.02 ? C.rose : C.ink, alpha: a }); else if (v.ask(i)) VZ.text(ctx, '?', xb + cw - 14, by + h / 2 + 0.5, { size: 13, mono: true, weight: 700, align: 'right', color: C.dim });
+          if (blind && i === 4 && pa >= 1) { var on = k === 0 ? VZ.lin(t, 0.4, A0[5]) : 1; VZ.rrect(ctx, 6, y - (nw ? 8 : 7), s.w - 12, (nw ? 46 : 43), 8, { stroke: k ? C.rose : C.green, width: 1.75, alpha: on }); VZ.text(ctx, k ? 'shipped' : 'the best: ship it', s.w - 14, nw ? y + 4 : y + rh + 8, { size: 12.5, weight: 700, color: k ? C.rose : C.green, align: 'right', alpha: on }); }
+        }
+        /* the loss before fine-tuning, and the limit of the last step */
+        var yE = y0 + Math.min(v.n * rh, 6 * all) - (nw ? 14 : 16), dash = blind ? (k === 1 ? VZ.lin(t, 0.5, 0.4) : 0) : k === 0 ? 0 : k === 1 ? VZ.lin(t, 0.6, 0.2) : 1;
+        if (dash > 0) { VZ.line(ctx, lx(BEFORE), y0 - 2, lx(BEFORE), yE, { color: C.white, width: 1.5, dash: [4, 4], alpha: dash }); if (!task) VZ.text(ctx, 'before: 0.82', lx(BEFORE), yE + 11, { size: 12, weight: 650, align: 'center', alpha: dash }); }
+        if (task) {
+          var lim = Math.min(MAX, BEFORE + st.lim); VZ.line(ctx, lx(lim), y0 - 2, lx(lim), yE, { color: C.amber, width: 2.5 }); VZ.text(ctx, 'limit ' + n2(BEFORE + st.lim), Math.min(lx(lim), xb + cw - 40), yE + 12, { size: 12, weight: 650, color: C.amber, align: 'center' });
+          var p = st.pickrun - 1, ok = found(st), set = Math.abs(st.lim - 0.05) < 0.001, msg = ok ? 'Found it: all layers at rate 3e-5' : !set ? 'Set the limit to 0.05 first' : !allowed(p, st.lim) ? 'Its loss rose by ' + n2(RUN[p][1] - BEFORE) + ': over the limit' : 'Allowed, but another run is ' + n3(RUN[best(0.05)][2] - RUN[p][2]) + ' better';
+          verdict(ctx, ok, msg, nw ? s.w / 2 : 14 + (s.w - 28) * 0.36, s.h - 19, nw ? s.w - 28 : s.w * 0.6);
+          hit = function (q) { var z = Math.floor((q.y - y0 + 8) / rh); return z >= 0 && z < 6 ? z : -1; };
+        }
+        /* the fix: what was shipped, and what both numbers would have chosen */
+        function twice() {
+          var w = nw ? s.w - 20 : (s.w - 34) / 2, H = nw ? 172 : 230, g = VZ.prog(t, 1.2, 0.8);
+          [[4, 'mistake: one number was watched', C.rose, 10, nw ? 14 : 50], [2, 'fixed: both numbers were measured', C.green, nw ? 10 : 24 + w, nw ? 204 : 50]].forEach(function (z, j) {
+            var X = z[3], Y = z[4], R = RUN[z[0]], a = j ? VZ.lin(t, 0.5, 0.5) : 1, bx = X + 14, bw = w - 28 - 56; plate(ctx, X, Y, w, H, z[1], z[2], a); ctx.save(); ctx.globalAlpha = a;
+            VZ.text(ctx, R[0], bx, Y + (nw ? 40 : 50), { size: 13.5, weight: 650 });
+            VZ.text(ctx, 'new task: accuracy', bx, Y + (nw ? 66 : 88), { size: 12.5, color: C.dim }); bar(ctx, bx, Y + (nw ? 77 : 101), bw, 20, R[2], C.green); VZ.text(ctx, n3(R[2]), X + w - 12, Y + (nw ? 87 : 111), { size: 14, mono: true, weight: 700, align: 'right' });
+            VZ.text(ctx, 'old skill: next-word loss', bx, Y + (nw ? 116 : 152), { size: 12.5, color: C.dim }); var loss = R[1] * (j ? g : 1); bar(ctx, bx, Y + (nw ? 127 : 165), bw, 20, Math.min(loss, BEFORE) / MAX, C.teal); if (loss > BEFORE + 0.02) VZ.rrect(ctx, bx + bw * BEFORE / MAX, Y + (nw ? 127 : 165), bw * (loss - BEFORE) / MAX, 20, 4, { fill: C.rose }); VZ.text(ctx, n2(loss), X + w - 12, Y + (nw ? 137 : 175), { size: 14, mono: true, weight: 700, align: 'right', color: j ? C.ink : C.rose }); VZ.line(ctx, bx + bw * BEFORE / MAX, Y + (nw ? 123 : 160), bx + bw * BEFORE / MAX, Y + (nw ? 151 : 190), { color: C.white, width: 1.5, dash: [4, 4] });
+            ctx.restore();
+          });
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ earlier ideas, "Your turn" and the checks */
+  TBT.prereqs('#prereq', ['w21-2', 'w18-3', 'w05-4', 'w27-3']);
+
+  TBT.turn('#t1', {
+    q: '<p>A review begins with “the room was gloomy”. It can go on in two ways:</p><ul><li>“happily we stayed longer”</li><li>“sadly we left early”</li></ul><p><strong>Which one is more likely? And what must a model know to predict it?</strong></p>',
+    answer: '<p><strong>“sadly we left early”.</strong> To predict it, the model must know that “gloomy” is something bad. No label told it so. The words that follow “gloomy” in thousands of reviews did.</p>'
+  });
+  TBT.turn('#t2', {
+    q: '<p>The hidden vectors of GPT-2 small have 768 numbers. The new head has one weight for each number and each class. It also has one extra number for each class, its bias.</p><p><strong>How many numbers does a head for 2 classes have?</strong></p>',
+    answer: '<p><strong>1,538.</strong> There are 768 × 2 = 1,536 weights, and 2 biases. The body has about 124 million numbers, so the head is tiny. The simulator builds such a head for vectors of 6 numbers.</p>'
+  });
+  TBT.turn('#t3', {
+    q: '<p>Four texts of 5, 8, 3 and 7 tokens stand in one batch. The batch is 8 columns wide, and short texts are filled up with <code>&lt;pad&gt;</code> at the end. A program always reads the last column.</p><p><strong>How many of the four texts are read at a wrong place?</strong></p>',
+    answer: '<p><strong>3.</strong> Only the text of 8 tokens has a real token in column 8. For the other three, the head reads the vector of a padding token. The program gives no error, so nobody notices.</p><p><a class="btn" href="#v-last" data-run="column">Watch it in the simulator</a></p>'
+  });
+  TBT.turn('#t4', {
+    q: '<p>A post office gets 500 letters, and 40 of them are urgent. A model flags 50 letters. Of these, 30 are really urgent.</p><p><strong>What are its precision and its recall?</strong></p>',
+    answer: '<p><strong>Precision 0.60 and recall 0.75.</strong> It raised 50 flags, and 30 are right: 30 / 50 = 0.60. There are 40 urgent letters, and it found 30: 30 / 40 = 0.75. The two divisions have the same top and different bottoms.</p>'
+  });
+  TBT.turn('#t5', {
+    q: '<p>The notebook fine-tunes the model in five ways. The accuracy on the new task is 0.813, 0.827, 0.835, 0.830 and 0.845. The last run is the best.</p><p><strong>The same model must also write text elsewhere in your product. Do you ship the last run?</strong></p>',
+    answer: '<p><strong>You cannot know yet.</strong> All five numbers are about the new task. None of them says whether the model can still predict the next word. Somebody must measure the old skill too.</p><p><a class="btn" href="#v-forget" data-run="blind">Watch a team that did not</a></p>'
+  });
+
+  TBT.check('#c1', { q: 'Two models have the same layers and train on the same 48 labels. One starts from random weights. Why does it fail on “gloomy”?',
+    options: ['It has too few layers', 'It never read any text, so the word is only a row number to it', 'Its learning rate is too small', 'It could not learn its 48 reviews'], answer: 1,
+    why: 'It learned its 48 reviews perfectly, but “gloomy” is not in them. Only the pretrained model has seen what kind of words follow “gloomy”. Both have the same layers, so the size is not the reason.' });
+  TBT.check('#c2', { q: 'You put a two-class head on GPT-2 small. You have not trained anything yet. Which numbers of the model are random now?',
+    options: ['All of them', 'Those of the last block', 'Only the 1,538 of the new head', 'None of them'], answer: 2,
+    why: 'The body was not touched, so it still holds its trained weights. Only the new head starts from random numbers. That is why its first answers mean nothing.' });
+  TBT.check('#c3', { q: 'A text of 12 tokens stands in a batch of 20 columns, with padding at the end. In code, columns are counted from 0. Which column does the head of a decoder read?',
+    options: ['0', '11', '12', '19'], answer: 1,
+    why: 'The last real token is number 12, and that is column 11 when you count from 0. Column 0 has seen one word only. Columns 12 and 19 are padding.' });
+  TBT.check('#c4', { q: 'A model has 24 blocks, and block 24 is next to the head. Only block 20 is open. How many blocks must the gradient go through, block 20 included?',
+    options: ['1', '4', '5', '20'], answer: 2,
+    why: 'It starts at the head and goes through blocks 24, 23, 22, 21 and 20. Those are 5 blocks. The first four are frozen, but the gradient still goes through them.' });
+  TBT.check('#c5', { q: 'Your model raises too many false flags, so you raise the threshold. What usually happens?',
+    options: ['Precision and recall both rise', 'Precision rises, and recall falls', 'Recall rises, and precision falls', 'Nothing, because the weights are the same'], answer: 1,
+    why: 'Fewer reviews are flagged. Most false flags have lower scores than most complaints, so they go first and precision rises. But some complaints fall under the line too, so recall falls.' });
+  TBT.check('#c6', { q: 'A colleague says: “The accuracy rose from 0.83 to 0.85, so the model lost nothing.” Which number would show a loss?',
+    options: ['The accuracy on more new reviews', 'The training loss of the classifier', 'The next-word loss, with the old head back on the body', 'The number of weights that changed'], answer: 2,
+    why: 'Forgetting is a loss of the old skill, so you must measure the old skill. The first two numbers are about the new task. Many weights can change a little without any damage, so counting them says nothing.' });
+
+  /* ================================================================ checkpoint */
   TBT.quiz('#quiz', [
     { q: 'A decoder-only model has hidden vectors of size 1,024 and a vocabulary of 50,000. You turn it into a classifier with 5 classes. How many parameters does the new head have, biases included?',
       options: ['\\(1024 \\times 50{,}000\\)', '\\(1024 \\times 5 + 5 = 5{,}125\\)', '\\(1024 + 5 = 1{,}029\\)', '5'],
-      answer: 1, why: 'The new head is a linear layer from the hidden size to the number of classes: one weight for every pair, plus one bias per class. The vocabulary size belonged to the head you removed. See “Replacing the output head”.' },
+      answer: 1, why: 'The new head is a linear layer from the hidden size to the number of classes. It has one weight for every pair, plus one bias for each class. The vocabulary size belonged to the head you removed. See “A new last layer”.' },
     { q: 'You batch three texts of 4, 9 and 6 tokens with padding on the right, and read the vector at the last column for each. What goes wrong?',
       options: ['Nothing, because the last column has seen every token', 'The 9-token text is cut short', 'The causal mask hides the first tokens', 'The two shorter texts are classified from the vector of a padding token'],
-      answer: 3, why: 'The batch is 9 columns wide. For the 4- and 6-token texts the last column is padding. Read position length − 1 for each row. See “Which token do you classify from?”.' },
+      answer: 3, why: 'The batch is 9 columns wide. For the texts of 4 and 6 tokens, the last column is padding. Read position length − 1 for each row. See “Which token do you read?”.' },
     { q: 'Of 200 transactions, 10 are fraud. A model flags 20 transactions, and 8 of those are fraud. What are its precision and recall?',
       options: ['Precision 0.40, recall 0.80', 'Precision 0.80, recall 0.40', 'Precision 0.93, recall 0.80', 'Precision 0.40, recall 0.04'],
-      answer: 0, why: 'Precision: 8 of 20 flags were right, 0.40. Recall: 8 of 10 frauds were found, 0.80. The 0.93 is its accuracy, \\((8 + 178)/200\\), which is lower than the 0.95 of never flagging anything. See “When one class is rare”.' },
+      answer: 0, why: 'Precision: 8 of 20 flags were right, 0.40. Recall: 8 of 10 frauds were found, 0.80. The 0.93 is its accuracy, \\((8 + 178)/200\\). That is lower than the 0.95 of never flagging anything. See “When one class is rare”.' },
     { q: 'You freeze a whole 12-block model except block 1, the one nearest the input. Compared with opening only block 12, what changes?',
-      options: ['Fewer parameters are trained', 'Blocks 2 to 12 are skipped in the forward pass', 'The number of trainable parameters is the same, but the gradient must be passed back through all 12 blocks', 'Nothing: block 1 receives no gradient because the blocks above it are frozen'],
-      answer: 2, why: 'Blocks have equal size, so the count is the same. Frozen weights do not change, but gradients still flow through them to reach a trainable layer below, so the backward pass is long. See “What to freeze, what to train”.' },
+      options: ['Fewer parameters are trained', 'Blocks 2 to 12 are skipped in the forward pass', 'The number of trainable parameters is the same, but the gradient must be passed back through all 12 blocks', 'Nothing: block 1 receives no gradient because the blocks over it are frozen'],
+      answer: 2, why: 'Blocks have equal size, so the count is the same. Frozen weights do not change, but gradients still flow through them to reach an open layer below. So the backward pass is long. See “What may change?”.' },
     { q: 'Accuracy on your new task is the same with a body learning rate of 3e-5 and of 3e-3. The model is also used to write text elsewhere in the product. Which run do you ship?',
       options: ['Either, since the metric is equal', 'The 3e-3 run, because it trained faster', 'The one you pick after measuring language-model loss, most likely the 3e-5 run', 'Neither: a fine-tuned model can never write text'],
-      answer: 2, why: 'The task metric cannot see damage to other skills. In the notebook the gentle and the rough run had similar accuracy, while the language-model loss stayed at 0.82 in one and rose to 2.00 in the other. See “What the model forgets”.' }
+      answer: 2, why: 'The task metric cannot see damage to other skills. In the notebook the gentle and the rough run had similar accuracy. The language-model loss stayed at 0.82 in one and rose to 2.00 in the other. See “What the model forgets”.' }
   ]);
 })();
 </script>

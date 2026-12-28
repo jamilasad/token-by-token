@@ -184,6 +184,20 @@ def draw_bowl(x, y, b, tries=None, w_now=None):
     ax.set_ylim(0, 32); _names(ax, "weight w (the slope of the line)", "loss (mean squared error)", title, RED); ax.xaxis.label.set_color(ORANGE); plt.show()
 
 
+def draw_bowl3d(x, y, w_now, b_now):
+    loss = np.vectorize(lambda w, b: ((w * x + b - y) ** 2).mean())
+    W, B = np.meshgrid(np.linspace(0, 3.8, 40), np.linspace(-3.1, 4.9, 40))
+    fig = plt.figure(figsize=(8, 5.6)); ax = fig.add_subplot(projection="3d"); fig.subplots_adjust(left=0.1, right=0.9, top=0.93, bottom=0.05)
+    ax.plot_surface(W, B, loss(W, B), cmap="RdPu", alpha=0.5, linewidth=0)
+    gw, gb = np.linspace(0, 3.8, 60), np.linspace(-3.1, 4.9, 60)
+    ax.plot(gw, 0 * gw + b_now, loss(gw, b_now), color=ORANGE, lw=3, label="only w moves (b stays)")
+    ax.plot(0 * gb + w_now, gb, loss(w_now, gb), color=VIOLET, lw=3, label="only b moves (w stays)")
+    ax.scatter([w_now], [b_now], [loss(w_now, b_now)], color="black", s=70, label=f"we stand at w = {w_now}, b = {b_now}")
+    ax.set_xlabel("weight w", color=ORANGE); ax.set_ylabel("bias b", color=VIOLET); ax.text2D(0.82, 0.84, "loss (height)", transform=ax.transAxes, color=RED)
+    ax.set_title("The loss for every pair of knobs: a long bowl"); ax.view_init(elev=30, azim=-60); ax.legend(loc="upper left", fontsize=9)
+    plt.show()
+
+
 def draw_learning(x, y, history):
     fig, axes = plt.subplots(1, 2, figsize=(11.5, 4)); g = np.array([0, 6.0])
     for s, c in [(0, "#C9D6CF"), (1, "#8DB7A3"), (3, "#4F947A"), (len(history) - 1, GREEN)]:
@@ -683,6 +697,26 @@ nudge_b = ((w * x3 + (b + nudge) - y3) ** 2 - gap3 ** 2) / nudge
 
 print("knob w:  formula", 2 * gap3 * x3, "  nudge", round(nudge_w, 2))
 print("knob b:  formula", 2 * gap3, "   nudge", round(nudge_b, 2))
+
+# %% [markdown]
+# ### Both knobs at once: the bowl has two directions
+#
+# So far we held `b` still, and the loss was a curve. Now let `b` move too. Every pair `(w, b)` has one loss.
+# All these losses together form a **surface**. It looks like a long bowl.
+#
+# The black ball stands at `w = 1`, `b = 1`. Two lines pass through it:
+#
+# - the **orange** line: only `w` moves, and `b` stays at 1;
+# - the **violet** line: only `b` moves, and `w` stays at 1.
+#
+# Each line has its own slope at the ball.
+
+# %%
+# PICTURE: this cell only draws. Look at the figure, not the code.
+draw_bowl3d(x, y, w_now=1.0, b_now=1.0)
+
+# %% [markdown]
+# **Notice:** at the ball the orange line falls steeply, and the violet line falls gently. One place has two slopes: one for each knob.
 
 # %% [markdown]
 # ### A new name: partial derivative

@@ -93,6 +93,8 @@ def browser_check(path, extra=''):
 
 
 def main():
+    if '--help' in sys.argv or '-h' in sys.argv:   # print the text at the top and start nothing
+        print(__doc__); return
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     static_only = '--static' in sys.argv
     cur = curriculum()

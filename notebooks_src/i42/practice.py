@@ -166,6 +166,8 @@ print("✓ Exercise 3")
 # - **closed**: call `primary()`. On success reset the failure count and return the result. On `Transient`, count the failure, open the breaker if there have been `limit` failures in a row, and return `fallback()`;
 # - **open** (less than `rest` seconds since it opened): return `fallback()` without touching `primary`;
 # - **half-open** (at least `rest` seconds since it opened): try `primary()` once. Success closes the breaker. Failure opens it again from `now`. In that case return `fallback()`.
+#
+# The lesson's `CircuitBreaker.call(fn, now)` is different. This `call` also takes `fallback`. It returns `fallback()` and raises no error.
 
 # %%
 class CircuitBreaker:

@@ -99,7 +99,7 @@ print("✓ Exercise 3")
 #
 # 1. Cut the text into chunks with `CHUNK.findall(text)` and count them, each as a tuple of its UTF-8 bytes.
 # 2. Repeat `num_merges` times: count pairs, take the most frequent (on a tie the first one seen, which is what `max(pairs, key=pairs.get)` does), give it the next free id starting at 256, and apply the merge to every word.
-# 3. Stop early if there are no pairs left.
+# 3. Stop early if there are no pairs left. (The trainer of the lesson notebook also stops when the best pair occurs only once. This exercise does not: it merges such a pair too.)
 #
 # Return a dictionary from pair to new id, in the order learned.
 #

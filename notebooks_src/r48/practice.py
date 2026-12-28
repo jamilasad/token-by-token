@@ -260,10 +260,10 @@ print("✓ Exercise 6   whatever the verdict says, you can now write it down wit
 #
 # No code. Write two or three sentences for each, then compare with the solutions notebook.
 #
-# **A.** Your experiment came out just short of the success criterion. A friend suggests lowering `min_recovery` a little and reporting success. What do you do?
+# **A.** Your experiment came out just short of your limit for success. A friend suggests lowering `min_recovery` a little and reporting success. What do you do?
 #
 # <!-- BEGIN SOLUTION -->
-# **Answer.** Report the criterion you set, the result, and that it fell short, and add the measured recovery with its spread. The number is informative either way. If you think the criterion was badly chosen, say so and test a new one on fresh seeds or new tasks, since moving the line after seeing the data makes the test meaningless.
+# **Answer.** Report the limit you set, the result, and that it fell short, and add the measured recovery with its spread. The number is informative either way. If you think the limit was badly chosen, say so and test a new one on fresh seeds or new tasks, since moving the limit after seeing the data makes the test meaningless.
 # <!-- END SOLUTION -->
 #
 # **B.** Name one result this toy experiment supports, and one that it does not.

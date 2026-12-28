@@ -139,6 +139,8 @@ print("✓ Exercise 4")
 # For each request you know the small model's confidence `conf`, whether the small model is right (`small_ok`, 0 or 1) and whether the large one is (`large_ok`). A request is escalated when `conf < t`. Every request costs `cs`, every escalated one costs `cl` more.
 #
 # Write `cascade(conf, small_ok, large_ok, t, cs, cl)` returning `(average cost, accuracy)`, and `best_threshold(..., thresholds, floor)`, returning the threshold with the lowest cost among those with accuracy of at least `floor`, or `None`.
+#
+# The lesson has a `cascade` function too. It is different: it takes other inputs and returns other values.
 
 # %%
 def cascade(conf, small_ok, large_ok, t, cs, cl):
@@ -180,6 +182,8 @@ print("✓ Exercise 5")
 #
 # - `"overall"` if the new accuracy is lower than the old one;
 # - the name of every slice where the accuracy fell by **more than** `max_drop` (add `1e-9` to protect against rounding).
+#
+# The lesson's `gate` takes other inputs and returns another result. Write this one from the rules above.
 
 # %%
 def gate(new_ok, old_ok, slices, max_drop):

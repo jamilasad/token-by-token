@@ -19,7 +19,7 @@ np.set_printoptions(precision=3, suppress=True)
 # %% [markdown]
 # ## Exercise 1 · Expectation
 #
-# Write `expectation(p, x)`: the expected value of a random variable that takes the value `x[i]` with probability `p[i]`. Before computing, check that `p` is a valid distribution: raise a `ValueError` if any entry is negative or if the entries do not sum to 1 (use `np.isclose`).
+# Write `expectation(p, x)`: the expectation (also called the expected value) of a random variable that takes the value `x[i]` with probability `p[i]`. Before computing, check that `p` is a valid distribution: raise a `ValueError` if any entry is negative or if the entries do not sum to 1 (use `np.isclose`). To raise the error, write `raise ValueError("some message")`.
 
 # %%
 def expectation(p, x):
@@ -45,7 +45,7 @@ print("✓ Exercise 1")
 # %% [markdown]
 # ## Exercise 2 · A sampler
 #
-# Write `draw(p, u)` that returns the index chosen by the uniform number `u` (between 0 and 1), using the ruler picture: index 0 owns the stretch from 0 up to `p[0]`, index 1 the next `p[1]`, and so on. Use a plain loop.
+# Write `draw(p, u)` that returns the index chosen by the random number `u` (between 0 and 1), using the ruler picture: index 0 owns the stretch from 0 up to `p[0]`, index 1 the next `p[1]`, and so on. Use a plain loop.
 #
 # <details><summary>Hint</summary>
 #
@@ -107,7 +107,7 @@ print(f"✓ Exercise 3   no clue 0.20, one clue {one:.3f}, two clues {two:.3f}")
 #
 # Write two functions for a one-dimensional array `z`:
 #
-# - `softmax(z, T=1.0)`, which must not overflow for large logits;
+# - `softmax(z, T=1.0)`, which must not overflow for large logits (overflow means that a number gets too large for the computer to store, and becomes `inf`);
 # - `log_softmax(z, T=1.0)`, the natural log of the softmax, which must stay finite even when a probability is too small to store.
 #
 # Taking `np.log(softmax(z))` fails the second requirement. Do the algebra first: $\ln \frac{e^{z_i}}{\sum_j e^{z_j}} = z_i - \ln \sum_j e^{z_j}$.
@@ -189,7 +189,7 @@ print("✓ Exercise 5")
 # - `mean_nll(q, data)`: the average negative log-likelihood, in nats, of the data under probabilities `q`;
 # - `fit(data, k, steps, rng)`: start from `k` zero logits and repeat `steps` times: propose `z + rng.normal(scale=0.05, size=k)`, and keep the proposal if its loss is lower. Return the final probabilities.
 #
-# The check compares your answer with the count ratios.
+# The check compares your answer with the count ratios: the shares of the counts, each count divided by the total.
 
 # %%
 def mean_nll(q, data):

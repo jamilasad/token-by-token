@@ -23,50 +23,152 @@
 </head>
 <body data-page="lesson" data-id="w17">
 <main id="main">
-<article class="lesson">
+<article class="lesson v2 say-plain">
 
 <header class="lesson-head">
   <h1>Self-attention from first principles</h1>
-  <p class="lede">A word means different things in different sentences, so a model needs a way for each word to look at its neighbors and update itself. This week you derive that mechanism from scratch, compute it by hand, and see why every number in the formula is there.</p>
+  <p class="lede">A word means different things in different sentences. So each word needs a way to look at its neighbors and change its own vector. This week you build that mechanism from nothing, by hand, and see why each number in its formula is there.</p>
 </header>
 
+<section id="before">
+  <h2>Before you start</h2>
+  <p>This lesson uses five ideas from earlier weeks. <mark>Click one for a one-minute recap.</mark> It opens beside the lesson, so you keep your place.</p>
+  <ol id="prereq"></ol>
+</section>
+
 <section id="where">
-  <h2>Where we are</h2>
-  <p>In week 14 you gave every token a vector, an <span class="term">embedding</span>, and saw that training arranges similar words close together. In week 16 you met recurrent networks, which read a sentence one token at a time and squeeze everything they have read into a single running state. They forget, and they cannot be run in parallel. Attention was first added to those networks as a patch. In 2017 a group at Google asked what would happen if you kept the patch and threw the recurrent network away. The answer is the transformer, and its core is the operation you learn this week.</p>
+  <h2>The plan for this week</h2>
+  <p>In <a data-recap="w14-2" href="w14-embeddings.html#lookup">week 14</a> you gave every token one vector, called an embedding. Training put similar words close together.</p>
+  <p>In <a data-recap="w16-5" href="w16-rnn-seq2seq.html#attention">week 16</a> you met recurrent networks. They read one token at a time and press all they have read into one running state. They forget, and they cannot work on all tokens at once.</p>
+  <p>Attention was first added to those networks as a repair. In 2017 a group at Google kept the repair and removed the recurrent network. The result is the Transformer, and its core is the operation of this week.</p>
+  <p>This week is one story with four stops:</p>
+  <ol class="storymap scene">
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M60 32 24 14M60 32 34 22M60 32 96 50M60 32 86 44" class="guide"/><circle cx="24" cy="14" r="4.5" class="chip"/><circle cx="34" cy="22" r="4.5" class="chip"/><circle cx="16" cy="26" r="4.5" class="chip"/><circle cx="96" cy="50" r="4.5" class="chip"/><circle cx="86" cy="44" r="4.5" class="chip"/><circle cx="104" cy="40" r="4.5" class="chip"/><circle cx="60" cy="32" r="8" class="sx" fill="none" stroke-width="3.5"/></svg><strong>One word, many sentences</strong><span>One fixed vector cannot fit them all.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M14 54h92" class="axis"/><rect x="20" y="44" width="14" height="10" rx="3" class="fw"/><rect x="42" y="38" width="14" height="16" rx="3" class="fw"/><rect x="64" y="12" width="14" height="42" rx="3" class="fw"/><rect x="86" y="24" width="14" height="30" rx="3" class="fw"/><circle cx="27" cy="36" r="4" class="chip"/><circle cx="49" cy="30" r="4" class="chip"/></svg><strong>Score, share out, mix</strong><span>Attention is a weighted average.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M28 32 84 12M28 32h56M28 32l56 20" class="axis"/><circle cx="24" cy="32" r="7" class="chip"/><circle cx="92" cy="12" r="6.5" class="fx dot"/><circle cx="92" cy="32" r="6.5" class="ft dot"/><circle cx="92" cy="52" r="6.5" class="fo dot"/></svg><strong>Three views of a word</strong><span>Queries, keys and values, which training can change.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M10 54h44M66 54h44" class="axis"/><rect x="14" y="10" width="8" height="44" rx="2.5" class="fe"/><rect x="25" y="51" width="8" height="3" rx="1" class="fe"/><rect x="36" y="51" width="8" height="3" rx="1" class="fe"/><rect x="47" y="51" width="6" height="3" rx="1" class="fe"/><rect x="70" y="30" width="8" height="24" rx="2.5" class="fw"/><rect x="81" y="38" width="8" height="16" rx="2.5" class="fw"/><rect x="92" y="34" width="8" height="20" rx="2.5" class="fw"/><rect x="103" y="42" width="6" height="12" rx="2.5" class="fw"/></svg><strong>Keep it balanced</strong><span>Why the scores are divided, the whole formula, and its price.</span></li>
+  </ol>
+  <h3>Colors in this lesson</h3>
+  <p>Five things appear again and again. Each has one color: in the text, in the formulas and on every board.</p>
+  <ul class="points">
+    <li class="x">A <span class="k k-x">query</span> is what the asking word looks for. The word that asks is blue too.</li>
+    <li class="t">A <span class="k k-t">key</span> is what each word offers to be found by.</li>
+    <li class="o">A <span class="k k-o">value</span> is what each word hands over. The new vector, made from values, is green too.</li>
+    <li class="b">A <span class="k k-b">score</span> says how well a query fits a key. It can be any number, also a negative one.</li>
+    <li class="w">An <span class="k k-w">attention weight</span>, or share, is a number from 0 to 1. The shares of one word add up to 1.</li>
+  </ul>
+  <p>One warning about the last color. In earlier weeks amber meant a weight that training changes. <mark>An attention weight is not learned.</mark></p>
+  <p>It is computed fresh for every sentence. It is amber because it does the same work in a weighted sum: it says how much one thing counts.</p>
+  <p>You meet these five things one at a time. Rose marks a mistake, as in every week.</p>
   <p>By the end of the week you will be able to:</p>
   <ul class="objectives">
-    <li>Explain why one fixed vector per word is not enough, using an example of your own.</li>
+    <li>Explain why one fixed vector for a word is not enough, with an example of your own.</li>
     <li>Compute self-attention by hand for a short sentence: scores, softmax weights, weighted sum.</li>
-    <li>Say what queries, keys and values are for, and why three separate projections are used.</li>
-    <li>Explain why the scores are divided by \(\sqrt{d_k}\) and show what breaks without it.</li>
+    <li>Say what queries, keys and values are for, and why three separate matrices are used.</li>
+    <li>Explain why the scores are divided by the square root of the key size, and show what breaks without it.</li>
     <li>Write scaled dot-product attention in a dozen lines of NumPy and of PyTorch.</li>
   </ul>
 </section>
 
-<section id="problem">
-  <h2>The problem: one vector per word</h2>
-  <p>An embedding table stores exactly one vector for each token. Look up “bank” and you get the same vector whether the sentence is about a river or about a loan. That single vector has to be a compromise: it sits somewhere between the river meaning and the money meaning, and it is not quite right for either.</p>
-  <p>A person reading “we sat on the river bank” does not have this problem. The word “river” settles what “bank” means. So here is the idea, in one sentence: <strong>let each word adjust its own vector by looking at the other words in the sentence.</strong> The vector we start with is called a <span class="term">static embedding</span>. The adjusted vector, which depends on the sentence, is called a <span class="term">contextual embedding</span>.</p>
-  <p>How should “bank” adjust itself? The simplest thing that could work is to move towards the words that are relevant to it. In the figure, every word is a point in a two-dimensional space. Words about nature point to the right, words about money point upwards, and “bank” starts in between. Choose a sentence and watch where “bank” ends up.</p>
+<section id="problem" class="step" data-min="16">
+  <h2>One vector is not enough</h2>
+  <p class="why"><b>Why start here</b> Every later week builds on the vector of a word. One fixed vector for each word is the first thing that breaks.</p>
+  <p>An embedding table stores exactly one vector for each token. Look up “bank”, and you get the same vector in every sentence.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 190" role="img" aria-label="Two sentences that contain the word bank. Arrows lead from both to one and the same vector, (1.10, 1.10).">
+      <text x="20" y="40" font-size="17">we sat on the river</text>
+      <rect x="182" y="20" width="62" height="30" rx="15" class="bx"/><text x="213" y="40.5" text-anchor="middle" font-size="17" font-weight="700" class="fx">bank</text>
+      <text x="20" y="160" font-size="17">the</text>
+      <rect x="54" y="140" width="62" height="30" rx="15" class="bx"/><text x="85" y="160.5" text-anchor="middle" font-size="17" font-weight="700" class="fx">bank</text>
+      <text x="124" y="160" font-size="17">approved my loan</text>
+      <path d="M248 40 298 78M292 67l8 12-14-3" class="axis"/><path d="M118 148 298 112M285 108l14 4-11 9" class="axis"/>
+      <g class="soft"><rect x="300" y="64" width="126" height="62" rx="12" class="card"/></g>
+      <text x="363" y="91" text-anchor="middle" font-size="18" font-weight="700">(1.10, 1.10)</text>
+      <text x="363" y="113" text-anchor="middle" font-size="16" class="dim">one vector</text>
+    </svg>
+    <figcaption><strong>One row for both.</strong> A sentence about a river and a sentence about money both contain “bank”. The table gives the same vector to both.</figcaption>
+  </figure>
+  <p>That one vector must serve two meanings. So it sits between the river meaning and the money meaning, and it fits neither well.</p>
+  <p>A person who reads “we sat on the river bank” has no such problem. The word “river” settles what “bank” means.</p>
+  <p>Here is the idea of this week. <mark>Let each word adjust its own vector by looking at the other words of the sentence.</mark></p>
+  <ul class="points">
+    <li>The vector we start with is the <span class="term">static embedding</span>. It is the same in every sentence.</li>
+    <li>The adjusted vector is the <span class="term">contextual embedding</span>. It depends on the sentence.</li>
+  </ul>
+  <p>How should “bank” adjust itself? It should move toward the words that matter to it.</p>
+  <p>We turn this into a physical picture, the <strong>pull board</strong>. It stays with us for this whole lesson.</p>
+  <ul class="points">
+    <li>Every word of the sentence is a <strong>peg</strong>. The place of the peg is the word’s vector.</li>
+    <li class="x">The word that asks is a <span class="k k-x">ring</span>. An elastic <strong>band</strong> runs from the ring to every peg.</li>
+    <li class="w">There is <span class="k k-w">one unit of elastic</span> to share. So the strengths of the bands add up to 1.</li>
+    <li class="o">Let go of the ring. It comes to rest where the pulls balance. That place is the word’s <span class="k k-o">new vector</span>.</li>
+  </ul>
+  <p>Do one small case yourself first. You need a pencil for one sum.</p>
+  <div id="t1"></div>
 
-  <figure class="viz" id="v-context">
+  <figure class="viz" id="v-pull">
     <div class="viz-stage"></div>
-    <figcaption><strong>One word, three sentences.</strong> The blue ring is the static vector for “bank”. The green dot, at the end of the arrow, is its contextual vector: a weighted average of the vectors of all the words in the chosen sentence, where words that point in a similar direction to “bank” get more weight. The bars show those weights. The positions are placed by hand for illustration; in a real model they are learned and have hundreds of dimensions.</figcaption>
+    <figcaption><strong>The pull board.</strong> Each peg is a word of the sentence, placed at its vector. Across is how much the word is about rivers. Up is how much it is about money. The blue ring is the word “bank”. Amber bands run from the ring to every peg, and the bars show the strength of each band. Press Next to share out the elastic, to let the ring go and to see where it comes to rest. Once the simulator stops and asks you a question. In the last step, choose among three sentences, or drag the ring and let it go. The places of the pegs were chosen by hand, and the strengths are rounded to two places.</figcaption>
   </figure>
 
-  <p>Try the third sentence. Both “river” and “loan” pull, and “bank” ends up between them again, which is fair, because that sentence really is ambiguous until you read further. Now drag the focus slider to zero: every word gets the same weight, and “bank” is dragged towards filler words such as “the”. Push it high and “bank” listens to one word only. Somewhere in between is useful. Hold on to that slider. It returns later in this lesson under the name \(\sqrt{d_k}\).</p>
+  <p>What the board showed, in short:</p>
+  <ul class="points">
+    <li class="w">The ring rests at the <strong>weighted average</strong> of the pegs. A strong band counts for more.</li>
+    <li class="e">Equal shares fail. The many small words drag the ring away from both meanings.</li>
+    <li class="o">The same word comes to rest in different places in different sentences.</li>
+  </ul>
+  <p>The picture is exact. Each band pulls in proportion to its strength and to its stretch. A ring held by such bands rests exactly at the weighted average of the pegs.</p>
+  <p class="keep"><b>Keep this</b> A static embedding is one vector for a word in every sentence. A contextual embedding is the word’s vector after the other words of the sentence have pulled on it.</p>
+  <p>One question is still open. <mark>Who decides the strengths?</mark> That is the next stop.</p>
+  <div id="c1"></div>
 </section>
 
-<section id="average">
-  <h2>Attention is a weighted average</h2>
-  <p>Let us write down exactly what the figure computes. Call the vectors of the words in the sentence \(x_1, x_2, \dots, x_n\). We want a new vector \(z_i\) for word \(i\). There are three steps.</p>
-  <ol>
-    <li><strong>Score.</strong> Measure how relevant every word \(j\) is to word \(i\). Week 3 gave us a tool for “how much do two vectors agree”: the dot product. So the score is \(s_{ij} = x_i \cdot x_j\).</li>
-    <li><strong>Normalize.</strong> Turn the scores into weights that are positive and add up to 1. Week 5 gave us the tool for that: softmax. So \(a_{ij} = \dfrac{e^{s_{ij}}}{\sum_k e^{s_{ik}}}\).</li>
-    <li><strong>Average.</strong> The new vector is the weighted average of all the vectors: \(z_i = \sum_j a_{ij}\, x_j\).</li>
+<section id="average" class="step" data-min="26">
+  <h2>Score, share out, mix</h2>
+  <p class="why"><b>Why now</b> The board showed that the strengths decide everything. A model has no person to set them. It must compute them from the vectors alone.</p>
+  <p>The recipe has three moves: give every word a <span class="k k-b">score</span>, turn the scores into <span class="k k-w">shares</span>, and mix.</p>
+  <p>The first move needs <a data-recap="w03-2" href="w03-linear-algebra.html#dot">one tool from week 3</a>. Try it by hand, <mark>before the simulator</mark>.</p>
+  <div id="t2"></div>
+
+  <figure class="viz" id="v-hand">
+    <div class="viz-stage"></div>
+    <figcaption><strong>From vectors to shares.</strong> One part is the pull board for “we sat on the river bank”, with the ring on “bank”. The other part is a table with one row for each word. Press Next to fill the table column by column. First comes the score of each word, then e raised to that score, then its share. The line of arithmetic shows each number being made. Twice the simulator stops and asks you a question. In the last step a Focus knob multiplies every score before the sharing.</figcaption>
+  </figure>
+
+  <p>Here is the same path in words:</p>
+  <ol class="walk">
+    <li><strong>Score.</strong> Measure how much each word matters to the asking word. The tool is the <a data-recap="w03-2" href="w03-linear-algebra.html#dot">dot product</a>: it is large when two vectors point the same way. Write \(x_i\) for the vector of word \(i\). The score of word \(j\) for word \(i\) is
+      <div class="math-block">\[ \kb{s_{ij}} = x_i \cdot x_j \]</div></li>
+    <li><strong>Share out.</strong> Turn the scores of one word into shares that are positive and add up to 1. The tool is <a data-recap="w05-3" href="w05-probability.html#softmax">softmax</a>: raise \(e\) to each score, then divide by the total. The sign \(\sum\) means “add them up”, here over all words \(k\) of the sentence.
+      <div class="math-block">\[ \kw{a_{ij}} = \frac{e^{\kb{s_{ij}}}}{\sum_k e^{\kb{s_{ik}}}} \]</div></li>
+    <li><strong>Mix.</strong> The new vector of word \(i\), written \(\ko{z_i}\), is the weighted average of all the vectors.
+      <div class="math-block">\[ \ko{z_i} = \sum_j \kw{a_{ij}}\, x_j \]</div></li>
   </ol>
-  <p>That is all attention is: <em>score, normalize, average</em>. The numbers \(a_{ij}\) are called <span class="term">attention weights</span>. Row \(i\) of the weights says how word \(i\) spreads its attention over the sentence, and each row sums to 1. Because every word does this at the same moment, using the same sentence as both the thing that asks and the thing that is looked at, it is called <span class="term">self-attention</span>.</p>
-  <p>Stack the word vectors as the rows of a matrix \(X\) with \(n\) rows, and the three steps for all words at once fit on three lines:</p>
+  <p>That is all attention is: <mark>score, share out, mix</mark>. The shares \(\kw{a_{ij}}\) are called <span class="term">attention weights</span>.</p>
+  <ul class="points">
+    <li class="w">Row \(i\) of the weights says how word \(i\) spreads its attention over the sentence. Each row adds up to 1.</li>
+    <li>Every word asks at the same moment, and the sentence it asks is its own. So the mechanism is called <span class="term">self-attention</span>.</li>
+  </ul>
+  <h3>Every word at once</h3>
+  <p>So far only “bank” asked. Now every word of the sentence asks. Each word gets its own row of shares.</p>
+
+  <figure class="viz" id="v-grid">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Every word asks at once.</strong> The grid has one row for each word that asks and one column for each word it looks at. A cell holds the share that the word of its row gives to the word of its column. Each row adds up to 1. Press Next to fill the grid, to see the scores behind it and to find two faults. In the last step, choose a row and switch between shares and scores.</figcaption>
+  </figure>
+
+  <h3>The three moves as code</h3>
+  <p>Stack the word vectors as the rows of a matrix \(X\), one row for each word. Then the three moves are three lines of code.</p>
+  <p><mark>Read the table first.</mark> It runs each line on our sentence of six words.</p>
+  <table>
+    <thead><tr><th>Line</th><th>What it does</th><th>Shape</th><th>The row of “bank”</th></tr></thead>
+    <tbody>
+      <tr><td><code>S = X @ X.T</code></td><td>Every word vector is dotted with every word vector. These are the <span class="k k-b">scores</span>. The sign <code>@</code> is <a data-recap="w03-4" href="w03-linear-algebra.html#matmul">matrix multiplication</a>, and <code>.T</code> turns rows into columns.</td><td>(6, 6)</td><td class="num">−0.20, 0.00, 0.52, 0.17, 2.75, 2.42</td></tr>
+      <tr><td><code>A = softmax(S)</code></td><td>Softmax on each row. These are the <span class="k k-w">shares</span>.</td><td>(6, 6)</td><td class="num">0.03, 0.03, 0.05, 0.04, 0.50, 0.36</td></tr>
+      <tr><td><code>Z = A @ X</code></td><td>Each row of shares mixes the six word vectors. These are the <span class="k k-o">new vectors</span>.</td><td>(6, 2)</td><td class="num">(1.49, 0.56)</td></tr>
+      <tr><td>the two lines of <code>softmax</code></td><td>Subtract the largest score of the row, raise \(e\) to the rest, and divide by the row total. Subtracting changes no share, because only the gaps between scores count. It keeps the numbers small enough for the computer.</td><td>as its input</td><td></td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">import numpy as np
 
 def softmax(s):                         # along the last axis
@@ -76,66 +178,237 @@ def softmax(s):                         # along the last axis
 S = X @ X.T          # scores:  (n, n)   S[i, j] = x_i . x_j
 A = softmax(S)       # weights: (n, n)   each row sums to 1
 Z = A @ X            # outputs: (n, d)   Z[i] = sum_j A[i, j] * X[j]</code></pre>
-  <p>Notice what is missing: there is nothing to learn. This version has no parameters, so training cannot improve it. Notice a second problem: a vector always agrees most with itself, so each word mostly attends to itself. The next section fixes both.</p>
+  <h3>Three faults of this simple version</h3>
+  <ul class="points">
+    <li class="e"><strong>Nothing can be learned.</strong> The three lines hold no parameters. Training has no number to change.</li>
+    <li class="e"><strong>The scores are symmetric.</strong> The score from “bank” to “river” equals the score from “river” to “bank”: both are 2.75. But the two words need different things from each other.</li>
+    <li class="e"><strong>A long vector looks mostly at itself.</strong> “River” scores 4.93 with itself, and it gives itself 0.87 of its attention.</li>
+  </ul>
+  <p>The next section repairs all three with one idea.</p>
+  <p class="keep"><b>Keep this</b> Attention has three moves. It scores every pair of words and shares out one unit of attention with softmax. Then it mixes the vectors with those shares.</p>
+  <div id="c2"></div>
 </section>
 
-<section id="qkv">
+<section id="qkv" class="step" data-min="30">
   <h2>Queries, keys and values</h2>
-  <p>In the simple version each vector \(x_i\) plays three different roles in the same formula:</p>
-  <ul>
-    <li>it is the thing <strong>asking</strong> (“I am <em>bank</em>; which words help me?”), on the left of the dot product;</li>
-    <li>it is the thing <strong>being matched against</strong> (“I am <em>river</em>; here is what I am”), on the right of the dot product;</li>
-    <li>it is the thing <strong>being averaged</strong>, the content that gets mixed into the output.</li>
+  <p class="why"><b>Why now</b> The simple version cannot learn. It also gives every word vector three jobs at once.</p>
+  <p>Look at the three formulas again. Each vector \(x\) appears in three places, and it has a different job in each:</p>
+  <ul class="points">
+    <li class="x">It <strong>asks</strong>. “I am <em>bank</em>. Which words help me?” This is the left side of the dot product.</li>
+    <li class="t">It <strong>is matched against</strong>. “I am <em>river</em>. This is what I am.” This is the right side of the dot product.</li>
+    <li class="o">It <strong>is mixed in</strong>. It is the content that goes into the new vector.</li>
   </ul>
-  <p>There is no reason one vector should be good at all three jobs. What a word is looking for is usually not what it is. A pronoun such as “it” is looking for a noun, and it is not itself much like a noun. So we give each role its own learned transformation, a matrix that turns the embedding into a vector suited to that role:</p>
-  <ul>
-    <li>the <span class="term">query</span> \(q_i = x_i W_Q\): what word \(i\) is looking for;</li>
-    <li>the <span class="term">key</span> \(k_j = x_j W_K\): what word \(j\) offers to be found by;</li>
-    <li>the <span class="term">value</span> \(v_j = x_j W_V\): what word \(j\) hands over if it is chosen.</li>
+  <p>One vector has no reason to be good at all three jobs. What a word looks for is often not what the word is. The pronoun “it” looks for a noun, and “it” is not much like a noun.</p>
+  <p>So each job gets a vector of its own. Three learned matrices make the three vectors from the same word vector.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 200" role="img" aria-label="The word vector of bank, (1.10, 1.10), goes through three matrices. They make a query (2.20, 1.10), a key (1.10, −1.65) and a value (1.10, 1.65).">
+      <g class="soft"><rect x="12" y="68" width="134" height="64" rx="12" class="card"/></g>
+      <text x="79" y="95" text-anchor="middle" font-size="17" font-weight="700">bank</text>
+      <text x="79" y="118" text-anchor="middle" font-size="16" class="dim">(1.10, 1.10)</text>
+      <path d="M148 90 252 40M240 38l13 2-9 10M148 100h104M242 93l11 7-11 7M148 110l104 50M244 148l9 12-14 0" class="axis"/>
+      <text x="190" y="52" text-anchor="middle" font-size="16" class="dim">× Wq</text>
+      <text x="200" y="92" text-anchor="middle" font-size="16" class="dim">× Wk</text>
+      <text x="190" y="158" text-anchor="middle" font-size="16" class="dim">× Wv</text>
+      <rect x="256" y="16" width="174" height="44" rx="12" class="bx"/><text x="343" y="44" text-anchor="middle" font-size="16" font-weight="700" class="fx">query (2.20, 1.10)</text>
+      <rect x="256" y="78" width="174" height="44" rx="12" class="bt"/><text x="343" y="106" text-anchor="middle" font-size="16" font-weight="700" class="ft">key (1.10, −1.65)</text>
+      <rect x="256" y="140" width="174" height="44" rx="12" class="bo"/><text x="343" y="168" text-anchor="middle" font-size="16" font-weight="700" class="fo">value (1.10, 1.65)</text>
+    </svg>
+    <figcaption><strong>One word, three views.</strong> The same word vector goes through three matrices. Each matrix makes the vector for one job. The numbers are the ones of the simulator in this section.</figcaption>
+  </figure>
+  <ul class="points">
+    <li class="x">The <span class="term">query</span> \(\kx{q_i} = x_i\,\kx{W_Q}\) is what word \(i\) looks for.</li>
+    <li class="t">The <span class="term">key</span> \(\kt{k_j} = x_j\,\kt{W_K}\) is what word \(j\) offers to be found by.</li>
+    <li class="o">The <span class="term">value</span> \(\ko{v_j} = x_j\,\ko{W_V}\) is what word \(j\) hands over if it is chosen.</li>
   </ul>
-  <p>The names come from looking things up. In a Python dictionary you present a query, it is compared with the keys, and the value stored under the one matching key is returned. Attention is a soft version of that: the query is compared with <em>every</em> key, and you get back a blend of <em>all</em> the values, weighted by how well each key matched.</p>
-  <p>The three matrices \(W_Q\), \(W_K\) and \(W_V\) are the parameters. They start as random numbers and training adjusts them, by the gradient descent you built in weeks 6 to 8, until the queries and keys of words that should attend to each other line up. Step through the whole computation below for a four-word sentence. Every number on the board is really computed from the ones before it.</p>
+  <p>The three matrices \(\kx{W_Q}\), \(\kt{W_K}\) and \(\ko{W_V}\) are the parameters. They start as random numbers. Training changes them with the <a data-recap="w06-2" href="w06-gradient-descent.html">update rule</a> of weeks 6 to 8.</p>
+  <p>After training, a word’s query points the same way as the keys of the words it should look at.</p>
+  <h3>Where the names come from</h3>
+  <p>The names come from looking things up. In a Python dictionary you give a query. It is compared with the keys, and the value stored under the one matching key comes back.</p>
+  <div class="scenes">
+    <figure class="scene">
+      <svg viewBox="0 0 220 150" role="img" aria-label="A dictionary lookup. The query bank is compared with three keys. Only the key bank fits, and its value comes back.">
+        <rect x="10" y="60" width="52" height="28" rx="14" class="bx"/><text x="36" y="79" text-anchor="middle" font-size="14" font-weight="700" class="fx">bank</text>
+        <path d="M64 74h18M76 68l8 6-8 6" class="axis"/>
+        <rect x="88" y="14" width="74" height="30" rx="8" class="card"/><text x="125" y="34" text-anchor="middle" font-size="14" class="dim">river</text>
+        <rect x="88" y="59" width="74" height="30" rx="8" class="bt"/><text x="125" y="79" text-anchor="middle" font-size="14" font-weight="700" class="ft">bank ✓</text>
+        <rect x="88" y="104" width="74" height="30" rx="8" class="card"/><text x="125" y="124" text-anchor="middle" font-size="14" class="dim">loan</text>
+        <path d="M164 74h14M172 68l8 6-8 6" class="axis"/>
+        <rect x="182" y="59" width="32" height="30" rx="8" class="bo"/><text x="198" y="79" text-anchor="middle" font-size="14" font-weight="700" class="fo">7</text>
+      </svg>
+      <figcaption><strong>A dictionary:</strong> one key fits, and its value comes back.</figcaption>
+    </figure>
+    <figure class="scene">
+      <svg viewBox="0 0 220 150" role="img" aria-label="Attention. The query is compared with every key. Each key gets a share: 0.5, 0.4 and 0.1. A blend of all three values comes back.">
+        <rect x="10" y="60" width="52" height="28" rx="14" class="bx"/><text x="36" y="79" text-anchor="middle" font-size="14" font-weight="700" class="fx">bank</text>
+        <path d="M64 70 84 34M78 34l7-2 1 9M64 74h18M76 68l8 6-8 6M64 78l20 36M85 105l0 10-9-3" class="axis"/>
+        <rect x="88" y="14" width="74" height="30" rx="8" class="bt"/><text x="125" y="34" text-anchor="middle" font-size="14" font-weight="700" class="fw">0.5</text>
+        <rect x="88" y="59" width="74" height="30" rx="8" class="bt"/><text x="125" y="79" text-anchor="middle" font-size="14" font-weight="700" class="fw">0.4</text>
+        <rect x="88" y="104" width="74" height="30" rx="8" class="bt"/><text x="125" y="124" text-anchor="middle" font-size="14" font-weight="700" class="fw">0.1</text>
+        <path d="M164 30 182 62M164 74h14M164 118l18-32" class="axis"/>
+        <rect x="180" y="59" width="36" height="30" rx="8" class="bo"/><text x="198" y="79" text-anchor="middle" font-size="13" font-weight="700" class="fo">mix</text>
+      </svg>
+      <figcaption><strong>Attention:</strong> every key is compared, and a blend of all the values comes back.</figcaption>
+    </figure>
+  </div>
+  <p>Attention is a soft form of the lookup. The query is compared with <em>every</em> key. What comes back is a blend of <em>all</em> the values, weighted by how well each key matched.</p>
+  <h3>The map</h3>
+  <p>The full mechanism has four parts. Here is the map, before any code.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 112" role="img" aria-label="Four boxes in a row, joined by arrows: three views, score, share out, mix.">
+      <g class="soft"><rect x="8" y="34" width="94" height="58" rx="12" class="card"/><rect x="118" y="34" width="94" height="58" rx="12" class="card"/><rect x="228" y="34" width="94" height="58" rx="12" class="card"/><rect x="338" y="34" width="94" height="58" rx="12" class="card"/></g>
+      <path d="M104 63h12M110 57l7 6-7 6M214 63h12M220 57l7 6-7 6M324 63h12M330 57l7 6-7 6" class="axis"/>
+      <circle cx="55" cy="18" r="12" class="chip"/><text x="55" y="23.5" text-anchor="middle" font-size="16" class="chip-t">1</text>
+      <circle cx="165" cy="18" r="12" class="chip"/><text x="165" y="23.5" text-anchor="middle" font-size="16" class="chip-t">2</text>
+      <circle cx="275" cy="18" r="12" class="chip"/><text x="275" y="23.5" text-anchor="middle" font-size="16" class="chip-t">3</text>
+      <circle cx="385" cy="18" r="12" class="chip"/><text x="385" y="23.5" text-anchor="middle" font-size="16" class="chip-t">4</text>
+      <text x="55" y="59" text-anchor="middle" font-size="16" font-weight="700">three</text><text x="55" y="79" text-anchor="middle" font-size="16" font-weight="700">views</text>
+      <text x="165" y="69" text-anchor="middle" font-size="16" font-weight="700" class="fb">score</text>
+      <text x="275" y="59" text-anchor="middle" font-size="16" font-weight="700" class="fw">share</text><text x="275" y="79" text-anchor="middle" font-size="16" font-weight="700" class="fw">out</text>
+      <text x="385" y="69" text-anchor="middle" font-size="16" font-weight="700" class="fo">mix</text>
+    </svg>
+    <figcaption><strong>The map.</strong> Four parts, always in this order.</figcaption>
+  </figure>
+  <ol class="walk">
+    <li><strong>Three views.</strong> Make a query, a key and a value for every word.</li>
+    <li><strong>Score.</strong> Compute one number for every pair of words. It says how well the query of one word fits the key of the other.</li>
+    <li><strong>Share out.</strong> Turn each row of scores into shares that add up to 1.</li>
+    <li><strong>Mix.</strong> Add up the values with those shares.</li>
+  </ol>
+  <p>Parts 2 to 4 are the three moves you know. Only part 1 is new.</p>
+  <p>Do one score by hand. Then run all four parts, <mark>one line of code at a time</mark>.</p>
+  <div id="t3"></div>
 
   <figure class="viz" id="v-qkv">
     <div class="viz-stage"></div>
-    <figcaption><strong>Self-attention, one step at a time.</strong> Blue cells are positive numbers, rose cells negative, and deeper color means larger. Choose which word is asking, then press Next. At the scores step, point at (or tap) a cell to see the dot product behind it. The projection matrices here are random, as in a model before training, so the pattern of weights carries no meaning yet.</figcaption>
+    <figcaption><strong>Self-attention, line by line.</strong> The listing holds the six lines of the mechanism. The green line has run, and the amber line runs next. The grids show the numbers that each line makes for the sentence “the river bank flooded”. The word that asks, “bank”, has a blue frame in every grid. Press Next to run one line at a time and to read the arithmetic of one cell. Twice the simulator stops and asks you a question. In the last step, choose the word that asks. The three small matrices were picked by hand. They stand for the small random numbers of a new model, so the pattern of shares has no meaning yet.</figcaption>
   </figure>
 
-  <p>Two details in the figure are worth saying out loud. First, the scores matrix is not symmetric: the score from “bank” to “river” uses bank’s query and river’s key, and the score from “river” to “bank” uses the other pair. Attention is directed. Second, the keys and queries live in their own small space (three numbers each here), which need not be the size of the embeddings. Its size is called \(d_k\).</p>
+  <p>Two things in the simulator deserve a second look:</p>
+  <ul class="points">
+    <li class="b"><strong>Attention is directed.</strong> The score from “bank” to “river” is 2.33. The score from “river” to “bank” is −0.62. Each direction uses another pair of vectors.</li>
+    <li><strong>Queries and keys have a size of their own.</strong> It is written \(d_k\), and here \(d_k = 2\). It need not be the size of the word vectors.</li>
+  </ul>
+  <h3>The six lines as a program</h3>
+  <p>Here are the six lines of the simulator as one NumPy function, with the data. <code>K.shape[1]</code> is the number of columns of <code>K</code>, which is \(d_k\). You will run these lines in the lesson notebook.</p>
+<pre><code class="language-python">X = np.array([[0.10,  0.05],     # the
+              [2.20,  0.30],     # river
+              [1.10,  1.10],     # bank
+              [1.50, -0.50]])    # flooded
+Wq = np.array([[1.0,  1.0], [1.0,  0.0]])    # makes the queries
+Wk = np.array([[1.0, -0.5], [0.0, -1.0]])    # makes the keys
+Wv = np.array([[1.0,  0.5], [0.0,  1.0]])    # makes the values
+
+def self_attention(X, Wq, Wk, Wv):
+    Q = X @ Wq                           # what each word looks for
+    K = X @ Wk                           # what each word offers
+    V = X @ Wv                           # what each word hands over
+    S = Q @ K.T / np.sqrt(K.shape[1])    # one score for every pair
+    A = softmax(S)                       # each row adds up to 1
+    Z = A @ V                            # the new vector of each word
+    return Z, A
+
+Z, A = self_attention(X, Wq, Wk, Wv)
+print(Z[2])                              # bank: about 1.74 and 0.90</code></pre>
+  <p class="keep"><b>Keep this</b> A query says what a word looks for, and a key says what it offers. A value is what the word hands over. Three learned matrices make all three from the same word vector.</p>
+  <div id="c3"></div>
 </section>
 
-<section id="scale">
-  <h2>Why divide by the square root of d</h2>
-  <p>One step in the figure looked like a fussy detail: dividing every score by \(\sqrt{d_k}\) before the softmax. It is there because of how dot products behave when vectors are long.</p>
-  <p>A dot product is a sum of \(d_k\) terms. If each term is a random number with a spread of about 1, the sum of \(d_k\) of them has a spread of about \(\sqrt{d_k}\) (variances add, so the variance is \(d_k\) and the standard deviation is its square root). With \(d_k = 4\) the scores are typically a couple of units apart. With \(d_k = 512\) they are typically more than twenty units apart.</p>
-  <p>Softmax exponentiates. A gap of 2 between two scores makes one weight about 7 times the other. A gap of 20 makes it about 500 million times the other. So with long vectors and no correction, softmax puts almost all the weight on a single word. The model has stopped averaging. Worse, a saturated softmax has gradients very close to zero, so the model cannot learn its way out. Dividing by \(\sqrt{d_k}\) brings the spread of the scores back to about 1, whatever the dimension.</p>
+<section id="scale" class="step" data-min="24">
+  <h2>Why divide by √d</h2>
+  <p class="why"><b>Why now</b> Line 4 of the listing divided every score by \(\sqrt 2\) and gave no reason. The reason shows only when the vectors are long.</p>
+  <p>Real models use much longer queries and keys. The Transformer of 2017 used 64 numbers, not 2. A score is then a sum of many products. Watch what a long sum does.</p>
+
+  <figure class="viz" id="v-walk">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A score is a sum of d products.</strong> One random query is multiplied with eight random keys, number by number. Across is how many products have been added, and up is the sum so far. Each line is the growing score of one key. The dashed curves mark the typical distance from zero. Press Next to add 4 products, then 64, then 256. Once the simulator stops and asks you a question. In the last step, move d and read the typical distance.</figcaption>
+  </figure>
+
+  <ul class="points">
+    <li class="b">A score is a sum of \(d_k\) products: one for each number of the query and the key.</li>
+    <li>In a new model each product is a random number with a spread of about 1.</li>
+    <li class="b">The sum of \(d_k\) such numbers has a spread of about \(\sqrt{d_k}\). The variances add up to \(d_k\), and the standard deviation is the square root of that.</li>
+    <li>With \(d_k = 4\) the scores are typically a couple of units apart. With \(d_k = 512\) they are typically more than twenty units apart.</li>
+  </ul>
+  <h3>What softmax does with a large gap</h3>
+  <p>Softmax raises \(e\) to each score. So a <strong>gap</strong> between two scores becomes a <strong>ratio</strong> between their weights:</p>
+  <table>
+    <thead><tr><th>Gap between two scores</th><th class="num">1</th><th class="num">2</th><th class="num">4</th><th class="num">8</th><th class="num">20</th></tr></thead>
+    <tbody><tr><td>The larger <span class="k k-w">weight</span> is this many times the smaller</td><td class="num">2.7</td><td class="num">7.4</td><td class="num">55</td><td class="num">about 3,000</td><td class="num">about 500 million</td></tr></tbody>
+  </table>
+  <p>Each extra 2 in the gap multiplies the ratio by 7.4. Now put the two facts together, <mark>before you run the code</mark>.</p>
+  <div id="t4"></div>
 
   <figure class="viz" id="v-scale">
     <div class="viz-stage"></div>
-    <figcaption><strong>Long vectors saturate the softmax.</strong> One random query is scored against eight random keys. On the left are the eight scores, with the bell curve they are drawn from. On the right are the attention weights after softmax. Raise the dimension with scaling off and the weights collapse onto one key. Turn scaling on and they stay spread out at every dimension.</figcaption>
+    <figcaption><strong>Three lines, with and without the division.</strong> The listing runs three lines four times, with 4, 16, 64 and 256 numbers in each vector. The amber line runs next. Press “Next line” and read what that line computed. The dots are the eight scores, and the bars are the eight weights. A small table collects the largest weight of each round. The row “Run” has a second run with one mistake, marked in rose: line 2 has lost its division. That run ends with the fix. “Show it on the pull board” draws the weights of the last round as bands to eight pegs. The pegs stand in a circle, placed by hand.</figcaption>
   </figure>
 
-  <p>This is the focus slider from the first figure. Multiplying scores by a large number sharpens attention to a single word, and multiplying by a small number flattens it. The factor \(1/\sqrt{d_k}\) is the choice that leaves a freshly initialized model in the useful middle, so that training starts from a place where gradients flow.</p>
+  <p>Without the division, long vectors put almost all the weight on one word. Two things then go wrong:</p>
+  <ul class="points">
+    <li class="e">The model has stopped averaging. The new vector is a copy of one value.</li>
+    <li class="e">A softmax in this state is called <span class="term">saturated</span>. Its gradients are very close to zero, so training cannot repair it. The lesson notebook measures this.</li>
+  </ul>
+  <p>The repair is one division. Divide every score by \(\sqrt{d_k}\), and its spread is back at about 1, for every size:</p>
+  <div class="math-block">\[ \kb{s_{ij}} = \frac{\kx{q_i} \cdot \kt{k_j}}{\sqrt{d_k}} \]</div>
+  <p>You met this effect before. It is the Focus knob of section 2. A large factor sharpens attention to one word, and a small factor flattens it.</p>
+  <p>The factor \(1/\sqrt{d_k}\) sets the focus so that a new model starts in the useful middle. There the gradients are large enough to learn from.</p>
+  <p class="keep"><b>Keep this</b> The dot product of two vectors with d numbers is typically about √d in size. Dividing the scores by √d keeps them near 1, so softmax keeps sharing.</p>
+  <div id="c4"></div>
 </section>
 
-<section id="formula">
-  <h2>The whole mechanism in one line</h2>
-  <p>Put the pieces together and you have the formula from the 2017 paper:</p>
-  <div class="math-block">\[ \operatorname{Attention}(Q, K, V) \;=\; \operatorname{softmax}\!\left(\frac{Q K^{\top}}{\sqrt{d_k}}\right) V \]</div>
-  <p>Read it from the inside out. \(QK^{\top}\) is every query dotted with every key: the scores. Divide by \(\sqrt{d_k}\) to keep them in a sensible range. Softmax, applied to each row, turns scores into weights. Multiplying by \(V\) takes the weighted average of the values. Keep track of the shapes and the formula can no longer surprise you:</p>
-  <table>
+<section id="formula" class="step" data-min="12">
+  <h2>The whole formula</h2>
+  <p class="why"><b>Why now</b> You have run every line. Now the six lines fold into one formula, the one of the 2017 paper.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 112" role="img" aria-label="Four boxes in a row, joined by arrows: Q times K transposed, divided by the square root of d k, softmax on each row, times V.">
+      <g class="soft"><rect x="8" y="34" width="94" height="58" rx="12" class="card"/><rect x="118" y="34" width="94" height="58" rx="12" class="card"/><rect x="228" y="34" width="94" height="58" rx="12" class="card"/><rect x="338" y="34" width="94" height="58" rx="12" class="card"/></g>
+      <path d="M104 63h12M110 57l7 6-7 6M214 63h12M220 57l7 6-7 6M324 63h12M330 57l7 6-7 6" class="axis"/>
+      <text x="55" y="23" text-anchor="middle" font-size="16" class="dim">score</text>
+      <text x="165" y="23" text-anchor="middle" font-size="16" class="dim">keep near 1</text>
+      <text x="275" y="23" text-anchor="middle" font-size="16" class="dim">share out</text>
+      <text x="385" y="23" text-anchor="middle" font-size="16" class="dim">mix</text>
+      <text x="55" y="69" text-anchor="middle" font-size="18" font-weight="700" class="fb">Q Kᵀ</text>
+      <text x="165" y="69" text-anchor="middle" font-size="18" font-weight="700" class="fb">÷ √d</text>
+      <text x="275" y="59" text-anchor="middle" font-size="16" font-weight="700" class="fw">softmax,</text><text x="275" y="79" text-anchor="middle" font-size="16" font-weight="700" class="fw">each row</text>
+      <text x="385" y="69" text-anchor="middle" font-size="18" font-weight="700" class="fo">× V</text>
+    </svg>
+    <figcaption><strong>The six lines, folded.</strong> The three views are already made: Q, K and V. The four boxes are what the formula does with them.</figcaption>
+  </figure>
+  <div class="math-block">\[ \operatorname{Attention}(\kx{Q}, \kt{K}, \ko{V}) \;=\; \operatorname{softmax}\!\left(\frac{\kx{Q}\,\kt{K}^{\top}}{\sqrt{d_k}}\right) \ko{V} \]</div>
+  <p>Read it from the inside out:</p>
+  <ol class="walk">
+    <li>\(\kx{Q}\kt{K}^{\top}\) is every query dotted with every key. These are the scores. The small \(\top\) turns the rows of \(K\) into columns.</li>
+    <li>Divide by \(\sqrt{d_k}\), so that the scores stay near 1.</li>
+    <li>Softmax, on each row, turns scores into weights.</li>
+    <li>Multiply by \(\ko{V}\). Each row of weights mixes the values.</li>
+  </ol>
+  <p>Keep track of the shapes, and the formula cannot surprise you. Here \(n\) is the number of tokens and \(d\) is the size of a word vector. The size of a value is \(d_v\).</p>
+  <table class="fit">
     <thead><tr><th>Quantity</th><th>How it is made</th><th>Shape</th><th>Meaning of row \(i\)</th></tr></thead>
     <tbody>
-      <tr><td>\(X\)</td><td>embeddings</td><td>\(n \times d\)</td><td>the vector for token \(i\)</td></tr>
-      <tr><td>\(Q\)</td><td>\(X W_Q\)</td><td>\(n \times d_k\)</td><td>what token \(i\) is looking for</td></tr>
-      <tr><td>\(K\)</td><td>\(X W_K\)</td><td>\(n \times d_k\)</td><td>what token \(i\) can be found by</td></tr>
-      <tr><td>\(V\)</td><td>\(X W_V\)</td><td>\(n \times d_v\)</td><td>what token \(i\) passes on</td></tr>
-      <tr><td>\(QK^{\top}/\sqrt{d_k}\)</td><td>scores</td><td>\(n \times n\)</td><td>relevance of every token to token \(i\)</td></tr>
-      <tr><td>\(A\)</td><td>softmax of each row</td><td>\(n \times n\)</td><td>how token \(i\) spreads its attention; sums to 1</td></tr>
-      <tr><td>\(Z = AV\)</td><td>output</td><td>\(n \times d_v\)</td><td>the contextual vector for token \(i\)</td></tr>
+      <tr><td>\(X\)</td><td>embeddings</td><td>\(n \times d\)</td><td>the vector of token \(i\)</td></tr>
+      <tr><td><span class="k k-x">\(Q\)</span></td><td>\(X W_Q\)</td><td>\(n \times d_k\)</td><td>what token \(i\) looks for</td></tr>
+      <tr><td><span class="k k-t">\(K\)</span></td><td>\(X W_K\)</td><td>\(n \times d_k\)</td><td>what token \(i\) can be found by</td></tr>
+      <tr><td><span class="k k-o">\(V\)</span></td><td>\(X W_V\)</td><td>\(n \times d_v\)</td><td>what token \(i\) hands over</td></tr>
+      <tr><td><span class="k k-b">\(QK^{\top}/\sqrt{d_k}\)</span></td><td>scores</td><td>\(n \times n\)</td><td>how much every token matters to token \(i\)</td></tr>
+      <tr><td><span class="k k-w">\(A\)</span></td><td>softmax of each row</td><td>\(n \times n\)</td><td>how token \(i\) spreads its attention; adds up to 1</td></tr>
+      <tr><td><span class="k k-o">\(Z = AV\)</span></td><td>output</td><td>\(n \times d_v\)</td><td>the contextual vector of token \(i\)</td></tr>
     </tbody>
   </table>
-  <p>And here it is as a PyTorch module. A linear layer without a bias is exactly a multiplication by a learned matrix, so three linear layers give us \(W_Q\), \(W_K\) and \(W_V\).</p>
+  <h3>The same as a PyTorch module</h3>
+  <p>A linear layer without a bias is exactly one multiplication by a learned matrix. So three linear layers give \(W_Q\), \(W_K\) and \(W_V\).</p>
+  <p><mark>Read the table first.</mark> It follows a batch of 2 sentences through the module. Each sentence has 6 tokens, each token has 8 numbers, and \(d_k = 4\).</p>
+  <table class="fit">
+    <thead><tr><th>Code</th><th>What it does</th><th>Shape of the result</th></tr></thead>
+    <tbody>
+      <tr><td><code>nn.Linear(d_in, d_k, bias=False)</code>, three times</td><td>Three learned matrices: \(W_Q\), \(W_K\) and \(W_V\).</td><td>8 × 4 each</td></tr>
+      <tr><td><code>q, k, v = self.W_q(x), …</code></td><td>The three views of every token.</td><td>(2, 6, 4) each</td></tr>
+      <tr><td><code>k.transpose(-2, -1)</code></td><td>Swaps the last two axes of <code>k</code>. Every sentence of the batch gets its own \(K^{\top}\).</td><td>(2, 4, 6)</td></tr>
+      <tr><td><code>q @ … / math.sqrt(k.shape[-1])</code></td><td>Every query with every key, divided by \(\sqrt{d_k}\). <code>k.shape[-1]</code> is \(d_k\).</td><td>(2, 6, 6)</td></tr>
+      <tr><td><code>torch.softmax(scores, dim=-1)</code></td><td>Softmax along the last axis. Each row adds up to 1.</td><td>(2, 6, 6)</td></tr>
+      <tr><td><code>return weights @ v, weights</code></td><td>The mix, and the weights to look at.</td><td>(2, 6, 4) and (2, 6, 6)</td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">import math, torch, torch.nn as nn
 
 class SelfAttention(nn.Module):
@@ -147,34 +420,72 @@ class SelfAttention(nn.Module):
 
     def forward(self, x):                      # x: (batch, n, d_in)
         q, k, v = self.W_q(x), self.W_k(x), self.W_v(x)
-        scores = q @ k.transpose(-2, -1) / math.sqrt(k.shape[-1])   # (batch, n, n)
-        weights = torch.softmax(scores, dim=-1)                     # rows sum to 1
+        scores = q @ k.transpose(-2, -1) / math.sqrt(k.shape[-1])
+        weights = torch.softmax(scores, dim=-1)    # rows sum to 1
         return weights @ v, weights            # (batch, n, d_k), (batch, n, n)</code></pre>
-  <p>The lesson notebook builds this up cell by cell, checks it against PyTorch’s own implementation, and then trains it on a small task so that you can watch a meaningful attention pattern appear out of random weights.</p>
+  <p>The lesson notebook builds this module cell by cell and checks it against PyTorch’s own function. Then it trains the module on a small task. You can watch a pattern with meaning appear out of random weights.</p>
+  <p class="keep"><b>Keep this</b> Scaled dot-product attention has four moves. Score every query against every key, and divide by √d_k. Apply softmax to each row, and mix the values with the result.</p>
+  <div id="c5"></div>
 </section>
 
-<section id="properties">
-  <h2>What self-attention gives, and what it costs</h2>
+<section id="properties" class="step" data-min="14">
+  <h2>Gains and costs</h2>
+  <p class="why"><b>Why now</b> You will use this tool for the rest of the year. Know what it gives and what it costs before you build on it.</p>
   <h3>Every token reaches every other token in one step</h3>
-  <p>In a recurrent network, information from the first word has to survive being passed through every step in between to reach the last word. In self-attention the first and last words are connected directly, by one multiplication. Long-range relationships are as easy to represent as short ones.</p>
+  <div class="scenes">
+    <figure class="scene">
+      <svg viewBox="0 0 220 150" role="img" aria-label="Five boxes in a row. Arrows lead from each box to the next one: four steps from the first to the last.">
+        <g class="soft"><rect x="10" y="62" width="30" height="30" rx="7" class="card"/><rect x="52" y="62" width="30" height="30" rx="7" class="card"/><rect x="94" y="62" width="30" height="30" rx="7" class="card"/><rect x="136" y="62" width="30" height="30" rx="7" class="card"/><rect x="178" y="62" width="30" height="30" rx="7" class="card"/></g>
+        <path d="M41 77h9M46 73l5 4-5 4M83 77h9M88 73l5 4-5 4M125 77h9M130 73l5 4-5 4M167 77h9M172 73l5 4-5 4" class="axis"/>
+        <text x="25" y="118" text-anchor="middle" font-size="14" class="dim">first</text><text x="193" y="118" text-anchor="middle" font-size="14" class="dim">last</text>
+        <rect x="66" y="16" width="88" height="28" rx="14" class="chip"/><text x="110" y="35" text-anchor="middle" font-size="14" class="chip-t">4 steps</text>
+      </svg>
+      <figcaption><strong>A recurrent network:</strong> news from the first word passes through every word in between.</figcaption>
+    </figure>
+    <figure class="scene">
+      <svg viewBox="0 0 220 150" role="img" aria-label="Five boxes in a row. One curved link joins the first box and the last box directly: one step.">
+        <g class="soft"><rect x="10" y="82" width="30" height="30" rx="7" class="card"/><rect x="52" y="82" width="30" height="30" rx="7" class="card"/><rect x="94" y="82" width="30" height="30" rx="7" class="card"/><rect x="136" y="82" width="30" height="30" rx="7" class="card"/><rect x="178" y="82" width="30" height="30" rx="7" class="card"/></g>
+        <path d="M25 80C40 30 178 30 193 80" class="so" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+        <path d="M25 80C36 56 56 56 67 80M25 80C44 46 90 46 109 80M25 80C50 36 126 36 151 80" class="guide"/>
+        <text x="25" y="134" text-anchor="middle" font-size="14" class="dim">first</text><text x="193" y="134" text-anchor="middle" font-size="14" class="dim">last</text>
+        <rect x="70" y="6" width="80" height="28" rx="14" class="chip"/><text x="110" y="25" text-anchor="middle" font-size="14" class="chip-t">1 step</text>
+      </svg>
+      <figcaption><strong>Self-attention:</strong> the first and the last word are linked directly.</figcaption>
+    </figure>
+  </div>
+  <p>In a recurrent network, news from the first word passes through every step in between to reach the last word. In self-attention the first and the last word are linked directly, by one multiplication. A link across a long distance is as easy as a short one.</p>
   <h3>It runs in parallel</h3>
-  <p>Nothing in the formula goes word by word. All rows of the output are computed by the same few matrix multiplications, which is exactly the work graphics processors are built for. This is the practical reason transformers could be trained on far more text than recurrent networks.</p>
+  <p>Nothing in the formula goes word by word. The same few matrix multiplications compute all rows of the output at once. Graphics processors are built for exactly this work.</p>
+  <p>This is the practical reason why Transformers could be trained on far more text than recurrent networks.</p>
   <h3>It does not know the order of the words</h3>
-  <p>Shuffle the rows of \(X\) and the rows of the output are shuffled in the same way, with the same values. Nothing in the formula uses position. To attention, “dog bites man” and “man bites dog” are the same bag of words. That is a serious gap, and week 19 is devoted to filling it.</p>
+  <p>What happens when we shuffle the words of the sentence? <mark>Decide first</mark>, in the simulator.</p>
+
+  <figure class="viz" id="v-order">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Shuffle the words.</strong> The four words of the last simulator stand in a row. Under each word is its new vector, computed by the six lines. Press Next. The simulator asks what a shuffle does to the new vector of “bank”. Then it shuffles the words and computes everything again. In the last step, shuffle as often as you like.</figcaption>
+  </figure>
+
+  <p>Shuffle the rows of \(X\), and the rows of the output are shuffled in the same way. Their values stay the same.</p>
+  <p>To attention, “dog bites man” and “man bites dog” are the same bag of words. That is a serious gap, and week 19 fills it.</p>
   <h3>The cost grows with the square of the length</h3>
-  <p>The scores matrix has one entry for every pair of tokens: \(n^2\) numbers. Double the length of the text and the work is multiplied by four. For a few thousand tokens this is fine. For a million it is the main engineering problem, and it comes back in weeks 34 and 35.</p>
-  <h3>On its own it only averages</h3>
-  <p>The output is a blend of value vectors, and a blend of things cannot compute much by itself. In a transformer each attention step is followed by a small ordinary network that processes each token’s blended vector. Attention moves information between tokens, and that network does the thinking about it. You assemble the two in week 20.</p>
+  <div id="t5"></div>
+  <p>The grid of scores has one cell for every pair of tokens: \(n^2\) numbers. For a few thousand tokens this is fine. For a million it is the main engineering problem, and it comes back in weeks 34 and 35.</p>
+  <h3>Alone, it only averages</h3>
+  <p>The output is a blend of value vectors. A blend cannot compute much by itself. So in a Transformer each attention step is followed by a small ordinary network.</p>
+  <p>That network works on the blended vector of each token. Attention moves information between tokens, and the network works on it. You put the two together in week 20.</p>
+  <p class="keep"><b>Keep this</b> Self-attention links every pair of tokens in one step and runs in parallel. It cannot see word order, and its cost grows with the square of the length.</p>
+  <div id="c6"></div>
 </section>
 
 <section id="confusions">
   <h2>Common confusions</h2>
-  <ul>
-    <li><strong>“Queries, keys and values are three different inputs.”</strong> In self-attention all three are made from the same matrix \(X\). They differ only in which learned matrix is applied. (In cross-attention, week 18, the queries come from one sequence and the keys and values from another.)</li>
-    <li><strong>“Softmax is applied to the whole matrix.”</strong> It is applied to each row separately. Row \(i\) is a distribution over the tokens that token \(i\) may attend to. Columns do not sum to 1.</li>
-    <li><strong>“Score and weight are the same thing.”</strong> Scores are the raw dot products and can be any real number. Weights are what softmax turns them into: positive, and summing to 1 along each row.</li>
-    <li><strong>“A high attention weight explains the model’s answer.”</strong> It shows where information was moved from, at one layer, in one of many parallel copies of this mechanism. It is a useful clue and nothing like a full explanation. The research path spends two weeks on what does count as evidence.</li>
-    <li><strong>“\(\sqrt{d_k}\) uses the embedding size.”</strong> It uses the size of the key and query vectors. When there are several attention heads (next week) that is smaller than the embedding size.</li>
+  <ul class="points">
+    <li><strong>“Queries, keys and values are three different inputs.”</strong> In self-attention all three are made from the same matrix \(X\). In the simulator, bank’s one row is (1.10, 1.10). It gives the query (2.20, 1.10), the key (1.10, −1.65) and the value (1.10, 1.65). Only the matrix differs. In cross-attention, next week, the queries come from one sequence and the keys and values from another.</li>
+    <li><strong>“Softmax is applied to the whole matrix.”</strong> It is applied to each row alone. In the simulator every row adds up to 1.00. The columns add up to 0.55, 1.31, 0.42 and 1.72, and the whole grid adds up to 4.</li>
+    <li><strong>“Score and weight are the same thing.”</strong> A score is a raw dot product and can be any number. A weight is what softmax makes of it. From “bank” to “river” the score is 2.33 and the weight is 0.48. From “river” to “bank” the score is −0.62 and the weight is 0.03.</li>
+    <li><strong>“A high attention weight explains the model’s answer.”</strong> It shows where information was moved from, at one layer, in one of many copies of this mechanism. It is a useful clue and far from a full explanation. The research path spends two weeks on what counts as evidence.</li>
+    <li><strong>“\(\sqrt{d_k}\) uses the size of the word vectors.”</strong> It uses the size of the queries and keys. With several attention heads, next week, that size is smaller than the size of the word vectors.</li>
+    <li><strong>“Attention weights are learned.”</strong> The learned numbers are in \(W_Q\), \(W_K\) and \(W_V\). The attention weights are computed from them, fresh for every sentence. In the first simulator, “bank” gave 0.50 to “river” in one sentence. In another sentence it gave 0.53 to “loan”.</li>
   </ul>
 </section>
 
@@ -183,23 +494,36 @@ class SelfAttention(nn.Module):
   <div class="lenses">
     <div class="callout research">
       <span class="callout-title">Research lens</span>
-      <p>The attention pattern depends only on \(W_Q\) and \(W_K\), and only through their product \(W_Q W_K^{\top}\). What gets moved depends only on \(W_V\). Interpretability researchers treat these as two separate circuits, one deciding <em>where to look</em> and one deciding <em>what to copy</em>. Keep that split in mind: it is the starting point of research weeks 42 and 43.</p>
+      <p>The pattern of attention depends only on \(W_Q\) and \(W_K\), and only through their product \(W_Q W_K^{\top}\). What is moved depends only on \(W_V\).</p>
+      <p>Interpretability researchers treat these as two separate circuits. One decides <em>where to look</em>, and the other decides <em>what to copy</em>. Keep that split in mind: it is the starting point of research weeks 42 and 43.</p>
     </div>
     <div class="callout industry">
       <span class="callout-title">Industry lens</span>
-      <p>The \(n \times n\) scores matrix is why prices and latency climb with prompt length and why context windows are limited. When you later choose between sending a whole document to a model and retrieving the three paragraphs that matter (week 38), you are managing this matrix.</p>
+      <p>The grid of \(n \times n\) scores is why price and waiting time climb with the length of the prompt. It is also why context windows have a limit.</p>
+      <p>Later you choose between sending a whole document to a model and fetching the three paragraphs that matter (week 38). In that choice you are managing this grid.</p>
     </div>
   </div>
 </section>
 
 <section id="recap" class="recap">
-  <h2>Recap</h2>
+  <h2>Recap: the page to keep</h2>
+  <table class="fit">
+    <thead><tr><th></th><th>Simple version (section 2)</th><th>With queries, keys and values</th></tr></thead>
+    <tbody>
+      <tr><td><span class="k k-b">Score</span></td><td>\(s_{ij} = x_i \cdot x_j\)</td><td>\(s_{ij} = q_i \cdot k_j \,/\, \sqrt{d_k}\)</td></tr>
+      <tr><td><span class="k k-w">Share out</span></td><td>softmax on each row of scores</td><td>the same</td></tr>
+      <tr><td><span class="k k-o">Mix</span></td><td>\(z_i = \sum_j a_{ij}\,x_j\)</td><td>\(z_i = \sum_j a_{ij}\,v_j\)</td></tr>
+      <tr><td>What training changes</td><td>nothing</td><td>\(W_Q\), \(W_K\) and \(W_V\)</td></tr>
+      <tr><td>The grid of scores</td><td>symmetric</td><td>directed</td></tr>
+      <tr><td>All words at once</td><td colspan="2">simple: <code>softmax(X @ X.T) @ X</code><br>with queries, keys and values: \(\operatorname{softmax}\bigl(QK^{\top}/\sqrt{d_k}\bigr)\,V\)</td></tr>
+    </tbody>
+  </table>
   <ul>
-    <li>A static embedding gives a word one vector for every sentence. Self-attention produces a contextual embedding that depends on the other words.</li>
-    <li>Attention is three steps: score every pair with a dot product, turn each row of scores into weights with softmax, take the weighted average.</li>
-    <li>Queries, keys and values are three learned views of the same token: what it seeks, what it offers, and what it passes on.</li>
-    <li>Dividing by \(\sqrt{d_k}\) keeps the scores at a spread of about 1, so softmax does not saturate and gradients can flow.</li>
-    <li>Self-attention connects all tokens directly and runs in parallel, but ignores word order and costs \(n^2\).</li>
+    <li>A static embedding gives a word one vector for every sentence. Self-attention makes a contextual embedding that depends on the other words.</li>
+    <li>Attention is three moves. Score every pair with a dot product, and turn each row of scores into weights with softmax. Then take the weighted average.</li>
+    <li>Queries, keys and values are three learned views of the same token. They say what it looks for, what it offers and what it hands over.</li>
+    <li>Dividing by \(\sqrt{d_k}\) keeps the spread of the scores at about 1. Softmax then does not saturate, and the gradients stay large enough to learn from.</li>
+    <li>Self-attention links all tokens directly and runs in parallel. It ignores word order, and its cost grows with \(n^2\).</li>
   </ul>
 </section>
 
@@ -214,176 +538,1122 @@ class SelfAttention(nn.Module):
 <script src="../assets/js/curriculum.js"></script>
 <script src="../assets/js/viz.js"></script>
 <script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
+<script src="../assets/js/recaps/w03.js"></script>
+<script src="../assets/js/recaps/w05.js"></script>
+<script src="../assets/js/recaps/w06.js"></script>
+<script src="../assets/js/recaps/w14.js"></script>
+<script src="../assets/js/recaps/w16.js"></script>
 <script>
 (function () {
   'use strict';
   var C = VZ.colors;
+  var SELF = /[?&]selftest/.test(location.search);
 
-  /* ---------------------------------------------------------------- figure 1: context moves a word */
-  (function () {
-    var W = { the: [0.1, 0.05], we: [-0.3, 0.12], sat: [0.3, -0.3], on: [0.05, 0.42], by: [0.38, 0.02], my: [-0.32, 0.38],
-      river: [2.2, 0.3], water: [1.55, -0.3], shore: [2.35, 1.0], money: [0.25, 2.1], loan: [0.45, 2.3], approved: [0.1, 1.25], cash: [0.75, 1.9], bank: [1.1, 1.1] };
-    var SENT = { river: ['we', 'sat', 'on', 'the', 'river', 'bank'], loan: ['the', 'bank', 'approved', 'my', 'loan'], both: ['the', 'bank', 'by', 'the', 'river', 'approved', 'my', 'loan'] };
-    var pos = null;
-    VZ.stage('#v-context', {
-      height: function (w) { return w < 620 ? 560 : 430; },
-      state: { sent: 'river', focus: 1 },
-      controls: [
-        { type: 'select', key: 'sent', label: 'Sentence', options: [['river', 'we sat on the river bank'], ['loan', 'the bank approved my loan'], ['both', 'the bank by the river approved my loan']] },
-        { type: 'slider', key: 'focus', label: 'Focus', min: 0, max: 3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); } }
-      ],
-      draw: function (ctx, s, st) {
-        var narrow = s.w < 620, toks = SENT[st.sent];
-        var box = narrow ? { x: 6, y: 8, w: s.w - 12, h: 320 } : { x: 6, y: 8, w: s.w * 0.6, h: s.h - 16 };
-        var bars = narrow ? { x: 14, y: 362, w: s.w - 28, h: s.h - 374 } : { x: s.w * 0.6 + 24, y: 58, w: s.w * 0.4 - 40, h: Math.min(s.h - 80, toks.length * 38) };
-        var P = VZ.plot(ctx, box, { xmin: -0.7, xmax: 2.7, ymin: -0.7, ymax: 2.7, xlabel: 'direction shared by river words', ylabel: 'direction shared by money words' });
-        var scores = toks.map(function (t) { return st.focus * VZ.dot(W.bank, W[t]); }), a = VZ.softmax(scores);
-        var target = [0, 0]; toks.forEach(function (t, j) { target[0] += a[j] * W[t][0]; target[1] += a[j] * W[t][1]; });
-        if (!pos) pos = target.slice();
-        pos[0] = VZ.follow(pos[0], target[0], s); pos[1] = VZ.follow(pos[1], target[1], s);
-        Object.keys(W).forEach(function (k) {
-          var inS = toks.indexOf(k) >= 0, p = W[k];
-          if (k === 'bank') return;
-          VZ.circle(ctx, P.X(p[0]), P.Y(p[1]), inS ? 4.5 : 3, { fill: inS ? C.amber : C.faint });
-          VZ.text(ctx, k, P.X(p[0]) + 8, P.Y(p[1]) - 9, { size: 12.5, color: inS ? C.ink : C.faint, weight: inS ? 600 : 500 });
-        });
-        toks.forEach(function (t, j) {
-          if (t === 'bank') return;
-          VZ.line(ctx, P.X(W[t][0]), P.Y(W[t][1]), P.X(pos[0]), P.Y(pos[1]), { color: C.amber, width: 0.5 + a[j] * 9, alpha: 0.25 + a[j] * 0.75 });
-        });
-        var bx = P.X(W.bank[0]), by = P.Y(W.bank[1]);
-        VZ.arrow(ctx, bx, by, P.X(pos[0]), P.Y(pos[1]), { color: C.green, width: 2.5 });
-        VZ.circle(ctx, bx, by, 7, { stroke: C.blue, width: 2.5 });
-        VZ.circle(ctx, P.X(pos[0]), P.Y(pos[1]), 6.5, { fill: C.green });
-        /* a fixed key in the empty corner of the plot, so that labels never cover the words */
-        var kx = P.x + P.w - 10, ky = P.y + P.h - 34;
-        VZ.rrect(ctx, kx - 176, ky - 13, 180, 44, 7, { fill: C.bg, stroke: C.grid, width: 1 });
-        VZ.circle(ctx, kx - 162, ky, 5, { stroke: C.blue, width: 2.5 }); VZ.text(ctx, 'bank, static', kx - 150, ky + 0.5, { size: 12, color: C.blue, weight: 600 });
-        VZ.circle(ctx, kx - 162, ky + 19, 5, { fill: C.green }); VZ.text(ctx, 'bank, in this sentence', kx - 150, ky + 19.5, { size: 12, color: C.green, weight: 600 });
-        VZ.text(ctx, 'Weight on each word', bars.x, bars.y - 22, { size: 13, color: C.ink, weight: 600 });
-        VZ.bars(ctx, a, bars, { labels: toks, max: 1, labelW: 78, color: function (j) { return toks[j] === 'bank' ? C.blue : C.amber; } });
-      }
+  /* ---- The colour key of this lesson (weeks 17 to 21 keep it) ----
+     query and the word that asks: blue.  key: teal.  value and the new vector: green.
+     score: violet.  attention weight (share): amber.  a mistake: rose.  a word vector with no job yet: ink.
+     Rose never means "negative": a negative number carries a real minus sign in its own colour. */
+  var QC = C.blue, KC = C.teal, VC = C.green, SC = C.violet, AC = C.amber, BAD = C.rose;
+
+  /* numbers with a real minus sign */
+  function nd(v, d) { var t = VZ.fmt(Math.abs(v), d); return (v < 0 && +t !== 0 ? '−' : '') + t; }
+  function n1(v) { return nd(v, 1); } function n2(v) { return nd(v, 2); } function n3(v) { return nd(v, 3); }
+  function br(v, d) { var t = nd(v, d == null ? 2 : d); return t.charAt(0) === '−' ? '(' + t + ')' : t; }   /* a factor: a negative one stands in brackets */
+  function plus(v, first) { return first ? nd(v, 2) : (v < 0 ? ' − ' : ' + ') + nd(Math.abs(v), 2); }   /* one term of a written sum */
+  function pt(p) { return '(' + n2(p[0]) + ', ' + n2(p[1]) + ')'; }
+  function mixp(a, b, p) { return [VZ.lerp(a[0], b[0], p), VZ.lerp(a[1], b[1], p)]; }
+  function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
+  function T(A) { return VZ.transpose(A); }
+
+  /* A clock for a movement that a button starts (not a step): seconds since `at`.
+     With reduced motion it is over at once. In the page test every paint gets another moment, the end included. */
+  var PHASE = [99, 0.15, 0.7, 1.6, 99, 3.2], phaseN = 0;
+  function clock(s, at) { if (s.reduced) return 99; if (SELF) return PHASE[phaseN++ % PHASE.length]; return (performance.now() - at) / 1000; }
+
+  /* A line of arithmetic made of coloured pieces: [[text, colour, weight], ...]. It breaks before a piece
+     that does not fit. Returns the y of its last line. */
+  function flow(ctx, parts, x, y, maxW, size, alpha) {
+    var cx = x, cy = y, sz = size || 12.5, lh = Math.round(sz * 1.5);
+    function put(str, o) {
+      var w = VZ.measure(ctx, str, o);
+      if (cx > x + 1 && cx + w > x + maxW) { cx = x; cy += lh; str = str.replace(/^\s+/, ''); w = VZ.measure(ctx, str, o); }
+      if (w > maxW && /\S\s+\S/.test(str)) { (str.match(/\s*\S+/g) || []).forEach(function (word) { put(word, o); }); return; }   /* a piece longer than a line breaks at its words */
+      VZ.text(ctx, str, cx, cy, o); cx += w;
+    }
+    parts.forEach(function (p) { if (p[0] !== '' && p[0] != null) put(p[0], { size: sz, mono: true, color: p[1] || C.ink, weight: p[2] || 500, alpha: alpha }); });
+    return cy;
+  }
+  /* a number in a narration, in the colour of its role: score, share, query, key. The narration's own green (em) stays
+     for values and new vectors, and its rose (u) for a mistake. */
+  function eS(t) { return '<em class="m-b">' + t + '</em>'; }
+  function eA(t) { return '<em class="m-w">' + t + '</em>'; }
+  function eQ(t) { return '<em class="m-x">' + t + '</em>'; }
+  function eK(t) { return '<em class="m-t">' + t + '</em>'; }
+  function cap(w) { return w.charAt(0).toUpperCase() + w.slice(1); }
+  function frame(ctx, r, color, width, alpha) { if (r) VZ.rrect(ctx, r.x, r.y, r.w, r.h, 5, { stroke: color, width: width || 2, alpha: alpha }); }
+
+  /* A grid of numbers in one role colour. A cell is tinted by the size of its number; the number is always
+     written. o: color, max, fmt, rowLabels, colLabels, labelW, cw, ch, th (room kept for column labels),
+     title, hiRow, show(r, c) -> 0..1 (0: the cell is still empty), text(r, c) -> string to write instead. */
+  function grid(ctx, M, x, y, o) {
+    var rows = M.length, cols = M[0].length, cw = o.cw, ch = o.ch, lw = o.rowLabels ? (o.labelW || 54) : 0, th = o.th || 0;
+    var x0 = x + lw, y0 = y + th, mx = o.max || 1, f = o.fmt || n2, a0 = o.alpha == null ? 1 : o.alpha, col = o.color || C.ink;
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
+      var v = M[r][c], sh = o.show ? o.show(r, c) : 1, on = sh > 0;
+      var fill = on ? VZ.mix(C.panel, col, 0.08 + 0.42 * Math.min(1, Math.abs(v) / mx)) : C.panel;
+      VZ.rrect(ctx, x0 + c * cw + 1, y0 + r * ch + 1, cw - 2, ch - 2, 4, { fill: fill, alpha: a0 * (on ? VZ.lerp(0.4, 1, sh) : 0.55) });
+      var str = o.text ? o.text(r, c) : null; if (str == null) str = on ? f(v) : '';
+      if (str) VZ.text(ctx, str, x0 + c * cw + cw / 2, y0 + r * ch + ch / 2 + 0.5, { size: o.size || 12, mono: true, align: 'center', color: on ? VZ.on(fill) : C.dim, alpha: a0 * (on ? sh : 1) });
+    }
+    if (o.rowLabels) o.rowLabels.forEach(function (l, i) { VZ.text(ctx, l, x0 - 7, y0 + i * ch + ch / 2, { size: 12, color: o.hiRow === i ? C.ink : C.dim, align: 'right', mono: true, weight: o.hiRow === i ? 700 : 500, alpha: a0 }); });
+    if (o.colLabels) o.colLabels.forEach(function (l, i) { VZ.text(ctx, l, x0 + i * cw + cw / 2, y + th - 9, { size: 11.5, color: C.dim, align: 'center', mono: true, alpha: a0 }); });
+    if (o.title) VZ.text(ctx, o.title, x0, y - 9, { size: 12, weight: 700, color: col === C.ink ? C.dim : col, alpha: a0 });
+    return {
+      x: x0, y: y0, cw: cw, ch: ch, w: cols * cw, h: rows * ch,
+      rect: function (r, c) { return { x: x0 + c * cw, y: y0 + r * ch, w: cw, h: ch }; },
+      rowRect: function (r) { return { x: x0, y: y0 + r * ch, w: cols * cw, h: ch }; },
+      colRect: function (c) { return { x: x0 + c * cw, y: y0, w: cw, h: rows * ch }; },
+      cellAt: function (p) { var c = Math.floor((p.x - x0) / cw), r = Math.floor((p.y - y0) / ch); return r >= 0 && r < rows && c >= 0 && c < cols ? { r: r, c: c } : null; },
+      rowAt: function (p) { var r = Math.floor((p.y - y0) / ch); return r >= 0 && r < rows && p.x >= x - 4 && p.x <= x0 + cols * cw + 60 ? r : -1; }
+    };
+  }
+
+  /* ---- the words of this lesson: two numbers each, placed by hand (across: rivers, up: money) ---- */
+  var W = {
+    the: [0.1, 0.05], we: [-0.3, 0.12], sat: [0.3, -0.3], on: [0.05, 0.42], by: [0.38, 0.02], my: [-0.32, 0.38],
+    river: [2.2, 0.3], bank: [1.1, 1.1], loan: [0.45, 2.3], approved: [0.1, 1.25], flooded: [1.5, -0.5],
+    water: [1.55, -0.3], shore: [2.35, 1.0], money: [0.25, 2.1], cash: [0.75, 1.9]
+  };
+  var SENT = {
+    river: ['we', 'sat', 'on', 'the', 'river', 'bank'],
+    loan: ['the', 'bank', 'approved', 'my', 'loan'],
+    both: ['the', 'bank', 'by', 'the', 'river', 'approved', 'my', 'loan']
+  };
+  var FULL = { river: 'we sat on the river bank', loan: 'the bank approved my loan', both: 'the bank by the river approved my loan' };
+  var FAINT = ['water', 'shore', 'money', 'cash', 'loan', 'approved', 'river'];
+  /* where the name of a peg stands: dx, dy, align */
+  var LAB = {
+    we: [-9, 0, 'right'], my: [-9, 0, 'right'], on: [0, -13, 'center'], the: [-5, 14, 'center'], by: [9, 0, 'left'], sat: [9, 1, 'left'],
+    river: [0, -14, 'center'], bank: [12, -13, 'left'], loan: [10, 0, 'left'], approved: [0, -13, 'center'],
+    water: [9, 0, 'left'], shore: [-9, 0, 'right'], money: [-9, 0, 'right'], cash: [9, 0, 'left']
+  };
+  /* Simple attention for one asking word: score = focus × (dot product), softmax, weighted average.
+     The same three moves as the code of section 2. */
+  function attend(toks, focus, who) {
+    var me = W[who || 'bank'], raw = toks.map(function (t) { return VZ.dot(me, W[t]); });
+    var sc = raw.map(function (v) { return v * (focus == null ? 1 : focus); }), ex = sc.map(Math.exp), tot = VZ.sum(ex);
+    var a = ex.map(function (v) { return v / tot; }), z = [0, 0];
+    toks.forEach(function (t, j) { z[0] += a[j] * W[t][0]; z[1] += a[j] * W[t][1]; });
+    return { toks: toks, raw: raw, sc: sc, ex: ex, tot: tot, a: a, z: z };
+  }
+  /* The line "across: 0.496 × 2.20 river + 0.356 × 1.10 bank + 0.008 others = 1.49": the two strongest bands
+     are written out, the small ones are added into one number. axis: 0 across, 1 up. */
+  function mixLine(r, axis, upTo) {
+    var idx = r.toks.map(function (_, i) { return i; }).sort(function (a, b) { return r.a[b] - r.a[a]; }), top = idx.slice(0, 2), rest = 0;
+    idx.slice(2).forEach(function (i) { rest += r.a[i] * W[r.toks[i]][axis]; });
+    var parts = [[axis ? 'up:     ' : 'across: ', C.dim]];
+    top.forEach(function (i, n) {
+      if (upTo != null && n >= upTo) return;
+      parts.push([(n ? ' + ' : '') + n3(r.a[i]), AC, 700], [' × ' + br(W[r.toks[i]][axis]), C.ink], [' ' + r.toks[i], C.dim]);
     });
+    if (upTo == null || upTo >= 3) parts.push([' + ' + br(rest, 3), C.ink], [' others', C.dim]);
+    if (upTo == null || upTo >= 4) parts.push([' = ', C.dim], [n2(r.z[axis]), VC, 700]);
+    return parts;
+  }
+
+  /* ---- The pull board: the carrying picture of this lesson. Pegs are word vectors, the ring is the word that
+     asks, a band runs from the ring to every peg, and the ring rests at the weighted average.
+     o: pegs [{n, p, a, faint, color, lab, label}], bands [{to, w (null: slack), p (0..1 drawn), color}],
+        ring [x, y], ringP (0..1, the ring draws in), home [x, y], rest [x, y], restA, xr, yr, xl, yl, bare. */
+  var BX = [-0.7, 2.7], BY = [-0.7, 2.7];
+  function board(ctx, box, o) {
+    var xr = o.xr || BX, yr = o.yr || BY, P;
+    if (o.bare) {
+      VZ.rrect(ctx, box.x, box.y, box.w, box.h, 10, { fill: VZ.alpha(C.panel, 0.45) });
+      P = VZ.plot(ctx, { x: box.x + 8, y: box.y + 8, w: box.w - 16, h: box.h - 16 }, { xmin: xr[0], xmax: xr[1], ymin: yr[0], ymax: yr[1], bare: true });
+    } else P = VZ.plot(ctx, box, { xmin: xr[0], xmax: xr[1], ymin: yr[0], ymax: yr[1], xlabel: o.xl || 'about rivers →', ylabel: o.yl || 'about money →', xticks: o.ticks || [0, 1, 2], yticks: o.ticks || [0, 1, 2] });
+    var ring = o.ring, rx = ring ? P.X(ring[0]) : 0, ry = ring ? P.Y(ring[1]) : 0;
+    (o.bands || []).forEach(function (b) {
+      var p = b.p == null ? 1 : b.p; if (!ring || p <= 0) return;
+      var ex = VZ.lerp(rx, P.X(b.to[0]), p), ey = VZ.lerp(ry, P.Y(b.to[1]), p);
+      if (b.w == null) VZ.line(ctx, rx, ry, ex, ey, { color: b.color || C.faint, width: b.color ? 2 : 1.25, dash: [4, 4] });
+      else VZ.line(ctx, rx, ry, ex, ey, { color: b.color || AC, width: 1 + 10 * b.w, alpha: 0.32 + 0.68 * Math.min(1, b.w * 2.5) });
+    });
+    (o.pegs || []).forEach(function (g) {
+      var a = g.a == null ? 1 : g.a; if (a <= 0) return;
+      var px = P.X(g.p[0]), py = P.Y(g.p[1]), L = g.lab || LAB[g.n] || [9, 0, 'left'];
+      VZ.circle(ctx, px, py, g.faint ? 3 : 5, { fill: g.faint ? C.faint : (g.color || C.ink), stroke: g.faint ? null : C.bg, width: 1.5, alpha: a });
+      VZ.text(ctx, g.label || g.n, px + L[0], py + L[1], { size: g.faint ? 11.5 : 12.5, color: g.faint ? C.faint : (g.color || C.ink), weight: g.faint ? 500 : 600, align: L[2], alpha: a });
+    });
+    if (o.home && ring && dist(o.home, ring) > 0.02) VZ.circle(ctx, P.X(o.home[0]), P.Y(o.home[1]), 9, { stroke: QC, width: 1.5, alpha: 0.55 });
+    if (o.rest) VZ.circle(ctx, P.X(o.rest[0]), P.Y(o.rest[1]), 5.5, { fill: VC, stroke: C.bg, width: 1.5, alpha: o.restA == null ? 1 : o.restA });
+    if (ring) {
+      var rp = o.ringP == null ? 1 : o.ringP;
+      if (rp > 0) { VZ.circle(ctx, rx, ry, 9 * rp, { stroke: C.bg, width: 6 }); VZ.circle(ctx, rx, ry, 9 * rp, { stroke: o.ringColor || QC, width: 3 }); }
+    }
+    return P;
+  }
+  function pegsOf(toks, alpha) { return toks.map(function (t, i) { return { n: t, p: W[t], a: typeof alpha === 'function' ? alpha(t, i) : alpha }; }); }
+
+  /* ---- Queries, keys and values for "the river bank flooded" (used by the listing simulator and by the shuffle) ---- */
+  var TK = ['the', 'river', 'bank', 'flooded'];
+  var X4 = TK.map(function (t) { return W[t]; }), WQ = [[1, 1], [1, 0]], WK = [[1, -0.5], [0, -1]], WV = [[1, 0.5], [0, 1]], DK = 2;
+  /* the six lines of the listing, as one function */
+  function sixLines(X) {
+    var Q = VZ.matmul(X, WQ), K = VZ.matmul(X, WK), V = VZ.matmul(X, WV);
+    var S0 = VZ.matmul(Q, T(K)), S = S0.map(function (row) { return row.map(function (v) { return v / Math.sqrt(DK); }); });
+    var A = S.map(function (row) { return VZ.softmax(row); }), Z = VZ.matmul(A, V);
+    return { X: X, Q: Q, K: K, V: V, S0: S0, S: S, A: A, Z: Z };
+  }
+  var M4 = sixLines(X4);
+
+  /* ---- One random query and eight random keys with 256 numbers each (the draw of the old figure of this
+     lesson). A vector of size d is the first d numbers, so a longer vector keeps its first numbers. ---- */
+  var RW = (function () {
+    var r = VZ.rng(2495 * 7919 + 13), q = [], keys = [], walks = [], i, j;
+    for (i = 0; i < 256; i++) q.push(r.normal());
+    for (j = 0; j < 8; j++) { var k = [], w = [0], sum = 0; for (i = 0; i < 256; i++) { var v = r.normal(); k.push(v); sum += q[i] * v; w.push(sum); } keys.push(k); walks.push(w); }
+    return { q: q, keys: keys, walks: walks, scores: function (d) { return walks.map(function (w) { return w[d]; }); } };
   })();
 
-  /* ---------------------------------------------------------------- figure 2: Q, K, V step by step */
+  /* ================================================================ 1. the pull board */
   (function () {
-    var toks = ['the', 'river', 'bank', 'flooded'], r = VZ.rng(11), dk = 3;
-    function rand(rows, cols, k) { return VZ.range(rows).map(function () { return VZ.range(cols).map(function () { return Math.round(r.normal() * k * 10) / 10; }); }); }
-    var X = rand(4, 4, 0.9), WQ = rand(4, dk, 0.8), WK = rand(4, dk, 0.8), WV = rand(4, dk, 0.8);
-    var Q = VZ.matmul(X, WQ), K = VZ.matmul(X, WK), V = VZ.matmul(X, WV), S = VZ.matmul(Q, VZ.transpose(K));
-    var Ss = S.map(function (row) { return row.map(function (v) { return v / Math.sqrt(dk); }); });
-    var A = Ss.map(function (row) { return VZ.softmax(row); }), Z = VZ.matmul(A, V);
-    var hover = null, maps = {};
-    var PAN = {
-      X: { t: 'Embeddings  X', M: X }, Q: { t: 'Queries  Q = X·W_Q', M: Q }, K: { t: 'Keys  K = X·W_K', M: K }, V: { t: 'Values  V = X·W_V', M: V },
-      S: { t: 'Scores  Q·Kᵀ', M: S, cols: true }, Ss: { t: 'Scaled  ÷ √3', M: Ss, cols: true }, A: { t: 'Weights (softmax of each row)', M: A, cols: true, seq: true }, Z: { t: 'Output  Z = A·V', M: Z }
-    };
-    var STEPS = [['X'], ['Q', 'K', 'V'], ['Q', 'K', 'S'], ['S', 'Ss'], ['Ss', 'A'], ['A', 'V', 'Z']];
-    var NEW = [['X'], ['Q', 'K', 'V'], ['S'], ['Ss'], ['A'], ['Z']];
-    VZ.stage('#v-qkv', {
-      height: function (w) { return w < 640 ? 600 : 400; },
-      state: { step: 0, q: 2 },
+    var HOME = W.bank, R = {}, EQ = [0, 0];
+    Object.keys(SENT).forEach(function (k) { R[k] = attend(SENT[k], 1); });
+    SENT.river.forEach(function (w) { EQ[0] += W[w][0] / 6; EQ[1] += W[w][1] / 6; });   /* where equal shares leave the ring */
+    var lastP = null, dragging = false, dragAt = null, from8 = null, moveAt = 0, tm = 99;
+    function keyOf(st) { return st.step >= 8 ? st.sent : st.step >= 6 ? 'loan' : 'river'; }
+    /* where the ring is on the board now */
+    function ringAt(st, t) {
+      var k = st.step;
+      if (k < 3) return HOME;
+      if (k === 3) return mixp(HOME, EQ, VZ.prog(t, 1.2, 0.3));
+      if (k === 4) return st.pick == null ? mixp(EQ, HOME, VZ.prog(t, 0.6, 0.1)) : mixp(HOME, R.river.z, VZ.prog(t, 1.2, 0.2));
+      if (k === 5) return R.river.z;
+      if (k === 6) return t < 1.6 ? mixp(R.river.z, HOME, VZ.prog(t, 0.5)) : mixp(HOME, R.loan.z, VZ.prog(t, 1.2, 1.6));
+      if (k === 7) return R.loan.z;
+      if (dragging && dragAt) return dragAt;
+      return mixp(from8 || HOME, R[st.sent].z, VZ.easeOut(tm / 0.9));
+    }
+    /* the strength of every band now; null while there are no bands */
+    function shares(st, t) {
+      var k = st.step, r = R[keyOf(st)], n = r.a.length;
+      if (k < 2) return null;
+      if (k === 2) return r.a.map(function (_, i) { return VZ.prog(t, 0.3, 0.3 + i * 0.3) / n; });
+      if (k === 3) return r.a.map(function () { return 1 / n; });
+      if (k === 4) return st.pick != null ? r.a : r.a.map(function (v) { return VZ.lerp(1 / n, v, VZ.prog(t, 0.8, 0.2)); });
+      if (k === 6) return r.a.map(function (v) { return v * VZ.prog(t, 0.6, 0.8); });
+      return r.a;
+    }
+    function top(r) { var i = VZ.argmax(r.a); return [r.a[i], r.toks[i]]; }
+    VZ.stage('#v-pull', {
+      title: 'The pull board', settle: 1.4, height: function (w) { return w < 620 ? 552 : 420; }, state: { sent: 'river' },
+      init: function (st, api) {
+        /* dragging the ring must not scroll the page on a phone; everywhere else on the board a swipe scrolls as usual */
+        api.canvas.addEventListener('touchmove', function (e) { if (dragging) e.preventDefault(); }, { passive: false });
+      },
+      reset: function () { dragging = false; from8 = null; },
+      onChange: function (key, v, st) { if (key === 'sent' && st.step === 8) { from8 = HOME; moveAt = performance.now(); } },
       controls: [
-        { type: 'steps', key: 'step', captions: [
-          'Start with one embedding per token: four tokens, four numbers each. This matrix X is all the mechanism is given.',
-          'Multiply X by three learned matrices to get three views of every token: a query (what it seeks), a key (what it offers) and a value (what it passes on).',
-          'Score every pair: dot each query with each key. The highlighted row holds the scores for the token that is asking.',
-          'Divide every score by √d_k (here √3 ≈ 1.73) so that the numbers stay in a range where softmax behaves.',
-          'Apply softmax to each row. Scores become weights that are positive and sum to 1: this row is how the asking token spreads its attention.',
-          'Multiply the weights by the values. The highlighted output row is a weighted average of the four value vectors: the contextual vector for the asking token.'] },
-        { type: 'seg', key: 'q', label: 'Asking token', options: toks.map(function (t, i) { return [i, t]; }) }
+        { type: 'steps', steps: [
+          { set: { sent: 'river' }, say: 'This is the <b>pull board</b>. Each peg is one word of “we sat on the river bank”. A peg stands at its word’s vector: river words are far to the right, money words are high up. Press <b>Next</b>.' },
+          { set: { sent: 'river' }, dur: 1, say: 'The <em class="m-x">blue ring</em> is the word that asks: “bank”. It starts on its own peg, at <em class="m-x">(1.10, 1.10)</em>. That place lies between the river words and the money words. It is the same in every sentence.' },
+          { set: { sent: 'river' }, dur: 2.6, say: 'An elastic <b>band</b> runs from the ring to every peg, also to its own. There is <b>one unit of elastic</b> to share. First try: every band gets the same share, 1 ÷ 6 = <em class="m-w">0.17</em>.' },
+          { set: { sent: 'river' }, dur: 4.6, say: function () { return '<b>Let go of the ring.</b> It slides to <u>' + pt(EQ) + '</u>, the plain average of the six pegs. The four small words pulled it away from both meanings. <b>Equal shares fail.</b>'; } },
+          { set: { sent: 'river' }, dur: 1,
+            say: 'We hold the ring again. Now the shares are unequal: “river” holds <em class="m-w">0.50</em>, bank’s own peg 0.36, and the four small words share the rest. <b>Where will the ring come to rest?</b>',
+            ask: { options: ['A', 'B', 'C'], answer: 1, dur: 3.4,
+              why: function () { return '<b>B.</b> “River” holds half of the elastic, so the ring goes about half of the way to “river”. Its own peg holds 0.36 and keeps it back. It rests at <em>' + pt(R.river.z) + '</em>.'; } } },
+          { set: { sent: 'river' }, dur: 1.4, say: function () { return 'The resting place is bank’s vector <b>in this sentence</b>. The blue ring marks the <b>static embedding</b>, (1.10, 1.10). The green dot is the <em>contextual embedding</em>, ' + pt(R.river.z) + ': more river, less money.'; } },
+          { set: { sent: 'loan' }, dur: 3.6, say: function () { return 'A new sentence: “the bank approved my loan”. The pegs change. The ring starts at the same place. Now “loan” holds ' + eA(n2(top(R.loan)[0])) + ', and the ring rests at ' + pt(R.loan.z) + ', high up among the money words.'; } },
+          { set: { sent: 'loan' }, dur: 1, say: function () { return '<b>One word, two resting places.</b> In the river sentence “bank” rests at ' + pt(R.river.z) + '. In the loan sentence it rests at ' + pt(R.loan.z) + '. This is what “contextual” means.'; } },
+          { set: { sent: 'loan' }, say: function (st) {
+            var m = dist(R[st.sent].z, HOME);
+            return st.sent === 'both' ? '<b>Found it.</b> Here the ring moves only <em>' + n2(m) + '</em>. “River” and “loan” pull in different directions, so “bank” stays between them. The sentence does not yet say which bank it is.'
+              : '<b>Your turn.</b> Choose a sentence. <b>In which of the three does the ring move least?</b> Read “moved” in the strip. In this one it moved <em>' + n2(m) + '</em>. You can also drag the ring and let it go.';
+          } }
+        ] },
+        { type: 'seg', key: 'sent', label: 'Sentence', options: [['river', 'River'], ['loan', 'Loan'], ['both', 'River and loan']], from: 8 }
       ],
-      onPointer: function (type, p, s, st) {
-        hover = null;
-        if (type === 'leave' || st.step !== 2 || !maps.S) return;
-        var c = maps.S.cellAt(p); if (c) { hover = c; if (type === 'down') st.q = c.r; }
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, r = R[keyOf(st)], pos = ringAt(st, t), tp = top(r);
+        var big = k < 2 ? '…' : k < 4 || (k === 4 && st.pick == null && t < 0.6) ? '0.17, all equal' : k === 6 && t < 1.4 ? '…' : n2(tp[0]) + ' to ' + tp[1];
+        return [['largest share', big, 'w'], ['ring at', pt(pos), 'x'], ['moved', n2(dist(pos, HOME))]];
+      },
+      onPointer: function (type, p, s, st, api) {
+        if (st.step !== 8 || !lastP) { dragging = false; api.cursor(''); return; }
+        var pos = dragging && dragAt ? dragAt : R[st.sent].z, near = Math.hypot(p.x - lastP.X(pos[0]), p.y - lastP.Y(pos[1])) < 24;
+        if (type === 'down' && near) { dragging = true; dragAt = pos.slice(); }
+        if (dragging && (type === 'down' || type === 'move')) dragAt = [VZ.clamp(lastP.invX(p.x), BX[0] + 0.1, BX[1] - 0.1), VZ.clamp(lastP.invY(p.y), BY[0] + 0.1, BY[1] - 0.1)];
+        if ((type === 'up' || type === 'leave') && dragging) { dragging = false; from8 = dragAt; moveAt = performance.now(); api.kick(1.4); }
+        api.cursor(type === 'leave' ? '' : dragging ? 'grabbing' : near ? 'grab' : '');
       },
       draw: function (ctx, s, st) {
-        var names = STEPS[st.step], narrow = s.w < 640, n = names.length, fresh = NEW[st.step], foot = 44;
-        var k = VZ.prog(s.stepT, 0.55, 0.1); maps = {};
-        names.forEach(function (name, i) {
-          var p = PAN[name], cols = p.M[0].length, box, lab = (narrow || i === 0);
-          if (narrow) { var ph = (s.h - foot - 10) / n; box = { x: 12, y: 8 + i * ph + 24, w: Math.min(s.w - 24, 70 + cols * 64), h: ph - 34 }; }
-          else {
-            var gap = 34, units = names.reduce(function (acc, nm) { return acc + PAN[nm].M[0].length; }, 0), labelW = 66;
-            var cw = Math.min(62, (s.w - 28 - labelW - gap * (n - 1)) / units), total = labelW + cw * units + gap * (n - 1), x0 = (s.w - total) / 2, off = 0;
-            for (var j = 0; j < i; j++) off += PAN[names[j]].M[0].length * cw + gap;
-            box = { x: x0 + (i === 0 ? 0 : labelW) + off, y: 52, w: cols * cw + (i === 0 ? labelW : 0), h: Math.min(s.h - foot - 70, 4 * 52 + (p.cols ? 22 : 0)) };
-            if (!p.cols) { box.y += 22; box.h -= 22; }
-          }
-          var alpha = fresh.indexOf(name) >= 0 ? k : 1;
-          ctx.save(); ctx.globalAlpha = alpha;
-          VZ.text(ctx, p.t, box.x + (lab ? 66 : 0), narrow ? box.y - 14 : 34, { size: 12.5, color: C.ink, weight: 600 });
-          var hiRow = (name === 'X' || name === 'K' || name === 'V') ? null : st.q;
-          if (hover && st.step === 2) { if (name === 'Q') hiRow = hover.r; if (name === 'K') hiRow = hover.c; }
-          maps[name] = VZ.heatmap(ctx, p.M, box, { scale: p.seq ? 'seq' : 'div', color: C.amber, min: p.seq ? 0 : null, max: p.seq ? 1 : null, rowLabels: lab ? toks : null, labelW: 66, colLabels: p.cols ? toks.map(function (t) { return t.slice(0, narrow ? 7 : 5); }) : null,
-            hiRow: hiRow, hi: (hover && name === 'S' && st.step === 2) ? hover : null, fmt: function (v) { return VZ.fmt(v, p.seq ? 2 : 1); } });
-          ctx.restore();
+        var nw = s.w < 620, k = st.step, t = s.stepT; tm = k === 8 ? clock(s, moveAt) : 99;
+        var key = keyOf(st), r = R[key], toks = r.toks, n = toks.length, sh = shares(st, t), pos = ringAt(st, t), done = st.pick != null;
+        var stripH = nw ? 98 : 64, PB = nw ? { x: 4, y: 4, w: s.w - 8, h: 262 } : { x: 4, y: stripH, w: s.w * 0.6 - 4, h: s.h - stripH - 4 };
+        var SX = 14, SY = nw ? PB.y + PB.h + 14 : 16, SW = s.w - 28, sz = nw ? 11.5 : 12.5;
+        var BB = nw ? { x: 14, y: SY + stripH + 8, w: s.w - 28 } : { x: s.w * 0.6 + 22, y: stripH + 34, w: s.w * 0.4 - 36 };
+
+        /* pegs: the words of the sentence, and a few faint ones that show where each kind of word lives */
+        var pegs = [];
+        FAINT.forEach(function (w) { if (toks.indexOf(w) < 0 || (k === 6 && t < 0.4)) pegs.push({ n: w, p: W[w], faint: true, a: k === 0 ? VZ.prog(t, 0.5, 1.1) : 1 }); });
+        toks.forEach(function (w, i) {
+          var a = k === 0 ? VZ.prog(t, 0.4, i * 0.15) : k === 6 && SENT.river.indexOf(w) < 0 ? VZ.prog(t, 0.5, 0.3) : 1;
+          pegs.push({ n: w, p: W[w], a: a });
         });
-        var msg = '';
-        if (st.step === 2 && hover) {
-          var q = Q[hover.r], kk = K[hover.c];
-          msg = 'score(' + toks[hover.r] + ' → ' + toks[hover.c] + ') = ' + q.map(function (v, i) { return '(' + VZ.fmt(v, 1) + ')(' + VZ.fmt(kk[i], 1) + ')'; }).join(' + ') + ' = ' + VZ.fmt(S[hover.r][hover.c], 2);
-        } else if (st.step === 2) msg = 'Point at a score to see the query and key it comes from.';
-        else if (st.step === 4) msg = '“' + toks[st.q] + '” puts ' + Math.round(VZ.max(A[st.q]) * 100) + '% of its attention on “' + toks[VZ.argmax(A[st.q])] + '”.  Row sum = ' + VZ.fmt(VZ.sum(A[st.q]), 2);
-        else if (st.step === 5) msg = 'z(' + toks[st.q] + ') = ' + A[st.q].map(function (v, i) { return VZ.fmt(v, 2) + '·v(' + toks[i] + ')'; }).join(' + ');
-        if (msg) { ctx.save(); ctx.beginPath(); ctx.rect(0, s.h - foot, s.w, foot); ctx.clip(); VZ.wrap(ctx, msg, 14, s.h - foot + 4, s.w - 28, { size: s.w < 640 ? 11.5 : 12.5, color: C.amber, mono: true }); ctx.restore(); }
+        if (k === 6) SENT.river.forEach(function (w) { if (toks.indexOf(w) < 0 && FAINT.indexOf(w) < 0) pegs.push({ n: w, p: W[w], a: 1 - VZ.prog(t, 0.5) }); });
+        var bands = sh ? toks.map(function (w, i) { return { to: W[w], w: sh[i], p: k === 2 ? VZ.prog(t, 0.3, 0.3 + i * 0.3) : 1 }; }) : [];
+        var atRest = k === 5 || k === 7 || (k === 4 && done && t >= 1.4) || (k === 6 && t >= 2.8) || (k === 8 && !dragging && tm >= 0.9);
+        var P = board(ctx, PB, { pegs: pegs, bands: bands, ring: k >= 1 ? pos : null, ringP: k === 1 ? VZ.prog(t, 0.5, 0.1) : 1, home: HOME, rest: atRest ? r.z : null });
+        lastP = P;
+        var hx = P.X(HOME[0]), hy = P.Y(HOME[1]), zx = P.X(r.z[0]), zy = P.Y(r.z[1]);
+
+        if (k === 1 && t >= 0.6) { VZ.label(ctx, 'the ring: “bank”', Math.min(hx + 20, s.w - VZ.measure(ctx, 'the ring: “bank”', { size: 12, weight: 600 }) - 15), hy - 30, { color: QC, size: 12 }); VZ.arrow(ctx, hx + 26, hy - 20, hx + 9, hy - 8, { color: QC, width: 2, head: 7 }); }
+        /* right of the name of the peg “the”, and close enough to the mark to stay above the name of “sat” */
+        var clearThe = P.X(W.the[0]) + (VZ.measure(ctx, 'the', { size: 12.5, weight: 600 }) + VZ.measure(ctx, 'plain average', { size: 12, weight: 600 })) / 2 + 3;
+        if (k === 3 && t >= 1.5) VZ.label(ctx, 'plain average', VZ.clamp(Math.max(P.X(EQ[0]), clearThe), P.x + 50, P.x + P.w - 50), P.Y(EQ[1]) + 20, { color: BAD, size: 12, align: 'center' });
+        if (k === 4) {   /* three places to choose from; the board gives nothing away before the choice */
+          [['A', EQ, -15, 14], ['B', R.river.z, 16, -15], ['C', W.river, 17, 14]].forEach(function (m) {
+            var mx = P.X(m[1][0]), my = P.Y(m[1][1]);
+            VZ.circle(ctx, mx, my, 12, { stroke: C.ink, width: 1.5, alpha: 0.75 });
+            VZ.label(ctx, m[0], mx + m[2], my + m[3], { color: C.ink, size: 12.5, align: 'center', fill: C.bg, stroke: C.ink });
+          });
+        }
+        if (k === 5 || k === 7 || k === 8 || (k === 6 && t >= 2.8)) {
+          var pa = k === 5 ? VZ.prog(t, 0.7, 0.2) : 1;
+          if (k !== 8 || atRest) VZ.arrow(ctx, hx, hy, VZ.lerp(hx, zx, pa), VZ.lerp(hy, zy, pa), { color: VC, width: 2, head: 8, alpha: 0.9 });
+        }
+        if (k === 5 && t >= 0.9) {
+          VZ.label(ctx, 'static', hx, hy - 30, { color: QC, size: 12, align: 'center' });   /* above the mark: the name “bank” stands at its upper right */
+          VZ.label(ctx, 'in this sentence', VZ.clamp(zx, P.x + 60, P.x + P.w - 60), zy + 22, { color: VC, size: 12, align: 'center' });
+        }
+        if (k === 7) {
+          var ox = P.X(R.river.z[0]), oy = P.Y(R.river.z[1]), pg = VZ.prog(t, 0.6, 0.1);
+          VZ.arrow(ctx, hx, hy, ox, oy, { color: VC, width: 2, head: 8, alpha: 0.6 * pg });
+          VZ.circle(ctx, ox, oy, 5.5, { fill: VC, stroke: C.bg, width: 1.5, alpha: 0.7 * pg });
+          VZ.label(ctx, 'river sentence', ox, oy + 22, { color: VC, size: 12, align: 'center', alpha: pg });
+          VZ.label(ctx, 'loan sentence', zx + 12, Math.min(zy + 20, hy - 32), { color: VC, size: 12, alpha: pg });
+        }
+
+        /* the strip: the sentence, then the arithmetic of this step */
+        VZ.text(ctx, '“' + FULL[key] + '”', SX, SY, { size: sz + 0.5, weight: 700 });
+        var y1 = SY + (nw ? 19 : 21), y2;
+        if (k === 0) flow(ctx, [['a peg stands at its word’s vector: (across, up)', C.dim]], SX, y1, SW, sz);
+        else if (k === 1) flow(ctx, [['bank: ', C.dim], ['(1.10, 1.10)', QC, 700], [' in every sentence', C.dim]], SX, y1, SW, sz);
+        else if (k === 2) flow(ctx, [['one unit of elastic, six bands: ', C.dim], ['1 ÷ 6 = 0.17', AC, 700], [' each', C.dim]], SX, y1, SW, sz);
+        else if (k === 3) {
+          if (t >= 1.6) {
+            var shown = Math.min(6, Math.floor((t - 1.6) / 0.25) + 1), parts = [['across: (', C.dim]], up = [['up:     (', C.dim]];
+            toks.forEach(function (w, i) { if (i < shown) parts.push([plus(W[w][0], !i), C.ink]); up.push([plus(W[w][1], !i), C.ink]); });
+            if (shown >= 6) parts.push([') ÷ 6', C.dim]); if (t >= 3.3) parts.push([' = ', C.dim], [n2(EQ[0]), BAD, 700]);
+            y2 = flow(ctx, parts, SX, y1, SW, sz);
+            if (t >= 3.8) flow(ctx, up.concat([[') ÷ 6', C.dim], [' = ', C.dim], [n2(EQ[1]), BAD, 700]]), SX, y2 + (nw ? 17 : 19), SW, sz);
+          } else flow(ctx, [['the plain average: add the six pegs, divide by 6', C.dim]], SX, y1, SW, sz);
+        } else if (k === 4 && !done) flow(ctx, [['river ', C.dim], [n2(r.a[4]), AC, 700], ['   own peg ', C.dim], [n2(r.a[5]), AC, 700], ['   four small words ', C.dim], [n2(r.a[0] + r.a[1] + r.a[2] + r.a[3]), AC, 700]], SX, y1, SW, sz);
+        else if (k === 5) flow(ctx, [['bank: ', C.dim], [pt(HOME), QC, 700], [' → in this sentence ', C.dim], [pt(r.z), VC, 700]], SX, y1, SW, sz);
+        else if (k === 7) flow(ctx, [['river sentence ', C.dim], [pt(R.river.z), VC, 700], ['   loan sentence ', C.dim], [pt(R.loan.z), VC, 700]], SX, y1, SW, sz);
+        else if (k === 6 && t < 2.8) flow(ctx, [['the same ring, other pegs', C.dim]], SX, y1, SW, sz);
+        else {   /* the weighted average, written out: step 4 after the choice, and steps 6 and 8 */
+          var ta = k === 4 ? t - 1.4 : k === 6 ? t - 2.8 : 99;
+          if (ta >= 0) { y2 = flow(ctx, mixLine(r, 0, k === 4 ? Math.floor(ta / 0.35) + 1 : null), SX, y1, SW, sz); if (ta >= (k === 4 ? 1.6 : 0.4)) flow(ctx, mixLine(r, 1), SX, y2 + (nw ? 17 : 19), SW, sz); }
+          else flow(ctx, [['weighted average: share × place, added up', C.dim]], SX, y1, SW, sz);
+        }
+
+        /* the bars: the share of the elastic that each band holds */
+        VZ.text(ctx, 'share of the elastic', BB.x, BB.y - 14, { size: 12.5, weight: 700, color: AC });
+        var rowH = nw ? 20 : 26, vals = sh || toks.map(function () { return 0; });
+        VZ.bars(ctx, vals, { x: BB.x, y: BB.y, w: BB.w, h: n * rowH }, { labels: toks, max: 1, labelW: 74, color: AC, fmt: function (v) { return sh ? n2(v) : '–'; } });
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 3: why divide by sqrt(d) */
+  /* ================================================================ 2. from vectors to shares */
   (function () {
-    VZ.stage('#v-scale', {
-      height: function (w) { return w < 620 ? 520 : 380; },
-      state: { e: 2, scaled: false, seed: 3 },
+    var toks = SENT.river, HOME = W.bank, BASE = attend(toks, 1), TOT = VZ.sum(BASE.raw), NAIVE = BASE.raw.map(function (v) { return v / TOT; });
+    var RIV = 4, THE = 3, REST = [0, 1, 2, 5];   /* the order in which the scores are made: river, the, then the other four */
+    /* the focus that is on the board now, and everything that follows from it */
+    function focusNow(st, t) { var k = st.step; return k === 8 ? (st.pick == null ? 1 : VZ.lerp(1, 2, VZ.prog(t, 1.2, 0.2))) : k === 9 ? st.focus : 1; }
+    function now(st, t) { return attend(toks, focusNow(st, t)); }
+    function ringAt(st, t, r) { var k = st.step; return k < 7 ? HOME : k === 7 ? mixp(HOME, r.z, VZ.prog(t, 1.2, 0.3)) : r.z; }
+    /* is this cell of the table filled yet? col 1: score, 2: e to the score (or the failed try of step 4), 3: share */
+    function has(col, i, k, t, pick) {
+      if (col === 1) return i === RIV ? k > 1 || (k === 1 && t >= 4.0) : i === THE ? k > 2 || (k === 2 && t >= 2.2) : k > 3 || (k === 3 && t >= 0.3 + REST.indexOf(i) * 0.35);
+      if (col === 2) {
+        if (k === 4) return pick != null && t >= 0.2 + i * 0.2;
+        return k > 5 || (k === 5 && (i === RIV ? t >= 1.2 : t >= 2.0 + REST.concat([THE]).indexOf(i) * 0.25));
+      }
+      return k > 6 || (k === 6 && (i === RIV ? t >= 1.2 : t >= 1.8 + REST.concat([THE]).indexOf(i) * 0.2));
+    }
+    VZ.stage('#v-hand', {
+      title: 'From vectors to shares', height: function (w) { return w < 620 ? 500 : 390; }, state: { focus: 1 },
       controls: [
-        { type: 'slider', key: 'e', label: 'Dimension d_k', min: 1, max: 9, step: 1, value: 2, fmt: function (v) { return String(Math.pow(2, v)); } },
-        { type: 'toggle', key: 'scaled', label: 'Divide by √d_k' },
-        { type: 'button', label: 'New random vectors', onClick: function (st) { st.seed += 1; } }
+        { type: 'steps', steps: [
+          { set: { focus: 1 }, say: 'The board of section 1 again, for “we sat on the river bank”. The bands are slack: they have no strength yet. We need <b>one number for each band</b>, made from the vectors alone. The table will hold them.' },
+          { set: { focus: 1 }, dur: 4.6, say: 'First a <em class="m-b">score</em> for “river”: the dot product of bank’s vector and river’s vector. Multiply number by number, then add: 1.10 × 2.20 + 1.10 × 0.30 = <em class="m-b">2.75</em>. A high score: the two vectors point the same way.' },
+          { set: { focus: 1 }, dur: 2.8, say: 'The same for “the”, a little faster: 1.10 × 0.10 + 1.10 × 0.05 = <em class="m-b">0.17</em>. The vector of “the” is short. So its score is small, whatever its direction.' },
+          { set: { focus: 1 }, dur: 2.2, say: 'The other four at once. “Bank” with itself scores 2.42. “We” scores <em class="m-b">−0.20</em>: its vector points a little away from bank’s vector. A score can be negative.' },
+          { set: { focus: 1 }, dur: 1,
+            say: 'We need shares that are <b>positive</b> and <b>add up to 1</b>. The simplest idea: divide each score by the total of the scores, 5.65. <b>What goes wrong?</b>',
+            ask: { options: ['Nothing', 'One share is negative', 'The shares do not add up to 1'], answer: 1, dur: 2.2,
+              why: '<b>One share is negative.</b> “We” gets −0.20 ÷ 5.65 = <u>−0.04</u>. A band cannot push. And if the total were near 0, the division would break. This idea fails.' } },
+          { set: { focus: 1 }, dur: 4, say: 'The repair, part 1: <b>raise e to each score</b>. The number e is about 2.718. For “river”: e<sup>2.75</sup> = 15.64. The result is always positive: even −0.20 gives 0.82. A larger score still gives a larger number.' },
+          { set: { focus: 1 }, dur: 3.6, say: 'Part 2: <b>divide by the total</b>, 31.57. For “river”: 15.64 ÷ 31.57 = <em class="m-w">0.496</em>. Now all six shares are positive and add up to 1. The bands get their strengths. These two parts together are <b>softmax</b>.' },
+          { set: { focus: 1 }, dur: 3.6, say: function () { return '<b>Mix.</b> Let go of the ring. It slides to the weighted average of the pegs: <em>' + pt(BASE.z) + '</em>. This is the resting place of section 1. Its strengths came from this table.'; } },
+          { set: { focus: 1 }, dur: 0.8,
+            say: 'One more test. We <b>double every score</b>: 2.75 becomes 5.50, and 2.42 becomes 4.84. Then we share out again. <b>What happens to river’s share, 0.50?</b>',
+            ask: { options: ['It stays 0.50', 'It grows', 'It shrinks'], answer: 1, dur: 2, set: { focus: 2 },
+              why: function () { return '<b>It grows</b>, to ' + eA(n2(attend(toks, 2).a[RIV])) + '. Softmax looks at the <b>gaps</b> between scores. Doubling the scores doubles every gap, and the largest score takes more. Dividing by the total would have changed nothing.'; } } },
+          { set: { focus: 1 }, say: function (st) {
+            var r = attend(toks, st.focus), a = r.a[RIV];
+            if (Math.abs(st.focus - 1.6) < 0.01) return '<b>Found it.</b> At focus 1.6, “river” holds ' + eA(n3(a)) + '. At 1.5 it holds less than 0.60. Remember this knob: it returns in section 4 under another name.';
+            if (st.focus < 0.01) return 'Focus 0: every score is 0, so every band holds <em class="m-w">0.17</em>. This is the plain average that failed in section 1. Now turn the knob up again.';
+            return '<b>Your turn.</b> The Focus knob multiplies every score before the sharing. <b>Find the smallest focus at which “river” holds at least 0.60.</b> Now it holds ' + eA(n3(a)) + ': ' + (a < 0.6 ? 'turn the focus up.' : 'try a smaller focus.');
+          } }
+        ] },
+        { type: 'slider', key: 'focus', label: 'Focus', min: 0, max: 3, step: 0.1, value: 1, fmt: n1, from: 9 }
       ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, r = now(st, t), o = k === 9 ? [['focus', n1(st.focus)]] : [];
+        return [['river: score', has(1, RIV, k, t) ? n2(r.sc[RIV]) : '…', 'b'], ['share', has(3, RIV, k, t) ? n3(r.a[RIV]) : '…', 'w'],
+          ['sum of shares', k > 6 || (k === 6 && t >= 3) ? n3(VZ.sum(r.a)) : '…']].concat(o);
+      },
       draw: function (ctx, s, st) {
-        var d = Math.pow(2, st.e), r = VZ.rng(st.seed * 7919 + 13), n = 8, q = [], scores = [];
-        /* draw 512 numbers for every vector and use the first d, so a vector keeps its early coordinates as d grows */
-        for (var i = 0; i < 512; i++) q.push(r.normal());
-        for (var j = 0; j < n; j++) { var sum = 0; for (i = 0; i < 512; i++) { var kv = r.normal(); if (i < d) sum += q[i] * kv; } scores.push(st.scaled ? sum / Math.sqrt(d) : sum); }
-        var p = VZ.softmax(scores), sd = st.scaled ? 1 : Math.sqrt(d), narrow = s.w < 620;
-        var L = narrow ? { x: 6, y: 34, w: s.w - 12, h: 210 } : { x: 6, y: 34, w: s.w * 0.56, h: s.h - 44 };
-        var R = narrow ? { x: 20, y: 300, w: s.w - 40, h: s.h - 316 } : { x: s.w * 0.56 + 30, y: 62, w: s.w * 0.44 - 50, h: s.h - 84 };
-        VZ.text(ctx, 'Scores  q · k' + (st.scaled ? ' / √d_k' : ''), L.x + 40, 18, { size: 13, weight: 600 });
-        var P = VZ.plot(ctx, L, { xmin: -60, xmax: 60, ymin: 0, ymax: 1.15, xlabel: 'score', yticks: [], grid: true });
-        VZ.fn(ctx, P, function (x) { return Math.exp(-x * x / (2 * sd * sd)); }, { color: C.blue, width: 2, fill: VZ.alpha(C.blue, 0.14), n: 400 });
-        scores.forEach(function (v, j) {
-          var x = P.X(VZ.clamp(v, -59, 59)), top = P.Y(0.16 + (j % 4) * 0.09);
-          VZ.line(ctx, x, P.Y(0), x, top, { color: C.amber, width: 2 }); VZ.circle(ctx, x, top, 4.5, { fill: C.amber });
+        var nw = s.w < 620, k = st.step, t = s.stepT, done = st.pick != null, r = now(st, t), pos = ringAt(st, t, r), f = focusNow(st, t);
+        var stripH = nw ? 60 : 46, sz = nw ? 11.5 : 12.5;
+        var PB = nw ? { x: 4, y: 4, w: s.w - 8, h: 232 } : { x: 4, y: stripH + 2, w: s.w * 0.46 - 4, h: s.h - stripH - 6 };
+        var SX = 14, SY = nw ? PB.y + PB.h + 14 : 16, SW = s.w - 28, lh = nw ? 17 : 19;
+        var TB = nw ? { x: 14, y: SY + stripH + 4, w: s.w - 28 } : { x: s.w * 0.46 + 24, y: stripH + 14, w: s.w * 0.54 - 38 }, rh = nw ? 21 : 27;
+
+        /* the board */
+        var bw = k < 6 ? null : k === 6 ? VZ.prog(t, 0.8, 2.6) : 1;
+        var bands = toks.map(function (w, i) { return { to: W[w], w: bw == null || bw <= 0 ? null : r.a[i] * bw, color: k === 4 && done && i === 0 ? BAD : null }; });
+        var P = board(ctx, PB, { pegs: pegsOf(toks), bands: bands, ring: pos, home: HOME, rest: k > 7 || (k === 7 && t >= 1.5) ? r.z : null });
+        var hx = P.X(HOME[0]), hy = P.Y(HOME[1]);
+        function pegXY(i) { return [P.X(W[toks[i]][0]), P.Y(W[toks[i]][1])]; }
+
+        /* the table */
+        var c1 = TB.x + TB.w * 0.42, c2 = TB.x + TB.w * 0.70, c3 = TB.x + TB.w, y0 = TB.y + rh / 2;
+        function rowY(i) { return y0 + (i + 1) * rh; }
+        var h2 = k === 4 ? '÷ ' + n2(TOT) : nw ? 'e^score' : 'e to the score', lab = k === 9 ? 'score × ' + n1(f) : k === 8 && done ? 'score × 2' : 'score';
+        VZ.text(ctx, 'word', TB.x, y0, { size: 12, color: C.dim });
+        VZ.text(ctx, lab, c1, y0, { size: 12, color: SC, align: 'right', weight: 700 });
+        if (k >= 4) VZ.text(ctx, h2, c2, y0, { size: 12, color: k === 4 ? (done ? BAD : C.dim) : C.dim, align: 'right', weight: 700 });
+        if (k >= 6) VZ.text(ctx, 'share', c3, y0, { size: 12, color: AC, align: 'right', weight: 700 });
+        VZ.line(ctx, TB.x, y0 + rh / 2, c3, y0 + rh / 2, { color: C.axis, width: 1 });
+        toks.forEach(function (w, i) {
+          var y = rowY(i), now1 = (k === 1 && i === RIV) || (k === 2 && i === THE);
+          if (now1) VZ.rrect(ctx, TB.x - 5, y - rh / 2 + 1, c3 - TB.x + 10, rh - 2, 5, { fill: VZ.alpha(SC, 0.14) });
+          if (has(3, i, k, t)) VZ.rrect(ctx, c2 + 10, y - rh / 2 + 3, Math.max(0, c3 - c2 - 62) * r.a[i], rh - 6, 4, { fill: VZ.alpha(AC, 0.3) });   /* the share as a bar that ends before its number */
+          VZ.text(ctx, w, TB.x, y, { size: 13, mono: true, weight: w === 'bank' ? 700 : 500, color: w === 'bank' ? QC : C.ink });
+          if (has(1, i, k, t)) VZ.text(ctx, n2(r.sc[i]), c1, y, { size: 13, mono: true, color: SC, align: 'right', weight: 600 });
+          if (k === 4) {
+            var bad = NAIVE[i] < 0;
+            if (has(2, i, k, t, st.pick)) { if (bad) VZ.rrect(ctx, c2 - 48, y - rh / 2 + 2, 54, rh - 4, 5, { fill: VZ.alpha(BAD, 0.16), stroke: BAD, width: 1.5 }); VZ.text(ctx, n2(NAIVE[i]), c2, y, { size: 13, mono: true, color: bad ? BAD : C.ink, align: 'right', weight: bad ? 700 : 500 }); }
+            else VZ.text(ctx, '?', c2, y, { size: 13, mono: true, color: C.dim, align: 'right' });
+          } else if (has(2, i, k, t)) VZ.text(ctx, n2(r.ex[i]), c2, y, { size: 13, mono: true, align: 'right' });
+          if (has(3, i, k, t)) VZ.text(ctx, n3(r.a[i]), c3, y, { size: 13, mono: true, color: AC, align: 'right', weight: 700 });
         });
-        VZ.label(ctx, 'typical spread ≈ ' + (st.scaled ? '1 at every d' : '√' + d + ' = ' + VZ.fmt(Math.sqrt(d), 1)), P.x + P.w - 10, P.y + 18, { align: 'right', color: C.blue, size: 12 });
-        VZ.text(ctx, 'Attention weights after softmax', R.x, R.y - 24 + (narrow ? 0 : -6), { size: 13, weight: 600 });
-        var mx = VZ.max(p);
-        VZ.bars(ctx, p, R, { vertical: true, max: 1, labels: VZ.range(n).map(function (i) { return 'k' + (i + 1); }), color: function (i) { return p[i] === mx ? C.amber : C.blue; }, fmt: function (v) { return v >= 0.995 ? '1.0' : v < 0.005 ? '0' : VZ.fmt(v, 2); } });
-        VZ.label(ctx, 'largest weight ' + VZ.fmt(mx, 3) + (mx > 0.9 ? '  (saturated)' : ''), R.x + R.w, R.y + 4, { align: 'right', color: mx > 0.9 ? C.rose : C.green, size: 12 });
+        var yt = rowY(6) + 3; VZ.line(ctx, TB.x, yt - rh / 2, c3, yt - rh / 2, { color: C.axis, width: 1 });
+        VZ.text(ctx, 'total', TB.x, yt, { size: 12, color: C.dim });
+        if (k >= 4) VZ.text(ctx, n2(VZ.sum(r.sc)), c1, yt, { size: 13, mono: true, color: SC, align: 'right' });
+        if (k === 4 && done && t >= 1.5) VZ.text(ctx, n2(VZ.sum(NAIVE)), c2, yt, { size: 13, mono: true, align: 'right' });
+        if (k > 5 || (k === 5 && t >= 3.4)) VZ.text(ctx, n2(r.tot), c2, yt, { size: 13, mono: true, align: 'right', weight: 700 });
+        if (k > 6 || (k === 6 && t >= 3)) VZ.text(ctx, n3(VZ.sum(r.a)), c3, yt, { size: 13, mono: true, color: AC, align: 'right', weight: 700 });
+
+        /* the strip of arithmetic */
+        var bk = W.bank, parts, y2;
+        function dotLine(word, upTo) {   /* "bank · river = 1.10 × 2.20 + 1.10 × 0.30 = 2.42 + 0.33 = 2.75", shown piece by piece */
+          var v = W[word], p1 = bk[0] * v[0], p2 = bk[1] * v[1], o = [['bank · ' + word + ' = ', C.dim]];
+          if (upTo >= 1) o.push([n2(bk[0]) + ' × ' + br(v[0]), C.ink], [' + ' + n2(bk[1]) + ' × ' + br(v[1]), C.ink]);
+          if (upTo >= 2) o.push([' = ', C.dim], [n2(p1) + (p2 < 0 ? ' − ' : ' + ') + n2(Math.abs(p2)), C.ink]);
+          if (upTo >= 3) o.push([' = ', C.dim], [n2(p1 + p2), SC, 700]);
+          return o;
+        }
+        if (k === 0) flow(ctx, [['one number for each band, made from the vectors alone', C.dim]], SX, SY, SW, sz);
+        else if (k === 1) flow(ctx, dotLine('river', t < 0.3 ? 0 : t < 1.6 ? 1 : t < 2.8 ? 2 : 3), SX, SY, SW, sz);
+        else if (k === 2) flow(ctx, dotLine('the', t < 0.3 ? 0 : t < 0.9 ? 1 : t < 1.5 ? 2 : 3), SX, SY, SW, sz);
+        else if (k === 3) flow(ctx, dotLine('we', t < 0.3 ? 1 : 3), SX, SY, SW, sz);
+        else if (k === 4) flow(ctx, done ? [['we: ', C.dim], [n2(BASE.raw[0]) + ' ÷ ' + n2(TOT) + ' = ', C.ink], [n2(NAIVE[0]), BAD, 700], ['   a negative share', BAD]] : [['total of the six scores: ', C.dim], [n2(TOT), SC, 700]], SX, SY, SW, sz);
+        else if (k === 5) {
+          y2 = flow(ctx, [['river: ', C.dim], ['e to the power ' + n2(r.sc[RIV]), C.ink]].concat(t >= 1.2 ? [[' = ', C.dim], [n2(r.ex[RIV]), C.ink, 700]] : []), SX, SY, SW, sz);
+          if (t >= 2.6) flow(ctx, [['we: ', C.dim], ['e to the power ' + n2(r.sc[0]) + ' = ', C.ink], [n2(r.ex[0]), C.ink, 700], [', still positive', C.dim]], SX, y2 + lh, SW, sz);
+        } else if (k === 6) {
+          y2 = flow(ctx, [['river: ', C.dim], [n2(r.ex[RIV]) + ' ÷ ' + n2(r.tot), C.ink]].concat(t >= 1.2 ? [[' = ', C.dim], [n3(r.a[RIV]), AC, 700]] : []), SX, SY, SW, sz);
+          if (t >= 3) flow(ctx, [['the six shares add up to ', C.dim], [n3(VZ.sum(r.a)), AC, 700]], SX, y2 + lh, SW, sz);
+        } else if (k === 7) {
+          if (t >= 0.3) { y2 = flow(ctx, mixLine(r, 0, Math.floor((t - 0.3) / 0.35) + 1), SX, SY, SW, sz); if (t >= 2.2) flow(ctx, mixLine(r, 1), SX, y2 + lh, SW, sz); }
+        } else if (k === 8) {
+          flow(ctx, done ? [['gap between river and bank: ', C.dim], [n2(BASE.raw[RIV] - BASE.raw[5]) + ' → ' + n2(r.sc[RIV] - r.sc[5]), SC, 700], ['   river’s share: ', C.dim], [n3(BASE.a[RIV]) + ' → ' + n3(r.a[RIV]), AC, 700]]
+            : [['river’s share now: ', C.dim], [n3(r.a[RIV]), AC, 700]], SX, SY, SW, sz);
+        } else {
+          y2 = flow(ctx, [['focus ' + n1(f) + ': every score × ' + n1(f) + ', then softmax', C.dim]], SX, SY, SW, sz);
+          flow(ctx, [['river holds ', C.dim], [n3(r.a[RIV]), AC, 700], ['   the ring rests at ', C.dim], [pt(r.z), VC, 700]], SX, y2 + lh, SW, sz);
+        }
+
+        /* numbers travel: the two vectors leave their pegs, and the finished score lands in the table */
+        function fly(i, word, t0, len, tEnd) {
+          var g = pegXY(i), tx = Math.min(SX + SW * 0.5, s.w - 70);
+          VZ.token(ctx, hx, hy - 14, SX + 60, SY, VZ.lin(t, len, t0), pt(bk), QC);
+          VZ.token(ctx, g[0], g[1] - 14, tx, SY + (nw ? 0 : 0), VZ.lin(t, len, t0 + 0.15), pt(W[word]), C.ink);
+          VZ.token(ctx, Math.min(SX + SW * 0.7, s.w - 60), SY + 4, c1 - 16, rowY(i), VZ.lin(t, 0.7, tEnd), n2(BASE.raw[i]), SC);
+          VZ.line(ctx, hx, hy, g[0], g[1], { color: SC, width: 2.5, alpha: 0.7 });   /* the band whose number is being made */
+        }
+        if (k === 1) fly(RIV, 'river', 0.3, 0.9, 3.3);
+        if (k === 2) fly(THE, 'the', 0.2, 0.5, 1.6);
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- checkpoint */
+  /* ================================================================ 3. every word asks at once */
+  (function () {
+    var toks = SENT.river, N = toks.length, ROWS = toks.map(function (w) { return attend(toks, 1, w); });
+    var S6 = ROWS.map(function (r) { return r.raw; }), A6 = ROWS.map(function (r) { return r.a; });
+    var BK = 5, RV = 4, ORDER = [0, 1, 2, 3], G = null;   /* rows we, sat, on, the are filled after river */
+    function best(i) { var j = VZ.argmax(A6[i]); return [A6[i][j], j]; }
+    VZ.stage('#v-grid', {
+      title: 'Every word asks at once', height: function (w) { return w < 620 ? 318 : 336; }, state: { view: 'a', row: BK },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { view: 'a', row: BK }, say: 'One row of a grid: the six <em class="m-w">shares</em> of “bank” from the last simulator. The row belongs to the word that <b>asks</b>. Each column belongs to a word it looks at.' },
+          { set: { view: 'a', row: RV }, dur: 5.2, say: 'Now “river” asks. Its six scores appear first, then softmax turns them into shares. Then the other four words do the same, fast. <b>Each row adds up to 1</b>: every word has its own unit to share.' },
+          { set: { view: 's', row: BK }, dur: 1.4, say: 'Here are the <em class="m-b">scores</em> behind the shares. Look at the two framed cells. From “bank” to “river”: <em class="m-b">2.75</em>. From “river” to “bank”: <em class="m-b">2.75</em>. The grid of scores is the same in both directions.' },
+          { set: { view: 's', row: RV }, dur: 1.2, say: 'Now the diagonal: each word with itself. “River” has a long vector, so with itself it scores <em class="m-b">4.93</em>. After softmax it gives <em class="m-w">0.87</em> of its attention to itself and hardly looks at the others.' },
+          { set: { view: 'a', row: BK }, dur: 0.8, say: 'One more fault. All 36 numbers come from the six word vectors and nothing else. <b>There is no number that training could change.</b> The next section repairs these faults.' },
+          { set: { view: 'a', row: BK }, say: function (st) {
+            var b = best(st.row), self = A6[st.row][st.row];
+            return st.row === RV ? '<b>Found it.</b> “River” gives ' + eA(n2(self)) + ' to itself, more than any other word. Its vector is the longest of the six. Switch to the scores and read its row.'
+              : '<b>Your turn.</b> Choose a row, here or by a tap on the grid. <b>Which word gives the largest share to itself?</b> “' + cap(toks[st.row]) + '” gives itself ' + eA(n2(self)) + (b[1] === st.row ? '.' : ', and more to “' + toks[b[1]] + '”: ' + n2(b[0]) + '.');
+          } }
+        ] },
+        { type: 'seg', key: 'view', label: 'Show', options: [['a', 'Shares'], ['s', 'Scores']], from: 5 },
+        { type: 'seg', key: 'row', label: 'Row', options: toks.map(function (w, i) { return [i, w]; }), from: 5 }
+      ],
+      watch: function (st) {
+        var b = best(st.row);
+        return [['asks', toks[st.row], 'x'], ['largest share', n2(b[0]) + ' to ' + (b[1] === st.row ? 'itself' : toks[b[1]]), 'w'], ['to itself', n2(A6[st.row][st.row]), 'w'], ['row sum', n2(VZ.sum(A6[st.row]))]];
+      },
+      onPointer: function (type, p, s, st, api) {
+        if (st.step !== 5 || !G) { api.cursor(''); return; }
+        var r = G.rowAt(p); api.cursor(r >= 0 && type !== 'leave' ? 'pointer' : '');
+        if (type === 'down' && r >= 0 && r !== st.row) api.set({ row: r });
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, tiny = s.w < 330, k = st.step, t = s.stepT, scores = st.view === 's', lw = tiny ? 40 : nw ? 44 : 50, sumW = tiny ? 30 : nw ? 34 : 44;
+        var edge = tiny ? 6 : 14, cw = Math.min(nw ? 60 : 78, (s.w - 2 * edge - lw - sumW) / N), ch = nw ? 31 : 34, x = Math.max(edge, (s.w - (lw + N * cw + sumW)) / 2), y = 40, num = tiny ? 11 : nw ? 11.5 : 12;
+        /* how far each row has come: 0 empty, 1 its scores, 2 its shares */
+        function stage(r) {
+          if (k === 0) return r === BK ? 2 : 0;
+          if (k > 1) return 2;
+          if (r === BK) return 2;
+          if (r === RV) return t >= 2.4 ? 2 : t >= 0.4 ? 1 : 0;
+          return t >= 3.4 + ORDER.indexOf(r) * 0.35 ? 2 : 0;
+        }
+        var turning = k === 1 ? VZ.prog(t, 0.5, 2.4) : 1;   /* river's scores become shares */
+        VZ.text(ctx, scores ? 'scores: the dot product of the two words' : 'shares: one row for each word that asks', x, 16, { size: 12.5, weight: 700, color: scores ? SC : AC });
+        var M = scores ? S6 : A6;
+        G = grid(ctx, M, x, y, { cw: cw, ch: ch, th: 18, color: scores ? SC : AC, max: scores ? 5 : 1, rowLabels: toks, colLabels: toks, labelW: lw, hiRow: st.row, size: num,
+          show: function (r, c) {
+            var sg = stage(r); if (sg < 2) return 0;
+            if (k === 0) return VZ.prog(t, 0.4, c * 0.08);
+            return k === 1 && r === RV ? turning : 1;
+          } });
+        /* river's row while it still holds its scores: the same cells, in the colour of a score */
+        if (k === 1 && stage(RV) === 1) grid(ctx, [S6[RV]], G.x, G.y + RV * ch, { cw: cw, ch: ch, color: SC, max: 5, size: num, show: function (r, c) { return t >= 0.4 + c * 0.25 ? 1 : 0; } });
+        /* the sums of the rows */
+        if (!scores) {
+          VZ.text(ctx, 'sum', G.x + G.w + sumW / 2 + 2, y + 9, { size: 11.5, color: C.dim, align: 'center' });
+          toks.forEach(function (_, r) { if (stage(r) === 2 && (k !== 1 || r !== RV || turning >= 1)) VZ.text(ctx, n2(VZ.sum(A6[r])), G.x + G.w + sumW / 2 + 2, G.y + r * ch + ch / 2, { size: 12, mono: true, color: C.dim, align: 'center' }); });
+        }
+        frame(ctx, G.rowRect(st.row), QC, 2);
+        var sy = G.y + G.h + 22, sz = nw ? 11.5 : 12.5, sw = s.w - 28;
+        if (k === 2) {
+          var pa = VZ.prog(t, 0.5, 0.3); frame(ctx, G.rect(BK, RV), C.white, 2.5, pa); frame(ctx, G.rect(RV, BK), C.white, 2.5, pa);
+          flow(ctx, [['bank → river ', C.dim], [n2(S6[BK][RV]), SC, 700], ['   river → bank ', C.dim], [n2(S6[RV][BK]), SC, 700], ['   but the shares are ', C.dim], [n2(A6[BK][RV]) + ' and ' + n2(A6[RV][BK]), AC, 700]], 14, sy, sw, sz);
+        } else if (k === 3) {
+          toks.forEach(function (_, i) { frame(ctx, G.rect(i, i), C.white, i === RV ? 2.5 : 1.25, VZ.prog(t, 0.3, 0.1 + i * 0.1) * (i === RV ? 1 : 0.6)); });
+          flow(ctx, [['river · river = ', C.dim], ['2.20 × 2.20 + 0.30 × 0.30', C.ink], [' = ', C.dim], [n2(S6[RV][RV]), SC, 700], ['   share ', C.dim], [n2(A6[RV][RV]), AC, 700]], 14, sy, sw, sz);
+        } else if (k === 1) {
+          if (stage(RV) === 1) flow(ctx, [['river asks: its six scores', SC, 700]], 14, sy, sw, sz);
+          else if (stage(RV) === 2) flow(ctx, [['after softmax, river’s row adds up to ', C.dim], [n2(VZ.sum(A6[RV])), AC, 700]], 14, sy, sw, sz);
+        } else if (k === 4) flow(ctx, [['36 numbers, all computed from 6 word vectors: nothing to learn', C.dim]], 14, sy, sw, sz);
+        else {
+          var b = best(st.row);
+          flow(ctx, k === 0 ? [['the row of bank: ', C.dim], ['it adds up to ' + n2(VZ.sum(A6[BK])), AC, 700]]
+            : [['“' + toks[st.row] + '” gives ', C.dim], [n2(A6[st.row][st.row]), AC, 700], [' to itself', C.dim]].concat(b[1] === st.row ? [] : [[' and ', C.dim], [n2(b[0]), AC, 700], [' to “' + toks[b[1]] + '”', C.dim]]), 14, sy, sw, sz);
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 4. self-attention, line by line */
+  (function () {
+    var LINES = ['Q = X @ Wq', 'K = X @ Wk', 'V = X @ Wv', 'S = Q @ K.T / sqrt(2)', 'A = softmax(S)', 'Z = A @ V'];
+    var M = M4, BK = 2, RV = 1, R2 = Math.sqrt(DK), OTHERS = [0, 1, 3];
+    function wf(v) { return nd(v, v % 1 === 0 ? 0 : 1); }
+    function bw(v) { var t = wf(v); return t.charAt(0) === '−' ? '(' + t + ')' : t; }
+    var PAN = {
+      X: { M: M.X, color: C.ink, title: 'X: word vectors', rl: true },
+      Wq: { M: WQ, color: QC, title: 'Wq', fmt: wf, max: 1.6 }, Wk: { M: WK, color: KC, title: 'Wk', fmt: wf, max: 1.6 }, Wv: { M: WV, color: VC, title: 'Wv', fmt: wf, max: 1.6 },
+      Q: { M: M.Q, color: QC, title: 'Q: queries', rl: 'first' }, K: { M: M.K, color: KC, title: 'K: keys' }, V: { M: M.V, color: VC, title: 'V: values', rl: 'first' },
+      S0: { M: M.S0, color: SC, title: 'Q @ K.T', rl: true, cl: true, max: 3.5 }, S: { M: M.S, color: SC, title: 'S: scores', rl: true, cl: true, max: 3.5 },
+      A: { M: M.A, color: AC, title: 'A: shares', rl: true, cl: true, max: 1 }, Z: { M: M.Z, color: VC, title: 'Z: new vectors' }
+    };
+    var TWO = { 0: [['X'], ['Wq', 'Wk', 'Wv']], 1: [['X', 'Q'], ['Wq']], 2: [['X', 'K'], ['Wk']], 3: [['X', 'V'], ['Wv']], 4: [['Q', 'K'], ['S0']], 5: [['Q', 'K'], ['S0']], 6: [['Q', 'K'], ['S']], 7: [['S'], ['A']], 8: [['A'], ['V', 'Z']], 10: [['A'], ['V', 'Z']] };
+    var ONE = { 0: ['X', 'Wq', 'Wk', 'Wv'], 1: ['X', 'Wq', 'Q'], 2: ['X', 'Wk', 'K'], 3: ['X', 'Wv', 'V'], 4: ['Q', 'K', 'S0'], 5: ['Q', 'K', 'S0'], 6: ['Q', 'K', 'S'], 7: ['S', 'A'], 8: ['A', 'V', 'Z'], 10: ['A', 'V', 'Z'] };
+    var MAKE = { 1: ['Wq', 'Q', WQ, M.Q, QC, BK, [1.6, 2.6, 3.0, 0.3]], 2: ['Wk', 'K', WK, M.K, KC, RV, [0.9, 1.5, 1.9, 0.2]], 3: ['Wv', 'V', WV, M.V, VC, BK, [0.5, 0.9, 1.1, 0.15]] };
+    var SHAPE = ['X: 4 × 2', 'Q: 4 × 2', 'K: 4 × 2', 'V: 4 × 2', 'S: 4 × 4', 'S: 4 × 4', 'S: 4 × 4', 'A: 4 × 4', 'Z: 4 × 2', 'Z: 4 × 2', 'Z: 4 × 2'];
+    var COLS = T(M.A).map(function (c) { return VZ.sum(c); });
+    /* the largest share that a word gives to another word */
+    function away(i) { var b = -1; M.A[i].forEach(function (v, j) { if (j !== i && (b < 0 || v > M.A[i][b])) b = j; }); return [M.A[i][b], b]; }
+    var WINNER = VZ.argmax(TK.map(function (_, i) { return away(i)[0]; }));
+    /* "across: 0.050 × 0.10 + 0.481 × 2.20 + ... = 1.74": the mix of line 6 for one word, with the shares to three places */
+    function zLine(q, axis, upTo) {
+      var o = [[axis ? 'up:     ' : 'across: ', C.dim]];
+      TK.forEach(function (_, j) { if (upTo == null || j < upTo) o.push([(j ? ' + ' : '') + n3(M.A[q][j]), AC, 700], [' × ' + br(M.V[j][axis]), VC]); });
+      if (upTo == null || upTo > 4) o.push([' = ', C.dim], [n2(M.Z[q][axis]), VC, 700]);
+      return o;
+    }
+    VZ.stage('#v-qkv', {
+      title: 'Self-attention, line by line', height: function (w) { return w < 620 ? 560 : w < 850 ? 424 : 304; }, state: { q: BK },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { q: BK }, say: 'Six lines of code, and the data they start from. <b>X</b> holds four words with two numbers each. “Bank” asks, so its row has a blue frame. The three small matrices are <b>held still</b> here. Training would change only them.' },
+          { set: { q: BK }, dur: 4.6, say: '<b>Line 1</b> makes the queries. Multiply bank’s row of X with each column of Wq: 1.10 × 1 + 1.10 × 1 = <em class="m-x">2.20</em>, then 1.10 × 1 + 1.10 × 0 = <em class="m-x">1.10</em>. This is “row times column” from week 3. Every word gets a query.' },
+          { set: { q: BK }, dur: 2.8, say: '<b>Line 2</b> makes the keys in the same way, with Wk. Read the key of “river”: 2.20 × 1 + 0.30 × 0 = 2.20, then 2.20 × (−0.5) + 0.30 × (−1) = −1.40. Its key is <em class="m-t">(2.20, −1.40)</em>.' },
+          { set: { q: BK }, dur: 1.8, say: function () { return '<b>Line 3</b> makes the values, with Wv. Bank’s value is <em>' + pt(M.V[BK]) + '</em>. Now every word has three views: what it looks for, what it offers, and what it hands over.'; } },
+          { set: { q: BK }, dur: 4.6, say: function () { return '<b>Line 4</b>, first half: the scores. Take bank’s <em class="m-x">query</em> and river’s <em class="m-t">key</em>: 2.20 × 2.20 + 1.10 × (−1.40) = ' + eS(n2(M.S0[BK][RV])) + '. Then the rest of bank’s row. The grid gets one row for each word that asks.'; } },
+          { set: { q: BK }, dur: 0.8,
+            say: function () { return 'The score from “bank” to “river” is ' + n2(M.S0[BK][RV]) + '. Now “river” asks, and “bank” is the word it looks at. <b>What is the score from “river” to “bank”?</b>'; },
+            ask: { options: ['Also ' + n2(M4.S0[2][1]), 'Another number'], answer: 1, dur: 3.6,
+              why: function () { return '<b>Another number:</b> ' + eS(n2(M.S0[RV][BK])) + '. It uses river’s query and bank’s key: 2.50 × 1.10 + 2.20 × (−1.65). Each direction uses another pair of vectors. <b>Attention is directed.</b>'; } } },
+          { set: { q: BK }, dur: 2, say: function () { return '<b>Line 4</b>, second half: every score is divided by √2 = 1.41. So ' + n2(M.S0[BK][RV]) + ' becomes ' + eS(n2(M.S[BK][RV])) + ', and ' + n2(M.S0[RV][BK]) + ' becomes ' + n2(M.S[RV][BK]) + '. The reason for this division comes in section 4.'; } },
+          { set: { q: BK }, dur: 0.8,
+            say: '<b>Line 5</b> is softmax. It turns scores into shares that add up to 1. But a grid has rows and columns. <b>Over what does softmax share out one unit?</b>',
+            ask: { options: ['Each row', 'Each column', 'The whole grid'], answer: 0, dur: 4,
+              why: function () { return '<b>Each row.</b> A row belongs to one word that asks, and that word has one unit to share. Every row adds up to <em class="m-w">1.00</em>. The columns add up to ' + COLS.slice(0, 3).map(n2).join(', ') + ' and ' + n2(COLS[3]) + '.'; } } },
+          { set: { q: BK }, dur: 4.6, say: function () { return '<b>Line 6</b> mixes the values. For “bank”: multiply each share with the value of its word, and add. Across gives <em>' + n2(M.Z[BK][0]) + '</em> and up gives <em>' + n2(M.Z[BK][1]) + '</em>. The arithmetic writes the shares with three places.'; } },
+          { set: { q: BK }, dur: 2.6, say: function () { return '<b>Line 6 is the pull board of section 1.</b> The green pegs stand at the four values. The bands carry bank’s shares: ' + n2(M.A[BK][RV]) + ' to “river”, ' + n2(M.A[BK][3]) + ' to “flooded”. The ring rests at <em>' + pt(M.Z[BK]) + '</em>.'; } },
+          { set: { q: BK }, say: function (st) {
+            var a = away(st.q);
+            return st.q === WINNER ? '<b>Found it.</b> “' + cap(TK[st.q]) + '” gives ' + eA(n2(a[0])) + ' to “' + TK[a[1]] + '”. No word gives more to another word. Remember: these matrices were picked by hand, so the pattern has no meaning yet.'
+              : '<b>Your turn.</b> Choose the word that asks. <b>Which word gives the largest share to another word?</b> “' + cap(TK[st.q]) + '” gives at most ' + eA(n2(a[0])) + ' to another word, “' + TK[a[1]] + '”.';
+          } }
+        ] },
+        { type: 'seg', key: 'q', label: 'Asking word', options: TK.map(function (w, i) { return [i, w]; }), from: 10 }
+      ],
+      watch: function (st) {
+        var k = st.step, q = k === 10 ? st.q : BK, j = VZ.argmax(M.A[q]), known = k > 7 || (k === 7 && st.pick != null);
+        return [['asks', TK[q], 'x'], ['newest grid', SHAPE[k]], ['largest share', known ? n2(M.A[q][j]) + ' to ' + (j === q ? 'itself' : TK[j]) : '?', 'w']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, wide = s.w >= 760, k = st.step, t = s.stepT, q = k === 10 ? st.q : BK, done = st.pick != null;
+        var rh = nw ? 21 : 24, LB = { x: 14, y: 12, w: wide ? 250 : Math.min(s.w - 28, 330) }, lh = 6 * rh + 14;
+        var pc = [0, 1, 2, 3, 3, 3, 4, done ? 5 : 4, -1, -1, -1][k], last = [-1, 0, 1, 2, 2, 2, 3, done ? 4 : 3, 5, 5, 5][k];
+        VZ.listing(ctx, LB, LINES, { pc: pc, last: last, rowH: rh });
+        var area = wide ? { x: LB.w + 44, y: 10, w: s.w - LB.w - 58 } : { x: 14, y: 12 + lh + 8, w: s.w - 28 };
+        var ST = wide ? { x: area.x, y: s.h - 50, w: area.w } : nw ? { x: 14, y: s.h - 64, w: s.w - 28 } : { x: LB.w + 40, y: 26, w: s.w - LB.w - 54 };
+        var sz = nw ? 11.5 : 12.5, slh = nw ? 17 : 19, ch = nw ? 24 : 28, gs = nw ? 11.5 : 12, y2;
+        function strip(parts, line) { return flow(ctx, parts, ST.x, line == null ? ST.y : line, ST.w, sz); }
+
+        if (k === 9) {   /* line 6 on the pull board: the pegs stand at the values */
+          var PB = wide ? { x: area.x - 12, y: 4, w: area.w + 12, h: s.h - 62 } : { x: 4, y: area.y - 4, w: s.w - 8, h: s.h - area.y - (nw ? 62 : 4) };
+          var labs = [[10, 2, 'left'], [0, -14, 'center'], [-11, -13, 'right'], [10, 2, 'left']];
+          var pegs = TK.map(function (w, i) { return { n: w, p: M.V[i], color: VC, lab: labs[i] }; });
+          var pos = mixp(M.V[BK], M.Z[BK], VZ.prog(t, 1.2, 0.7)), bp = VZ.prog(t, 0.5, 0.1);
+          board(ctx, PB, { pegs: pegs, bands: TK.map(function (_, j) { return { to: M.V[j], w: M.A[BK][j], p: bp }; }), ring: pos, home: M.V[BK], rest: t >= 1.9 ? M.Z[BK] : null,
+            xr: [-0.4, 2.8], yr: [-0.3, 2.1], xl: 'first number of the value', yl: 'second number' });
+          strip([['bank’s new vector: the weighted average of the four values = ', C.dim], [pt(M.Z[BK]), VC, 700]]);
+          return;
+        }
+
+        /* where the grids of this step stand: in one row if the cells stay wide enough, else in two rows */
+        function lay(rows) {
+          var out = {}, y = area.y, minCw = 1e9, GAP = 20, LW = 54;
+          rows.forEach(function (row) {
+            var cols = 0, fixed = GAP * (row.length - 1), th = 0, hmax = 0;
+            var ds = row.map(function (id, i) { var p = PAN[id]; return { id: id, cols: p.M[0].length, rows: p.M.length, rl: p.rl === true || (p.rl === 'first' && i === 0), cl: !!p.cl, extra: id === 'A' && k === 7 ? 40 : 0 }; });
+            ds.forEach(function (d) { cols += d.cols; fixed += (d.rl ? LW : 0) + d.extra; if (d.cl) th = 18; });
+            var cw = Math.min(nw ? 56 : 62, (area.w - fixed) / cols), x = area.x; minCw = Math.min(minCw, cw);
+            ds.forEach(function (d) { out[d.id] = { x: x, y: y + 20, cw: cw, th: th, rl: d.rl, cl: d.cl }; x += (d.rl ? LW : 0) + d.cols * cw + d.extra + GAP; hmax = Math.max(hmax, 20 + th + d.rows * ch); });
+            y += hmax + (k === 7 ? 26 : 10);
+          });
+          out.minCw = minCw; out.bottom = y; return out;
+        }
+        var L = nw ? lay(TWO[k]) : lay([ONE[k]]); if (!nw && L.minCw < 46) L = lay(TWO[k]);
+        if (wide) ST.y = Math.min(ST.y, L.bottom + 14);   /* on a wide board the arithmetic stands directly under the grids */
+        function panel(id, o) {
+          var p = PAN[id], l = L[id]; o = o || {};
+          return grid(ctx, o.M || p.M, l.x, l.y, { cw: l.cw, ch: ch, th: l.th, color: p.color, max: p.max || 2.5, fmt: p.fmt, title: o.title || p.title, size: gs,
+            rowLabels: l.rl ? TK : null, colLabels: l.cl ? TK : null, hiRow: l.rl ? q : null, show: o.show, text: o.text });
+        }
+        function rowOrder(r, row) { return OTHERS.filter(function (x) { return x !== row; }).concat(row === BK ? [] : [BK]).indexOf(r); }
+        var g, g2, g3;
+
+        if (k === 0) {
+          var a0 = VZ.prog(t, 0.5);
+          g = panel('X', { show: function () { return a0; } }); frame(ctx, g.rowRect(BK), QC, 2);
+          ['Wq', 'Wk', 'Wv'].forEach(function (id) { g2 = panel(id, { show: function () { return a0; } }); });
+          VZ.text(ctx, 'picked by hand, held still', L.Wq.x, L.Wq.y + L.Wq.th + 2 * ch + 13, { size: 11.5, color: C.dim });
+          strip([['bank asks. Its row of X: ', C.dim], [pt(M.X[BK]), C.ink, 700]]);
+        } else if (k <= 3) {   /* lines 1 to 3: a row of X times a small matrix */
+          var mk = MAKE[k], Wm = mk[2], row = mk[5], tt = mk[6], x = M.X[row], col = mk[4];
+          g = panel('X'); g2 = panel(mk[0]);
+          g3 = panel(mk[1], { show: function (r, c) { return r === row ? (t >= tt[c] ? 1 : 0) : (t >= tt[2] + rowOrder(r, row) * tt[3] ? 1 : 0); } });
+          frame(ctx, g.rowRect(BK), QC, 2); if (row !== BK && t < tt[2]) frame(ctx, g.rowRect(row), col, 2);
+          var cNow = t < tt[0] + 0.2 ? 0 : t < tt[1] + 0.2 ? 1 : -1;
+          if (cNow >= 0) { frame(ctx, g2.colRect(cNow), C.white, 2); frame(ctx, g3.rect(row, cNow), C.white, 2); }
+          frame(ctx, g3.rowRect(BK), QC, 2, t >= tt[2] ? 1 : 0.35);
+          var line = function (c) { return [[TK[row] + ': ', C.dim], [n2(x[0]) + ' × ' + bw(Wm[0][c]) + ' + ' + n2(x[1]) + ' × ' + bw(Wm[1][c]), C.ink]].concat(t >= tt[c] ? [[' = ', C.dim], [n2(mk[3][row][c]), col, 700]] : []); };
+          y2 = ST.y; if (t >= 0.3) y2 = strip(line(0));
+          if (t >= tt[0] + 0.2) y2 = strip(line(1), y2 + slh);
+          if (t >= tt[2] + 0.6) strip([[mk[1] + (s.w < 330 ? ': 4 × 2' : ': 4 rows, 2 columns') + '. One row for each word.', C.dim]], y2 + slh);
+        } else if (k <= 6) {   /* line 4: every query with every key, then the division */
+          var p6 = k === 6 ? VZ.prog(t, 1, 0.4) : 0, Sm = M.S0.map(function (r, i) { return r.map(function (v, j) { return VZ.lerp(v, M.S[i][j], p6); }); });
+          g = panel('Q'); g2 = panel('K');
+          g3 = panel(k === 6 ? 'S' : 'S0', { M: Sm, title: k === 6 ? 'S = Q @ K.T / sqrt(2)' : 'Q @ K.T',
+            show: function (r, c) {
+              if (k === 6) return 1;
+              if (r === BK) return k === 5 ? 1 : c === RV ? (t >= 2.4 ? 1 : 0) : (t >= 3.0 + [0, 2, 3].indexOf(c) * 0.25 ? 1 : 0);
+              if (k === 4 || !done) return 0;
+              return r === RV && c === BK ? (t >= 1.6 ? 1 : 0) : (t >= 2.2 + [0, 1, 3].indexOf(r) * 0.25 ? 1 : 0);
+            },
+            text: function (r, c) { return k === 5 && !done && r === RV && c === BK ? '?' : null; } });
+          frame(ctx, g.rowRect(BK), QC, 2); frame(ctx, g3.rowRect(BK), QC, 2);
+          if (k === 4) {
+            if (t < 3.0) { frame(ctx, g2.rowRect(RV), KC, 2); frame(ctx, g3.rect(BK, RV), C.white, 2); }
+            var qb = M.Q[BK], kr = M.K[RV], p1 = qb[0] * kr[0], p2 = qb[1] * kr[1];
+            var parts = [['bank → river: ', C.dim], [n2(qb[0]), QC, 700], [' × ', C.dim], [br(kr[0]), KC, 700], [' + ', C.dim], [n2(qb[1]), QC, 700], [' × ', C.dim], [br(kr[1]), KC, 700]];
+            if (t >= 1.5) parts.push([' = ', C.dim], [n2(p1) + (p2 < 0 ? ' − ' : ' + ') + n2(Math.abs(p2)), C.ink]);
+            if (t >= 2.4) parts.push([' = ', C.dim], [n2(M.S0[BK][RV]), SC, 700]);
+            y2 = ST.y; if (t >= 0.4) y2 = strip(parts);
+            if (t >= 3.9) strip([['S: 4 by 4. One row for each word that asks.', C.dim]], y2 + slh);
+          } else if (k === 5) {
+            frame(ctx, g3.rect(BK, RV), C.white, 2); frame(ctx, g3.rect(RV, BK), C.white, 2);
+            if (done) {
+              frame(ctx, g.rowRect(RV), QC, 1.5, 0.7); frame(ctx, g2.rowRect(BK), KC, 2);
+              var qr = M.Q[RV], kb = M.K[BK], r1 = qr[0] * kb[0], r2 = qr[1] * kb[1];
+              var pr = [['river → bank: ', C.dim], [n2(qr[0]), QC, 700], [' × ', C.dim], [br(kb[0]), KC, 700], [' + ', C.dim], [n2(qr[1]), QC, 700], [' × ', C.dim], [br(kb[1]), KC, 700]];
+              if (t >= 0.9) pr.push([' = ', C.dim], [n2(r1) + (r2 < 0 ? ' − ' : ' + ') + n2(Math.abs(r2)), C.ink]);
+              if (t >= 1.6) pr.push([' = ', C.dim], [n2(M.S0[RV][BK]), SC, 700]);
+              strip(pr);
+            } else strip([['bank → river: ', C.dim], [n2(M.S0[BK][RV]), SC, 700], ['   river → bank: ', C.dim], ['?', SC, 700]]);
+          } else {
+            y2 = strip([['every score ÷ √2 = ', C.dim], [n2(R2), C.ink, 700]]);
+            if (t >= 1.2) strip([['bank → river: ', C.dim], [n2(M.S0[BK][RV]) + ' ÷ ' + n2(R2), C.ink], [' = ', C.dim], [n2(M.S[BK][RV]), SC, 700]], y2 + slh);
+          }
+        } else if (k === 7) {   /* line 5: softmax on each row */
+          g = panel('S'); frame(ctx, g.rowRect(BK), QC, 2);
+          var rowOn = function (r) { return done && (r === BK ? t >= 1.4 + 3 * 0.2 : t >= 2.4 + OTHERS.indexOf(r) * 0.25); };
+          g2 = panel('A', { show: function (r, c) { if (!done) return 0; return r === BK ? (t >= 1.4 + c * 0.2 ? 1 : 0) : (t >= 2.4 + OTHERS.indexOf(r) * 0.25 ? 1 : 0); } });
+          frame(ctx, g2.rowRect(BK), QC, 2);
+          var sx = g2.x + g2.w + 22;
+          VZ.text(ctx, 'sum', sx, g2.y - 9, { size: 11.5, color: C.dim, align: 'center' });
+          TK.forEach(function (_, r) { VZ.text(ctx, rowOn(r) ? n2(VZ.sum(M.A[r])) : '?', sx, g2.y + r * ch + ch / 2, { size: gs, mono: true, color: rowOn(r) ? AC : C.dim, weight: 700, align: 'center' }); });
+          if (done && t >= 3.4) {
+            VZ.text(ctx, 'sum', g2.x - 7, g2.y + g2.h + 13, { size: 11.5, color: C.dim, align: 'right' });
+            COLS.forEach(function (v, c) { VZ.text(ctx, n2(v), g2.x + c * g2.cw + g2.cw / 2, g2.y + g2.h + 13, { size: gs, mono: true, color: C.dim, align: 'center' }); });
+          }
+          var ex = M.S[BK].map(Math.exp), et = VZ.sum(ex);
+          if (!done) strip([['bank’s scores: ', C.dim], [M.S[BK].map(n2).join(', '), SC, 700]]);
+          else {
+            y2 = ST.y; if (t >= 0.3) y2 = strip([['bank’s row, e to each score: ', C.dim], [ex.map(n2).join(', '), C.ink]]);
+            if (t >= 1.0) strip([['÷ their total ' + n2(et) + ': ', C.dim], [M.A[BK].map(n2).join(', '), AC, 700]], y2 + slh);
+          }
+        } else {   /* line 6 (and the last step): the shares mix the values */
+          g = panel('A'); g2 = panel('V');
+          g3 = panel('Z', { show: function (r, c) { if (k === 10) return 1; return r === BK ? (t >= (c ? 3.0 : 2.2) ? 1 : 0) : (t >= 3.4 + OTHERS.indexOf(r) * 0.2 ? 1 : 0); } });
+          frame(ctx, g.rowRect(q), QC, 2); frame(ctx, g3.rowRect(q), VC, 2);
+          if (k === 8) {
+            y2 = ST.y; if (t >= 0.4) y2 = strip(zLine(BK, 0, t >= 2.2 ? null : Math.floor((t - 0.4) / 0.4) + 1));
+            if (t >= 2.4) strip(zLine(BK, 1, t >= 3.0 ? null : 4), y2 + slh);
+          } else { y2 = strip(zLine(q, 0)); strip(zLine(q, 1), y2 + slh); }
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 5. a score is a sum of d products */
+  (function () {
+    var q = RW.q, k1 = RW.keys[0], walks = RW.walks, PROD = [0, 1, 2, 3].map(function (i) { return q[i] * k1[i]; });
+    /* how many numbers have been added for key j now, the size of the chart, and how far the division has come */
+    function view(st, t) {
+      var k = st.step, done = st.pick != null, N = 4, Y = 4, up = [], j;
+      for (j = 0; j < 8; j++) up.push(0);
+      if (k === 1) up[0] = VZ.clamp((t - 0.6) / 0.9, 0, 4);
+      else if (k === 2) for (j = 0; j < 8; j++) up[j] = j === 0 ? 4 : 4 * VZ.lin(t, 0.3, 0.2 + (j - 1) * 0.3);
+      else if (k === 3) { var a = VZ.prog(t, 0.9, 0.2), u = VZ.lerp(4, 64, VZ.lin(t, 2.2, 1.2)); N = VZ.lerp(4, 64, a); Y = VZ.lerp(4, 18, a); for (j = 0; j < 8; j++) up[j] = u; }
+      else if (k === 4) {
+        if (!done) { N = 64; Y = 18; for (j = 0; j < 8; j++) up[j] = 64; }
+        else { var b = VZ.prog(t, 0.9, 0.2), u2 = VZ.lerp(64, 256, VZ.lin(t, 2.2, 1.2)); N = VZ.lerp(64, 256, b); Y = VZ.lerp(18, 34, b); for (j = 0; j < 8; j++) up[j] = u2; }
+      } else if (k >= 5) { N = 256; Y = 34; for (j = 0; j < 8; j++) up[j] = 256; }
+      var norm = k === 5 ? VZ.prog(t, 1.2, 0.3) : 0;
+      if (k === 5) Y = VZ.lerp(34, 3.6, norm);
+      return { N: N, Y: Y, up: up, norm: norm, d: k === 6 ? st.d : Math.max(0, Math.round(up[7] || up[0])) };
+    }
+    function at(j, x) { var i = Math.floor(x), f = x - i, w = walks[j]; return i >= 256 ? w[256] : w[i] + (w[i + 1] - w[i]) * f; }   /* the sum of key j after x numbers (x may lie between two) */
+    function scoresAt(v, k) { return walks.map(function (_, j) { return at(j, k === 6 ? v.d : v.up[j]); }); }
+    VZ.stage('#v-walk', {
+      title: 'A score is a sum of d products', height: function (w) { return w < 620 ? 452 : 372; }, state: { d: 64 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { d: 64 }, say: 'One <em class="m-x">query</em> and eight <em class="m-t">keys</em>, filled with random numbers with a spread of about 1, as in a new model. A score is a dot product: multiply number by number, then add. We start with <b>d = 4</b> numbers in each vector.' },
+          { set: { d: 64 }, dur: 5, say: function () { return 'The score of <b>key 1</b>, slowly. Four products, added one at a time: ' + PROD.map(n2).join(', ') + '. The line shows the sum after each one. It ends at about ' + eS(n1(walks[0][4])) + ': that is the score.'; } },
+          { set: { d: 64 }, dur: 3, say: function () { var sc = RW.scores(4); return 'The other seven keys, faster. Each key gets its own line and its own score. With d = 4 the eight scores lie between ' + eS(n1(VZ.min(sc))) + ' and ' + eS(n1(VZ.max(sc))) + '.'; } },
+          { set: { d: 64 }, dur: 4.6, say: function () { var sc = RW.scores(64); return 'Now each vector grows to <b>64 numbers</b>. It keeps its first four. The lines go on, each adding 60 more products. The scores now lie between ' + eS(n1(VZ.min(sc))) + ' and ' + eS(n1(VZ.max(sc))) + '. The dashed curves mark the typical distance: √64 = 8.'; } },
+          { set: { d: 64 }, dur: 0.8,
+            say: 'The vectors grow again, to <b>256 numbers</b>. That is four times as long as 64. <b>How far from 0 is a typical score now?</b>',
+            ask: { options: ['About 16', 'About 32', 'About 256'], answer: 0, dur: 4.2,
+              why: function () { var sc = RW.scores(256); return '<b>About 16</b>, which is √256. Four times as many products make the sum only twice as wide: plus and minus cancel in part. The scores lie between ' + n1(VZ.min(sc)) + ' and ' + eS(n1(VZ.max(sc))) + '.'; } } },
+          { set: { d: 64 }, dur: 2, say: 'So the sum of n products is typically about √n in size. Now <b>divide each sum by √n</b>. All eight lines stay in one flat band, at every length. This division is the one in line 4 of the listing.' },
+          { set: { d: 64 }, say: function (st) {
+            var r = Math.sqrt(st.d);
+            return st.d === 100 ? '<b>Found it.</b> With d = 100 the typical distance is √100 = <em class="m-b">10</em>. To double it again you need 400 numbers, not 200.'
+              : '<b>Your turn.</b> Move d. The marker shows the eight scores for vectors with d numbers. <b>Find the d at which the typical distance is exactly 10.</b> Now √' + st.d + ' = ' + eS(n1(r)) + ': ' + (r < 10 ? 'go up.' : 'go down.');
+          } }
+        ] },
+        { type: 'slider', key: 'd', label: 'Numbers in a vector, d', min: 1, max: 256, step: 1, value: 64, fmt: function (v) { return String(Math.round(v)); }, from: 6 }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, v = view(st, t), sc = scoresAt(v, k), some = k > 1 || (k === 2 && t > 2.4), d = k < 3 ? 4 : v.d;
+        return [['d', String(d)], ['typical size, √d', n1(Math.sqrt(d))], ['lowest', some ? n1(VZ.min(sc)) : '…', 'b'], ['highest', some ? n1(VZ.max(sc)) : '…', 'b']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, v = view(st, t), done = st.pick != null, dS = k < 3 ? 4 : v.d;
+        /* the band above the chart: the first four numbers of the query and of key 1, and their products */
+        var lw = nw ? 62 : 74, cw = Math.min(64, (Math.min(s.w, 520) - 28 - lw) / 4), bx = 14, by = 10, bh = 23;
+        var rowsB = [['query', q, QC], ['key 1', k1, KC], ['product', PROD, SC]];
+        rowsB.forEach(function (rw, ri) {
+          var y = by + ri * (bh + 2);
+          VZ.text(ctx, rw[0], bx + lw - 8, y + bh / 2, { size: 12, color: rw[2], align: 'right', weight: 700 });
+          for (var i = 0; i < 4; i++) {
+            var on = ri < 2 ? 1 : k > 1 ? 1 : k === 1 ? (t >= 0.6 + i * 0.9 ? 1 : 0) : 0, fill = VZ.mix(C.panel, rw[2], on ? 0.1 + 0.3 * Math.min(1, Math.abs(rw[1][i]) / 1.5) : 0);
+            VZ.rrect(ctx, bx + lw + i * cw + 1, y + 1, cw - 2, bh - 2, 4, { fill: fill, alpha: on ? 1 : 0.6 });
+            if (on) VZ.text(ctx, n2(rw[1][i]), bx + lw + i * cw + cw / 2, y + bh / 2 + 0.5, { size: 12, mono: true, align: 'center', color: C.ink });
+            if (k === 1 && ri === 2 && t >= 0.6 + i * 0.9 - 0.5 && t < 0.6 + i * 0.9) frame(ctx, { x: bx + lw + i * cw, y: by, w: cw, h: 3 * (bh + 2) - 2 }, C.white, 1.5);
+          }
+        });
+        var more = dS > 4 ? '… and ' + (dS - 4) + ' more' : 'd = 4', mx = bx + lw + 4 * cw + 10;
+        if (s.w - mx > 96) VZ.text(ctx, more, mx, by + bh / 2, { size: 12, color: C.dim });
+        if (k === 1 && s.w - mx > 150) { var done4 = Math.min(4, Math.floor((t - 0.6) / 0.9) + 1); if (done4 > 0) flow(ctx, [['sum so far: ', C.dim], [n1(walks[0][done4]), SC, 700]], mx, by + 2 * (bh + 2) + bh / 2, s.w - mx - 10, 12.5); }
+
+        /* the chart and, beside or under it, the eight scores */
+        var top = by + 3 * (bh + 2) + 8, listH = nw ? 66 : 0, listW = nw ? 0 : 172;
+        var P = VZ.plot(ctx, { x: 4, y: top, w: s.w - 8 - listW, h: s.h - top - listH - 4 }, { xmin: 0, xmax: v.N, ymin: -v.Y, ymax: v.Y, xlabel: 'numbers added so far', ylabel: v.norm > 0.5 ? 'the sum ÷ √n' : 'the sum so far', xticks: v.N < 4.05 ? [0, 1, 2, 3, 4] : null, xfmt: function (x) { return String(Math.round(x * 10) / 10); } });
+        function yOf(val, n) { return v.norm > 0 && n > 0 ? val / (1 + v.norm * (Math.sqrt(n) - 1)) : val; }   /* the division by √n arrives little by little */
+        ctx.save(); ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+        /* the typical distance, +√n and −√n */
+        var edge = k === 3 || (k === 4 && done) ? v.up[0] : k >= 4 ? v.N : 0;
+        if (edge > 4 || k >= 4) [1, -1].forEach(function (sg) {
+          ctx.beginPath(); for (var n = 0; n <= edge; n += Math.max(0.5, edge / 120)) { var px = P.X(n), py = P.Y(yOf(sg * Math.sqrt(n), n)); if (n) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+          ctx.strokeStyle = C.dim; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]);
+        });
+        walks.forEach(function (w, j) {
+          var end = k === 6 ? 256 : v.up[j]; if (end <= 0) return;
+          ctx.beginPath(); ctx.moveTo(P.X(0), P.Y(0));
+          var stepN = v.N > 80 ? 1 : 1, n;
+          for (n = 1; n <= Math.floor(end); n += stepN) ctx.lineTo(P.X(n), P.Y(yOf(w[n], n)));
+          if (end > Math.floor(end)) ctx.lineTo(P.X(end), P.Y(yOf(at(j, end), end)));
+          ctx.strokeStyle = VZ.alpha(SC, j === 0 ? 1 : 0.62); ctx.lineWidth = j === 0 ? 2.5 : 1.5; ctx.lineJoin = 'round'; ctx.stroke();
+        });
+        ctx.restore();
+        var dd = k === 6 ? st.d : null;
+        if (dd != null) VZ.line(ctx, P.X(dd), P.y, P.X(dd), P.y + P.h, { color: C.amber, width: 1.5, dash: [4, 4] });
+        walks.forEach(function (w, j) {
+          var end = k === 6 ? st.d : v.up[j]; if (end <= 0) return;
+          var val = yOf(at(j, end), end); if (Math.abs(val) > v.Y) return;
+          VZ.circle(ctx, P.X(end), P.Y(val), j === 0 ? 4.5 : 3.5, { fill: SC, stroke: C.bg, width: 1 });
+        });
+        if (k === 1) for (var i2 = 1; i2 <= 4; i2++) if (t >= 0.6 + (i2 - 1) * 0.9 + 0.5) VZ.text(ctx, n1(walks[0][i2]), P.X(i2) - 6, P.Y(walks[0][i2]) - 11, { size: 11.5, mono: true, color: SC, align: 'right', weight: 600 });
+        /* a name for the dashed curve, with a pointer */
+        var lab = k === 3 && t >= 3.5 ? '√64 = 8' : k === 4 && !done ? '√64 = 8' : k === 4 && t >= 3.5 ? '√256 = 16' : k === 5 && v.norm >= 1 ? 'one band, at every length' : k === 6 ? '√' + st.d + ' = ' + n1(Math.sqrt(st.d)) : '';
+        if (lab) {
+          var n0 = k === 6 ? st.d : v.N, lx = VZ.clamp(P.X(n0) - 12, P.x + 90, P.x + P.w - 10), ly = VZ.clamp(P.Y(yOf(Math.sqrt(n0), n0)) - 20, P.y + 14, P.y + P.h - 14);
+          VZ.label(ctx, lab, lx, ly, { color: C.ink, size: 12, align: 'right' });
+        }
+        /* the eight scores as numbers */
+        var some = k > 1 || k === 1, lx0 = nw ? 14 : s.w - listW + 6, ly0 = nw ? s.h - listH + 4 : top + 6;
+        VZ.text(ctx, k === 5 && v.norm > 0.5 ? 'the eight scores ÷ √' + dS : 'the eight scores' + (k >= 2 ? ', d = ' + dS : ''), lx0, ly0 + 8, { size: 12, weight: 700, color: SC });
+        walks.forEach(function (w, j) {
+          var end = k === 6 ? st.d : v.up[j], cx = nw ? lx0 + (j % 4) * ((s.w - 28) / 4) : lx0, cy = nw ? ly0 + 28 + Math.floor(j / 4) * 19 : ly0 + 30 + j * 21;
+          var have = end >= (k < 3 ? 4 : 1) && (k !== 1 || t >= 4.4), val = k === 5 ? yOf(at(j, end), end) : at(j, end);
+          VZ.text(ctx, (nw ? 'k' : 'key ') + (j + 1), cx, cy, { size: 11.5, color: C.dim });
+          VZ.text(ctx, some && have ? n1(val) : '…', cx + (nw ? 62 : 104), cy, { size: 12.5, mono: true, color: SC, weight: 600, align: 'right' });
+        });
+        if (!nw && k >= 3) VZ.text(ctx, 'typical: about ' + (k === 5 && v.norm > 0.5 ? '1' : n1(Math.sqrt(dS))), lx0, ly0 + 30 + 8 * 21 + 8, { size: 12, color: C.dim });
+      }
+    });
+  })();
+
+  /* ================================================================ 6. three lines, with and without the division */
+  (function () {
+    var DS = [4, 16, 64, 256], lineAt = 0, tl = 99, pullAt = 0;
+    /* Two runs of the same three lines. The run with the mistake differs in one thing: line 2 does not divide. */
+    var RUNS = { ok: { div: true, rounds: 4 }, nodiv: { div: false, rounds: 3 } };
+    function R(st) { return RUNS[st.run] || RUNS.ok; }
+    function lines(div) { return ['q, K = vectors(d)', div ? 's = K @ q / sqrt(d)' : 's = K @ q', 'a = softmax(s)']; }
+    function scores(d, div) { return RW.scores(d).map(function (v) { return div ? v / Math.sqrt(d) : v; }); }
+    function init(st) { st.r = -1; st.pc = 0; st.last = -1; st.s = null; st.a = null; st.hist = []; st.over = false; st.fixed = false; st.pull = false; lineAt = 0; }
+    function line(st) {
+      var k = st.pc, run = R(st);
+      if (k === 0) { st.r++; st.s = null; st.a = null; }
+      else if (k === 1) st.s = scores(DS[st.r], run.div);
+      else { st.a = VZ.softmax(st.s); var j = VZ.argmax(st.a); st.hist.push({ d: DS[st.r], max: st.a[j], key: j + 1 }); if (st.r >= run.rounds - 1) st.over = true; }
+      st.last = k; st.pc = (k + 1) % 3; lineAt = performance.now();
+    }
+    function finish(st) { do { line(st); } while (st.pc !== 0 && !st.over); }
+    /* the last round of the run with the mistake, done again as written: the fix */
+    var FIXD = DS[RUNS.nodiv.rounds - 1], FIXS = scores(FIXD, true), FIXA = VZ.softmax(FIXS), FIXMAX = VZ.max(FIXA);
+    /* eight pegs on a circle, for the picture of the pull board (their places are chosen by hand) */
+    var CIRC = VZ.range(8).map(function (j) { var an = -Math.PI / 2 + j * Math.PI / 4; return [Math.cos(an), Math.sin(an)]; });
+    function restOf(a) { var z = [0, 0]; a.forEach(function (v, j) { z[0] += v * CIRC[j][0]; z[1] += v * CIRC[j][1]; }); return z; }
+    function say(st) {
+      var run = R(st), bad = st.run === 'nodiv', d = DS[Math.max(0, st.r || 0)], h = st.hist || [], lastH = h[h.length - 1];
+      if (st.pull) {
+        var lead = '<b>The same weights, on a pull board.</b> Each peg is one key. The bands carry the weights of the round d = ' + (lastH ? lastH.d : d) + '. ';
+        if (st.fixed) return lead + 'The rose ring is where the mistake left it: on one peg. <b>The blue ring is the same round with the fix.</b> It rests among the pegs: the mix is back.';
+        if (!st.a) return lead + 'The weights of this round are not made yet. Press <b>Back to the bars</b> and run line 3.';
+        return lead + (lastH.max > 0.9 ? 'One band holds ' + eA(n2(lastH.max)) + ' of the elastic. The ring sits on that peg: nothing is mixed.' : 'No band holds more than ' + eA(n2(lastH.max)) + '. The ring rests among the pegs: several keys are mixed.');
+      }
+      if (st.fixed) return '<b>What went wrong.</b> Without the division, the scores for d = ' + FIXD + ' lie about 8 apart. Softmax turns such a gap into a factor of thousands. <b>The fix is on the board:</b> line 2 divides again. With it the largest weight is ' + eA(n2(FIXMAX)) + ', not ' + n2(lastH.max) + '.';
+      if (st.last === 0) return '<b>Line 1: the vectors.</b> One query and eight keys, each with <b>d = ' + d + '</b> numbers. They are the vectors of the last simulator, cut to their first ' + d + ' numbers.';
+      if (st.last === 1) {
+        var lo = n1(VZ.min(st.s)), hi = n1(VZ.max(st.s));
+        return bad ? '<b>Line 2, with the mistake.</b> Eight scores, each a sum of ' + d + ' products, and <u>no division</u>. They lie between ' + lo + ' and ' + eS(hi) + '.'
+          : '<b>Line 2: the scores.</b> Each is a sum of ' + d + ' products, divided by √' + d + ' = ' + n1(Math.sqrt(d)) + '. They lie between ' + lo + ' and ' + eS(hi) + '.';
+      }
+      if (st.last === 2) {
+        var prev = h.length > 1 ? h[h.length - 2].max : null;
+        if (bad) return '<b>Line 3: softmax.</b> The largest weight is ' + eA(n2(lastH.max)) + ', for key ' + lastH.key + '.' + (prev == null ? '' : ' It was ' + n2(prev) + ' in the round before.') + (st.over ? ' That is three rounds, and it rose every time. One key now takes nearly everything. Press <b>Show the fix</b>.' : ' Round d = ' + d + ' is done.');
+        return '<b>Line 3: softmax.</b> The largest weight is ' + eA(n2(lastH.max)) + ', for key ' + lastH.key + '. Round d = ' + d + ' is done.' + (st.over ? ' All four rounds stayed between ' + n2(VZ.min(h.map(function (x) { return x.max; }))) + ' and ' + n2(VZ.max(h.map(function (x) { return x.max; }))) + ', and another key won each time. Now choose the run “Without the division”.' : '');
+      }
+      if (bad) return '<b>This run has one mistake.</b> Line 2 has <u>lost its division</u> by √d. The rest is as written. Press <b>Next line</b> and watch the largest weight from round to round.';
+      return 'Three lines make eight scores and share out one unit. They run four times: with 4, 16, 64 and 256 numbers in each vector. <b>The amber line runs next.</b> Press <b>Next line</b>.';
+    }
+    VZ.stage('#v-scale', {
+      title: 'Three lines, with and without the division', settle: 2.6, height: function (w) { return w < 620 ? 510 : 356; }, state: { r: -1 },
+      runs: [['ok', 'The lines as written'], ['nodiv', 'Without the division', 'broken']],
+      init: init, reset: init,
+      controls: [
+        { type: 'steps', steps: [{ say: say }] },
+        { type: 'button', label: 'Next line ▸', primary: true, testClicks: 14, when: function (st) { return !st.over && !st.pull; }, onClick: function (st) { if (!st.over && !st.pull) line(st); } },
+        { type: 'button', label: 'Show the fix ▸', primary: true, when: function (st) { return st.over && st.run === 'nodiv' && !st.fixed; }, onClick: function (st) { if (st.over && st.run === 'nodiv') { st.fixed = true; lineAt = performance.now(); pullAt = lineAt; } } },
+        { type: 'button', label: 'Finish this round', when: function (st) { return !st.over && !st.pull; }, onClick: function (st) { if (!st.over && !st.pull) finish(st); } },
+        { type: 'button', label: 'Show it on the pull board', when: function (st) { return !!st.hist && st.hist.length >= 1 && !st.pull; }, onClick: function (st) { if (st.hist.length) { st.pull = true; pullAt = performance.now(); } } },
+        { type: 'button', label: 'Back to the bars', when: function (st) { return st.pull; }, onClick: function (st) { st.pull = false; } }
+      ],
+      watch: function (st) {
+        var d = DS[Math.max(0, st.r)], run = R(st), h = st.hist[st.hist.length - 1], div = run.div || st.fixed;
+        return [['round', (Math.max(0, st.r) + 1) + ' of ' + run.rounds], ['line 2 ÷', div ? '√' + d + ' = ' + n1(Math.sqrt(d)) : 'nothing', div ? 'o' : 'e'], ['d', String(d)],
+          ['top score', st.s ? n1(VZ.max(st.fixed ? FIXS : st.s)) : '…', 'b'], ['top weight', st.fixed ? n2(FIXMAX) : st.a ? n2(h.max) : '…', 'w']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, run = R(st), bad = st.run === 'nodiv', d = DS[Math.max(0, st.r)]; tl = clock(s, st.pull ? pullAt : lineAt);
+        var LW = nw ? s.w - 28 : Math.min(300, s.w * 0.4), LB = { x: 14, y: 12, w: LW };
+        var L = VZ.listing(ctx, LB, lines(run.div || st.fixed), { head: 'for d in [4, 16, 64, 256]:', pc: st.over ? -1 : st.pc, last: st.last, marks: bad ? { 1: st.fixed ? 'fixed' : 'mistake' } : null });
+        /* the largest weight of each round, as a small table that grows */
+        var hy = LB.y + L.h + 16, hx = 14, hw = LW;
+        VZ.text(ctx, 'largest weight in each round', hx, hy, { size: 12, weight: 700, color: AC });
+        DS.slice(0, run.rounds).forEach(function (dv, i) {
+          var cwid = hw / 4, x = hx + i * cwid, h = st.hist[i], isNew = h && i === st.hist.length - 1 && st.last === 2;
+          VZ.rrect(ctx, x + 1, hy + 12, cwid - 2, 44, 6, { fill: C.panel, stroke: i === st.r && !st.over ? C.amber : null, width: 1.5 });
+          VZ.text(ctx, 'd = ' + dv, x + cwid / 2, hy + 25, { size: 11.5, color: C.dim, align: 'center' });
+          VZ.text(ctx, h ? n2(h.max) : '…', x + cwid / 2, hy + 43, { size: 13.5, mono: true, weight: 700, align: 'center', color: h ? AC : C.dim, alpha: isNew ? VZ.prog(tl, 0.4, 1.1) : 1 });
+        });
+        if (st.fixed) VZ.label(ctx, 'with the fix, d = ' + FIXD + ': ' + n2(FIXMAX), hx, hy + 76, { color: VC, size: 12 });
+
+        var bx = nw ? 14 : LW + 40, bw = nw ? s.w - 28 : s.w - LW - 54, top = nw ? hy + (st.fixed ? 100 : 72) : 14, bot = s.h - 8;
+        if (st.pull) {   /* the weights of the last round as bands on eight pegs */
+          var PB = { x: bx, y: top, w: bw, h: bot - top }, a = st.a || null, p = VZ.prog(tl, 0.9, 0.2);
+          var pegs = CIRC.map(function (c, j) { return { n: 'k' + (j + 1), p: c, lab: [c[0] * 16, -c[1] * 16, 'center'], color: KC }; });
+          var z = a ? restOf(a) : [0, 0], zf = restOf(FIXA);
+          var P = board(ctx, PB, { bare: true, xr: [-1.45, 1.45], yr: [-1.35, 1.35], pegs: pegs,
+            bands: CIRC.map(function (c, j) { var wj = st.fixed ? FIXA[j] : a ? a[j] : null; return { to: c, w: wj }; }),
+            ring: st.fixed ? mixp(z, zf, p) : a ? mixp([0, 0], z, p) : [0, 0], rest: (st.fixed || a) && p >= 1 ? (st.fixed ? zf : z) : null });
+          if (st.fixed) { VZ.circle(ctx, P.X(z[0]), P.Y(z[1]), 9, { stroke: BAD, width: 3 }); VZ.label(ctx, 'with the mistake', VZ.clamp(P.X(z[0]), PB.x + 60, PB.x + PB.w - 60), P.Y(z[1]) + (z[1] > 0 ? -28 : 30), { color: BAD, size: 12, align: 'center' }); }
+          VZ.text(ctx, 'd = ' + (st.hist.length ? st.hist[st.hist.length - 1].d : d) + (st.fixed ? ', with the fix' : ''), PB.x + 12, PB.y + 16, { size: 12, color: C.dim });
+          return;
+        }
+        /* the scores on a number line, then the weights as bars */
+        var nh = 78, sc = st.fixed ? FIXS : st.s, lim = sc ? Math.max(3, Math.ceil(VZ.max(sc.map(Math.abs)) * 1.15)) : 3, ax0 = bx + 26, ax1 = bx + bw - 26, ay = top + 46;
+        function X(v) { return VZ.map(v, -lim, lim, ax0, ax1); }
+        VZ.text(ctx, 'the eight scores' + (st.r >= 0 ? ', d = ' + (st.fixed ? FIXD : d) : ''), bx, top + 8, { size: 12, weight: 700, color: SC });
+        VZ.line(ctx, ax0, ay, ax1, ay, { color: C.axis, width: 1.5 });
+        [-lim, 0, lim].forEach(function (v) { VZ.line(ctx, X(v), ay - 4, X(v), ay + 4, { color: C.axis, width: 1.5 }); VZ.text(ctx, nd(v, 0), X(v), ay + 15, { size: 11, color: C.dim, align: 'center' }); });
+        if (sc) sc.forEach(function (v, j) {
+          var pj = st.fixed || st.last !== 1 ? 1 : VZ.prog(tl, j < 1 ? 0.5 : 0.3, j < 1 ? 0.1 : j < 2 ? 0.7 : 1.0 + (j - 2) * 0.12); if (pj <= 0) return;
+          VZ.line(ctx, X(v), ay, X(v), ay - 16 * pj, { color: SC, width: 2 }); VZ.circle(ctx, X(v), ay - 16 * pj - (j % 2) * 9, 4.5, { fill: SC, stroke: C.bg, width: 1 });
+        });
+        else VZ.text(ctx, st.r < 0 ? 'no vectors yet' : 'line 2 makes them', (ax0 + ax1) / 2, ay - 16, { size: 11.5, color: C.dim, align: 'center' });
+        var BB = { x: bx, y: top + nh + 26, w: bw, h: bot - top - nh - 26 }, a2 = st.a, showA = st.fixed ? FIXA : a2;
+        if (st.fixed) VZ.legend(ctx, [{ label: 'weights with the fix', color: VC }, { label: 'with the mistake', color: BAD }], bx, top + nh + 12);
+        else VZ.text(ctx, 'the eight weights', bx, top + nh + 12, { size: 12, weight: 700, color: AC });
+        var bwid = BB.w / 8, base = BB.y + BB.h - 18, hmax = BB.h - 36;
+        VZ.line(ctx, BB.x, base + 0.5, BB.x + BB.w, base + 0.5, { color: C.axis, width: 1 });
+        VZ.range(8).forEach(function (j) {
+          var x0 = BB.x + j * bwid, pb = st.last === 2 && !st.fixed ? VZ.prog(tl, j < 1 ? 0.5 : 0.25, j < 1 ? 0.1 : 0.6 + j * 0.08) : 1;
+          VZ.text(ctx, 'k' + (j + 1), x0 + bwid / 2, base + 11, { size: 11.5, color: C.dim, align: 'center', mono: true });
+          if (!showA) return;
+          if (st.fixed) {
+            var pf = VZ.prog(tl, 0.6, 0.2), w1 = bwid * 0.32;
+            VZ.rrect(ctx, x0 + bwid * 0.14, base - a2[j] * hmax, w1, a2[j] * hmax, 3, { fill: BAD, alpha: 0.75 });
+            VZ.rrect(ctx, x0 + bwid * 0.54, base - FIXA[j] * hmax * pf, w1, FIXA[j] * hmax * pf, 3, { fill: VC });
+          } else {
+            VZ.rrect(ctx, x0 + bwid * 0.16, base - showA[j] * hmax * pb, bwid * 0.68, showA[j] * hmax * pb, 4, { fill: AC });
+            if (pb >= 1 && bwid >= 30) VZ.text(ctx, n2(showA[j]), x0 + bwid / 2, base - showA[j] * hmax - 8, { size: 11, color: C.dim, align: 'center', mono: true });
+          }
+        });
+        if (st.fixed && tl >= 0.8) VZ.label(ctx, n2(FIXMAX) + ', not ' + n2(VZ.max(a2)), BB.x + BB.w - 6, BB.y + 6, { color: VC, size: 12.5, align: 'right' });
+      }
+    });
+  })();
+
+  /* ================================================================ 7. shuffle the words */
+  (function () {
+    var BK = 2, ORD = [[0, 1, 2, 3], [3, 2, 0, 1], [1, 0, 3, 2], [0, 3, 1, 2], [2, 0, 3, 1], [1, 2, 3, 0], [2, 3, 1, 0]], moveAt = 0, tm = 99, fromO = 0;
+    var PLACE = ['first', 'second', 'third', 'last'];
+    /* the six lines again, for the words in a new order: Z[slot] is the new vector of the word in that slot */
+    var ZS = ORD.map(function (o) { return sixLines(o.map(function (i) { return X4[i]; })).Z; });
+    function slotOf(oi, word) { return ORD[oi].indexOf(word); }
+    function sentence(oi) { return ORD[oi].map(function (i) { return TK[i]; }).join(' '); }
+    function oNow(st) { return st.step === 0 ? 0 : st.step === 1 ? (st.pick == null ? 0 : 1) : st.step === 2 ? 1 : st.oi; }
+    VZ.stage('#v-order', {
+      title: 'Shuffle the words', settle: 1.4, height: function (w) { return w < 620 ? 330 : 300; }, state: { oi: 1 },
+      reset: function (st) { fromO = 1; moveAt = 0; },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { oi: 1 }, say: function () { return 'The four words of the last simulator, in their order. Under each word is its <b>new vector</b>, as the six lines computed it. For “bank” it is <em>' + pt(M4.Z[BK]) + '</em>.'; } },
+          { set: { oi: 1 }, dur: 0.8,
+            say: 'Now we <b>shuffle</b> the words: “flooded bank the river”. Nothing else changes: the same vectors, the same three matrices. <b>What happens to bank’s new vector?</b>',
+            ask: { options: ['It changes', 'It stays ' + pt(M4.Z[2]), 'It becomes ' + pt(M4.Z[1])], answer: 1, dur: 2.6,
+              why: function () { return '<b>It stays ' + pt(ZS[1][slotOf(1, BK)]) + '.</b> The six lines ran again for the new order. Every word kept its new vector and took it along to its new place. ' + pt(M4.Z[1]) + ' still belongs to “river”.'; } } },
+          { set: { oi: 1 }, dur: 1.2, say: function () { return 'Why? A score uses the query of one word and the key of the other, and <b>nothing else</b>. From “bank” to “river” it is ' + eS(n2(M4.S[2][1])) + ' in both orders. No line of the code asks where a word stands.'; } },
+          { set: { oi: 1 }, say: function (st) {
+            var sl = slotOf(st.oi, BK), z = ZS[st.oi][sl];
+            return sl === 0 ? '<b>Found it.</b> “Bank” stands first now, and its new vector is still <em>' + pt(z) + '</em>. To attention, a sentence is a bag of words. Week 19 adds the place of each word.'
+              : '<b>Your turn.</b> Press <b>Shuffle</b> until “bank” stands first. Then read its new vector. Now “bank” stands ' + PLACE[sl] + ', with <em>' + pt(z) + '</em>.';
+          } }
+        ] },
+        { type: 'button', label: 'Shuffle', primary: true, from: 3, testClicks: 8, onClick: function (st) { if (st.step !== 3) return; fromO = st.oi; st.oi = st.oi % (ORD.length - 1) + 1; moveAt = performance.now(); } }
+      ],
+      watch: function (st) {
+        var oi = oNow(st), sl = slotOf(oi, BK);
+        return [['bank stands', PLACE[sl], 'x'], ['its new vector', st.step === 1 && st.pick == null ? '?' : pt(ZS[oi][sl]), 'o']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, done = st.pick != null; tm = clock(s, moveAt);
+        var oi = oNow(st), from = k === 1 && done ? 0 : k === 3 ? fromO : oi, p = k === 1 && done ? VZ.prog(t, 1.2, 0.3) : k === 3 ? VZ.prog(tm, 0.9) : 1;
+        var sw = Math.min(150, (s.w - 28) / 4), x0 = (s.w - 4 * sw) / 2, cw = Math.min(64, sw - 12), ch = 24;
+        function slotX(i) { return x0 + i * sw + sw / 2; }
+        /* one row of the board: the four words in an order, each with its new vector under it */
+        function row(y, o, Z, alpha, title, mov) {
+          VZ.text(ctx, title, Math.min(x0 + 4, s.w - VZ.measure(ctx, title, { size: 12, weight: 600 }) - 2), y - 30, { size: 12, color: C.dim, weight: 600, alpha: alpha });
+          o.forEach(function (wi, slot) {
+            var cx = mov ? VZ.lerp(slotX(ORD[from].indexOf(wi)), slotX(slot), p) : slotX(slot), isB = wi === BK;
+            VZ.text(ctx, String(slot + 1), slotX(slot), y - 12, { size: 11, color: C.faint, align: 'center', alpha: alpha });
+            VZ.rrect(ctx, cx - cw / 2, y, cw, 30, 7, { fill: C.panel, stroke: isB ? QC : C.axis, width: isB ? 2.5 : 1, alpha: alpha });
+            VZ.text(ctx, TK[wi], cx, y + 15.5, { size: nw ? 12 : 13, mono: true, weight: 700, align: 'center', color: isB ? QC : C.ink, alpha: alpha });
+            if (!Z) { if (isB) VZ.text(ctx, '?', cx, y + 30 + 8 + ch, { size: 15, weight: 700, color: VC, align: 'center', alpha: alpha }); return; }
+            var z = Z[slot];
+            [0, 1].forEach(function (a) {
+              var yy = y + 36 + a * (ch + 2), fill = VZ.mix(C.panel, VC, 0.1 + 0.4 * Math.min(1, Math.abs(z[a]) / 2.2));
+              VZ.rrect(ctx, cx - cw / 2 + 4, yy, cw - 8, ch, 5, { fill: fill, stroke: isB ? VC : null, width: 1.5, alpha: alpha });
+              VZ.text(ctx, n2(z[a]), cx, yy + ch / 2 + 0.5, { size: 12, mono: true, align: 'center', color: C.ink, alpha: alpha });
+            });
+          });
+        }
+        var y1 = 46, y2 = 46 + (nw ? 150 : 138);
+        if (k === 0) row(y1, ORD[0], ZS[0], VZ.prog(t, 0.5), 'the sentence, and the new vector of each word');
+        else if (k === 1 && !done) { row(y1, ORD[0], ZS[0], 1, 'before the shuffle'); row(y2, ORD[1], null, VZ.prog(t, 0.5, 0.1), 'after the shuffle'); }
+        else if (k === 1 || k === 2) {
+          row(y1, ORD[0], ZS[0], 0.55, 'before the shuffle'); row(y2, ORD[1], ZS[1], 1, k === 1 ? 'after the shuffle: the six lines ran again' : 'after the shuffle', k === 1);
+          if (k === 2) {   /* the same score in both rows */
+            [[y1, ORD[0], 0.6], [y2, ORD[1], 1]].forEach(function (r) {
+              var xa = slotX(r[1].indexOf(BK)), xb = slotX(r[1].indexOf(1)), pa = VZ.prog(t, 0.6, 0.2);
+              VZ.arc(ctx, xa, r[0] - 2, xb, r[0] - 2, { color: SC, width: 2, head: 7, bend: xa < xb ? 0.28 : -0.28, alpha: r[2] * pa });
+              VZ.label(ctx, n2(M4.S[2][1]), (xa + xb) / 2, r[0] - 26, { color: SC, size: 12, align: 'center', alpha: pa });
+            });
+          }
+        } else {
+          row(y1, ORD[0], ZS[0], 0.55, 'the first order'); row(y2, ORD[oi], ZS[oi], 1, 'now: “' + sentence(oi) + '”', true);
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ recaps, "Your turn" boxes, check-yourself questions, checkpoint */
+  TBT.prereqs('#prereq', ['w03-2', 'w05-3', 'w03-4', 'w14-2', 'w16-5']);
+
+  /* The picture of the first box: three pegs on a line, a ring held in the hand, three bands of different strength. */
+  var linePic = (function () {
+    var X = function (v) { return 30 + v * 27; }, yl = 112, s = '';
+    s += '<path d="M' + X(-0.4) + ' ' + yl + 'H' + X(10.4) + '" class="axis"/>';
+    for (var v = 0; v <= 10; v++) s += '<path d="M' + X(v) + ' ' + (yl - 4) + 'v8" class="axis"/>';
+    [[0, 0.2], [2, 0.2], [10, 0.6]].forEach(function (g) {
+      s += '<path d="M150 40 ' + X(g[0]) + ' ' + yl + '" class="sw" stroke-width="' + (2 + g[1] * 9) + '" stroke-linecap="round" fill="none"/>';
+      s += '<circle cx="' + X(g[0]) + '" cy="' + yl + '" r="7" class="chip dot"/>';
+      s += '<text x="' + X(g[0]) + '" y="' + (yl + 28) + '" font-size="16" font-weight="700" text-anchor="middle">' + g[0] + '</text>';
+    });
+    s += '<text x="78" y="70" font-size="15" font-weight="700" class="fw" text-anchor="end">0.2</text><text x="108" y="103" font-size="15" font-weight="700" class="fw">0.2</text><text x="236" y="70" font-size="15" font-weight="700" class="fw">0.6</text>';
+    s += '<circle cx="150" cy="40" r="11" class="sx" fill="none" stroke-width="4"/>';
+    s += '<rect class="chip" x="170" y="12" width="118" height="26" rx="13"/><text class="chip-t" x="229" y="30" font-size="15" text-anchor="middle">ring, held still</text>';
+    return '<figure class="scene"><svg viewBox="0 0 330 152" role="img" aria-label="Three pegs on a number line, at 0, 2 and 10. A ring is tied to them with three bands of strength 0.2, 0.2 and 0.6.">' + s + '</svg></figure>';
+  })();
+  TBT.turn('#t1', {
+    q: '<p>A ring is tied to three pegs with elastic bands. The pegs stand on a line, at 0, at 2 and at 10. The bands have the strengths 0.2, 0.2 and 0.6.</p>' + linePic +
+      '<p>Let go of the ring. It comes to rest at the <strong>weighted average</strong> of the pegs: multiply each place by the strength of its band, then add. <strong>Where does the ring rest?</strong></p>',
+    answer: '<p><strong>At 6.4.</strong> That is \\(0 \\times 0.2 + 2 \\times 0.2 + 10 \\times 0.6\\). The plain average of the three places is 4. The strong band pulls the ring past it, most of the way to its own peg.</p><p>The simulator does the same with the words of a sentence.</p>'
+  });
+  TBT.turn('#t2', {
+    q: '<p>The <strong>dot product</strong> of two vectors: multiply the first numbers, multiply the second numbers, and add the two results. It is large when the two vectors point the same way.</p>' +
+      '<p>“Bank” is (1.1, 1.1). “River” is (2.2, 0.3). “The” is (0.1, 0.05). <strong>Work out the dot product of “bank” with each of the two other words. Which word gets the higher score?</strong></p>',
+    answer: '<p><strong>“River”: 2.75. “The”: about 0.17.</strong> For “river”: \\(1.1 \\times 2.2 + 1.1 \\times 0.3 = 2.42 + 0.33\\). For “the”: \\(0.11 + 0.055\\).</p><p>A long vector in bank’s direction scores high. The simulator makes all six scores and turns them into strengths.</p>'
+  });
+  TBT.turn('#t3', {
+    q: '<p>Now each word has a <span class="k k-x">query</span> and a <span class="k k-t">key</span>. A <span class="k k-b">score</span> is the dot product of the query of the word that asks and the key of the word it looks at.</p>' +
+      '<p>Bank’s query is (1, 0, 2), and river’s key is (0.5, 3, 1). River’s query is (0, 1, 1), and bank’s key is (2, 1, 0). <strong>Work out the score from “bank” to “river” and the score from “river” to “bank”. Are they equal?</strong></p>',
+    answer: '<p><strong>No: 2.5 and 1.</strong> From “bank” to “river”: \\(1 \\times 0.5 + 0 \\times 3 + 2 \\times 1 = 2.5\\). From “river” to “bank”: \\(0 \\times 2 + 1 \\times 1 + 1 \\times 0 = 1\\).</p><p>Each direction uses another pair of vectors. In the simple version the two scores were always equal. The simulator shows this with the vectors of our sentence.</p>'
+  });
+  TBT.turn('#t4', {
+    q: '<p>The table says: a gap of 2 between two scores makes one weight 7.4 times the other. Each further 2 multiplies by 7.4 again.</p>' +
+      '<p>Now the keys have 64 numbers, so the scores lie about 8 apart. Someone deletes the division from line 2. <strong>Will the eight weights stay spread out? Estimate the ratio for a gap of 8.</strong></p>',
+    answer: '<p><strong>No.</strong> A gap of 8 is four gaps of 2: \\(7.4 \\times 7.4 \\times 7.4 \\times 7.4\\), which is about 3,000. The largest weight is thousands of times the others, so one key takes nearly everything.</p><p>Run it and watch the largest weight grow from round to round.</p><p><a class="btn" href="#v-scale" data-run="nodiv">Watch it in the simulator</a></p>'
+  });
+  TBT.turn('#t5', {
+    q: '<p>Every token gets a score for every token. So 10 tokens need \\(10 \\times 10 = 100\\) scores. <strong>How many scores does a text of 1,000 tokens need? And a text of 2,000 tokens?</strong></p>',
+    answer: '<p><strong>1,000,000 and 4,000,000.</strong> Twice the length means four times the scores, four times the memory and four times the work.</p>'
+  });
+
+  TBT.check('#c1', { q: 'A ring is held by two bands. One has strength 0.75 and goes to a peg at 8. The other has strength 0.25 and goes to a peg at 0. Where does the ring rest?', options: ['At 2', 'At 4', 'At 6', 'At 8'], answer: 2,
+    why: '\\(0.75 \\times 8 + 0.25 \\times 0 = 6\\). The value 4 is the plain average: it ignores the strengths. The ring reaches 8 only if one band holds all the elastic.' });
+  TBT.check('#c2', { q: 'Three words have the scores 3, 1 and 0. Which share does softmax give to the first word?', options: ['0.60', '0.75', '0.84', '1.00'], answer: 2,
+    why: '\\(e^3 = 20.09\\), \\(e^1 = 2.72\\) and \\(e^0 = 1\\). The total is 23.80, and \\(20.09 / 23.80 = 0.84\\). The value 0.75 is \\(3 / 4\\): the division by the sum of the scores, which failed in the simulator.' });
+  TBT.check('#c3', { q: 'A sentence has 5 words. Each word vector has 8 numbers, and \\(d_k = 4\\). What are the shapes of \\(Q\\) and of the grid of scores?', options: ['5 × 8 and 5 × 5', '5 × 4 and 5 × 5', '5 × 4 and 4 × 4', '8 × 4 and 5 × 4'], answer: 1,
+    why: '\\(Q\\) has one row for each word and \\(d_k\\) columns: 5 × 4. The grid of scores has one cell for every pair of words: 5 × 5. The shape 8 × 4 belongs to the matrix \\(W_Q\\).' });
+  TBT.check('#c4', { q: 'Queries and keys have 100 numbers each, with a spread of about 1. How large is a typical score before the division, and after it?', options: ['About 100, then 10', 'About 100, then 1', 'About 10, then 1', 'About 10, then 0.1'], answer: 2,
+    why: 'A sum of 100 such products is typically about \\(\\sqrt{100} = 10\\) in size. Dividing by \\(\\sqrt{d_k} = 10\\) brings it back to about 1.' });
+  TBT.check('#c5', { q: 'The input <code>x</code> of the module has the shape (2, 6, 8), and \\(d_k\\) is 4. What is the shape of <code>weights</code>?', options: ['(2, 6, 4)', '(2, 6, 6)', '(2, 8, 8)', '(6, 6)'], answer: 1,
+    why: 'Each of the 2 sentences has 6 tokens, and every token gets a weight for every token: 6 × 6 for each sentence. The shape (2, 6, 4) belongs to the output, the mixed values.' });
+  TBT.check('#c6', { q: 'A text of 500 tokens needs 250,000 scores. The text grows to 1,500 tokens. How many scores does it need now?', options: ['500,000', '750,000', '1,500,000', '2,250,000'], answer: 3,
+    why: '\\(1{,}500 \\times 1{,}500 = 2{,}250{,}000\\). Three times the tokens means nine times the pairs. The value 750,000 would be right if the cost grew in step with the length.' });
+
   TBT.quiz('#quiz', [
-    { q: 'In self-attention over a sentence of 6 tokens, what is the shape of the matrix of attention weights, and what sums to 1?',
-      options: ['6 × 6, and each row sums to 1', '6 × 6, and each column sums to 1', '6 × \\(d_k\\), and each row sums to 1', '6 × 6, and the whole matrix sums to 1'],
-      answer: 0, why: 'There is one weight for every (asking token, attended token) pair, so the matrix is \\(n \\times n\\). Softmax is applied along each row, so row \\(i\\) is a distribution over the tokens that token \\(i\\) attends to. See “Attention is a weighted average”.' },
-    { q: 'Why does the mechanism use separate query, key and value projections in place of the raw embeddings?',
-      options: ['To make the scores matrix symmetric', 'Because what a token looks for, what it offers and what it passes on are different jobs, and the projections give the model parameters to learn each one', 'Because softmax needs three inputs', 'To make the output shorter than the input'],
-      answer: 1, why: 'With raw embeddings there is nothing to learn and every token mostly attends to itself. Three learned matrices separate the roles and make the attention pattern trainable. See “Queries, keys and values”.' },
-    { q: 'Two random vectors with \\(d_k = 256\\) entries of spread 1 are dotted together. Roughly how large is a typical score, before any scaling?',
+    { q: 'A sentence has 6 tokens. What is the shape of the matrix of attention weights in self-attention, and what adds up to 1?',
+      options: ['6 × 6, and each row adds up to 1', '6 × 6, and each column adds up to 1', '6 × \\(d_k\\), and each row adds up to 1', '6 × 6, and the whole matrix adds up to 1'],
+      answer: 0, why: 'There is one weight for every pair of an asking token and a token it looks at, so the matrix is \\(n \\times n\\). Softmax is applied along each row. See “Score, share out, mix”.' },
+    { q: 'Why does the mechanism use separate query, key and value matrices in place of the raw embeddings?',
+      options: ['To make the grid of scores symmetric', 'Looking for, offering and handing over are three different jobs, and each one needs numbers that training can change', 'Because softmax needs three inputs', 'To make the output shorter than the input'],
+      answer: 1, why: 'With raw embeddings there is nothing to learn, and the scores are the same in both directions. Three learned matrices separate the jobs and make the pattern trainable. See “Queries, keys and values”.' },
+    { q: 'Two random vectors with \\(d_k = 256\\) numbers of spread 1 are dotted together. Roughly how large is a typical score, before any division?',
       options: ['About 1', 'About 16', 'About 256', 'About 65,000'],
-      answer: 1, why: 'The variance of a sum of 256 independent terms is 256, so the standard deviation is \\(\\sqrt{256} = 16\\). Dividing by \\(\\sqrt{d_k}\\) brings this back to 1. See “Why divide by the square root of d”.' },
-    { q: 'You shuffle the order of the tokens in the input to a self-attention layer (with no positional information added). What happens to the output?',
-      options: ['It is unchanged, row for row', 'Its rows are shuffled in the same way, with the same values', 'It changes unpredictably', 'It becomes all zeros'],
-      answer: 1, why: 'Nothing in the formula uses position, so each token gets the same contextual vector wherever it sits; the rows simply move with their tokens. This is why positional information has to be added (week 19).' },
-    { q: 'The scores for one token are [2.0, 2.0, 2.0, 2.0]. What are its attention weights?',
-      options: ['[2, 2, 2, 2]', '[1, 0, 0, 0]', '[0.25, 0.25, 0.25, 0.25]', 'It cannot be determined without the values'],
-      answer: 2, why: 'Softmax of equal scores is the uniform distribution: each weight is \\(e^{2} / (4e^{2}) = 0.25\\). Only the differences between scores matter to softmax.' }
+      answer: 1, why: 'The variance of a sum of 256 independent terms is 256, so the standard deviation is \\(\\sqrt{256} = 16\\). Dividing by \\(\\sqrt{d_k}\\) brings it back to 1. See “Why divide by √d”.' },
+    { q: 'You shuffle the order of the tokens that go into a self-attention layer. No information about position is added. What happens to the output?',
+      options: ['It is unchanged, row for row', 'Its rows are shuffled in the same way, with the same values', 'It changes in a way that cannot be predicted', 'It becomes all zeros'],
+      answer: 1, why: 'Nothing in the formula uses position. So each token gets the same contextual vector wherever it stands, and the rows move with their tokens. See “Gains and costs”. Week 19 adds the position.' },
+    { q: 'The scores of one token are [2.0, 2.0, 2.0, 2.0]. What are its attention weights?',
+      options: ['[2, 2, 2, 2]', '[1, 0, 0, 0]', '[0.25, 0.25, 0.25, 0.25]', 'It cannot be found without the values'],
+      answer: 2, why: 'Softmax of equal scores gives equal shares: each weight is \\(e^{2} / (4e^{2}) = 0.25\\). Only the gaps between scores count for softmax.' }
   ]);
 })();
 </script>

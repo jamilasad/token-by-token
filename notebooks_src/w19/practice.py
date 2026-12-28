@@ -104,6 +104,8 @@ print("✓ Exercise 3")
 #
 # - `alibi_slopes(h)`: the fixed slopes for `h` heads (a power of two): $2^{-8/h}, 2^{-16/h}, \dots, 2^{-8}$.
 # - `alibi_bias(n, h)`: a tensor of shape `(h, n, n)` to add to the scores. Entry `[head, i, j]` is $-m_{head}\,(i - j)$ for `j <= i` and minus infinity for `j > i`.
+#
+# The lesson notebook has an `alibi_bias(n, m)` too. That one takes a single slope `m` and gives one table. Yours takes the number of heads and gives one table for each head.
 
 # %%
 def alibi_slopes(h):

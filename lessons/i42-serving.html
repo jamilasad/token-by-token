@@ -23,176 +23,408 @@
 </head>
 <body data-page="lesson" data-id="i42">
 <main id="main">
-<article class="lesson">
+<article class="lesson v2 say-plain">
 
 <header class="lesson-head">
   <h1>Serving and infrastructure</h1>
-  <p class="lede">A model that answers one person quickly can collapse in front of a thousand. This week you learn what sits between the users and the model: queues, batches, streams, limits, retries and caches, and the arithmetic that keeps them stable.</p>
+  <p class="lede">A model that answers one person quickly can collapse in front of a thousand. This week you learn what stands between the customers and the model: batches, waiting lines, limits, second tries and caches. A little arithmetic keeps them stable.</p>
 </header>
 
+<section id="before">
+  <h2>Before you start</h2>
+  <p>This lesson uses five ideas from earlier weeks. <mark>Click one to open it.</mark></p>
+  <ol id="prereq"></ol>
+</section>
+
 <section id="where">
-  <h2>Where we are</h2>
-  <p>In week 34 you made generation fast for one machine. Last week you designed a product and estimated how many requests would be in progress at once. This week connects the two. Whether you run the model yourself or call a hosted one, somebody has to share a limited number of expensive processors among many impatient people, and the way it is done decides whether the product feels quick, slow or broken.</p>
+  <h2>The plan for this week</h2>
+  <p>Last week you designed an assistant for Harbor, a shop that sells camping gear. <strong>We invented this shop.</strong> Now the assistant is live.</p>
+  <p>It is Saturday, and the shop has a sale. Many customers ask at the same moment, and one machine with one model has to answer them.</p>
+  <p>Last week the answers came from a company that runs the model. This week we look at the machines behind it. Say that Harbor now runs its own.</p>
+  <p>In both cases somebody shares a few expensive processors among many impatient people. The way it is done decides whether the product feels quick, slow or broken.</p>
+  <p>The story has four stops:</p>
+  <ol class="storymap scene">
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><rect x="44" y="8" width="66" height="48" rx="7" class="card"/><rect x="51" y="14" width="34" height="8" rx="2.500" class="fw"/><rect x="51" y="24" width="52" height="8" rx="2.500" class="fw"/><rect x="51" y="34" width="22" height="8" rx="2.500" class="fo"/><rect x="51" y="44" width="40" height="8" rx="2.500" class="fw"/><circle cx="10" cy="32" r="5" class="fx dot"/><circle cx="24" cy="32" r="5" class="fx dot"/><path d="M31 32h9M36 28.500l4 3.500-4 3.500" class="axis"/></svg><strong>One machine, many people</strong><span>An engine, a batch, and tokens on their way.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><circle cx="12" cy="32" r="5" class="fx dot"/><circle cx="26" cy="32" r="5" class="fx dot"/><circle cx="40" cy="32" r="5" class="fx dot"/><circle cx="54" cy="32" r="5" class="fx dot"/><rect x="72" y="8" width="38" height="14" rx="4" class="card"/><rect x="72" y="25" width="38" height="14" rx="4" class="card"/><rect x="72" y="42" width="38" height="14" rx="4" class="card" style="stroke-dasharray:4 3"/><rect x="78" y="12" width="6" height="6" class="fw"/><rect x="88" y="12" width="6" height="6" class="fw"/><rect x="98" y="12" width="6" height="6" class="fw"/><rect x="78" y="29" width="6" height="6" class="fw"/><rect x="88" y="29" width="6" height="6" class="fw"/><rect x="98" y="29" width="6" height="6" class="fw"/></svg><strong>More people than places</strong><span>A waiting line, copies of the server, and fair shares.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M8 54h104" class="axis"/><rect x="14" y="8" width="8" height="46" class="fe"/><rect x="38" y="14" width="8" height="40" class="fe"/><rect x="62" y="38" width="8" height="16" class="fo"/><rect x="73" y="36" width="8" height="18" class="fo"/><rect x="84" y="40" width="8" height="14" class="fo"/><rect x="95" y="38" width="8" height="16" class="fo"/><path d="M8 34h104" class="guide"/></svg><strong>When something breaks</strong><span>Second tries, a switch that protects, and a cache.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M14 6v48h96" class="axis"/><path d="M18 48C50 47 66 46 78 38S96 18 104 8" class="se" fill="none" stroke-width="3" stroke-linecap="round"/><path d="M14 30h96" class="guide"/><circle cx="72" cy="42" r="5" class="fo dot"/></svg><strong>Promise and test</strong><span>A promise with a number, and a test that can break it.</span></li>
+  </ol>
+  <p>A color means the same thing all week, in the text, in the pictures and on every board:</p>
+  <ul class="points">
+    <li class="x"><span class="k k-x">Waiting</span>: a request that stands in line.</li>
+    <li class="w"><span class="k k-w">Running</span>: a request that the machine works on.</li>
+    <li class="o"><span class="k k-o">Finished</span>: served, and in time.</li>
+    <li class="e"><span class="k k-e">Refused or failed</span>: the customer gets no answer, or a wrong one.</li>
+    <li class="b"><span class="k k-b">Stored</span>: something that takes up memory.</li>
+  </ul>
+  <p><strong>All speeds, sizes and times in this lesson are examples.</strong> Put your own numbers in their place. The arithmetic stays the same.</p>
   <p>By the end of the week you will be able to:</p>
   <ul class="objectives">
     <li>Explain what a serving engine does, and compute how many requests fit in its memory.</li>
-    <li>Choose a batch size from a latency target, and say what the choice costs in throughput.</li>
-    <li>Stream tokens to a client with a bounded buffer, and stop the work when the client leaves.</li>
-    <li>Pick a signal for autoscaling and predict what a cold start does to waiting times.</li>
-    <li>Build a rate limiter, a safe retry policy, a circuit breaker and a cache.</li>
-    <li>State a service-level objective and design a load test that can disprove it.</li>
+    <li>Choose a batch size from a limit on time, and say what the choice costs.</li>
+    <li>Send tokens to a customer through a small buffer, and stop the work when the customer leaves.</li>
+    <li>Pick a signal for adding machines, and predict what a slow start does to the waiting time.</li>
+    <li>Build a rate limiter, a safe rule for second tries, a circuit breaker and a cache.</li>
+    <li>State a service-level objective, and design a load test that can disprove it.</li>
   </ul>
 </section>
 
-<section id="engine">
-  <h2>What a serving engine does</h2>
-  <p>Recall the two phases of a request. <span class="term">Prefill</span> reads the whole prompt in one parallel pass and ends with the first token. <span class="term">Decode</span> then produces one token per step. Prefill is limited mostly by how fast the processor can calculate, and decode mostly by how fast it can read memory. Along the way the model keeps the keys and values of every token so far in the <span class="term">KV cache</span>.</p>
-  <p>A <span class="term">serving engine</span> is the program that owns the processor and runs this for many requests at once. Whatever its name, it has three jobs:</p>
-  <ul>
-    <li><strong>Continuous batching.</strong> After every decode step it removes finished requests from the batch and admits waiting ones, so that no slot sits idle until the slowest request is done.</li>
-    <li><strong>Cache memory management.</strong> It hands out KV-cache memory in small blocks and takes them back when a request ends. When memory runs out it must make requests wait, or pause one and rebuild its cache later.</li>
-    <li><strong>Scheduling.</strong> It decides whether the next step reads a new prompt or continues the running answers. A very long prompt can freeze everybody else’s stream, so many engines split prefill into chunks and mix them in between decode steps.</li>
+<section id="engine" class="step" data-min="20">
+  <h2>What an engine does</h2>
+  <p class="why"><b>Why start here</b> Last week we counted about <a data-recap="i41-5" href="i41-system-design.html#capacity">7 requests at once</a> in Harbor’s busiest hour. One machine has to work on all of them. How does it share itself?</p>
+  <p>First, what one request needs. <a data-recap="w34-1" href="w34-fast-inference.html#phases">Week 34</a> split the work into two phases, and both use the same memory:</p>
+  <ul class="points">
+    <li><strong><span class="term">Prefill</span></strong> reads the whole prompt in one pass. It ends with the first token. Its speed depends mostly on how fast the processor calculates.</li>
+    <li class="w"><strong><span class="term">Decode</span></strong> then makes one token in each step. Its speed depends mostly on how fast the processor reads its memory.</li>
+    <li class="b"><strong>The <span class="term">KV cache</span></strong> keeps the <a data-recap="w34-2" href="w34-fast-inference.html#kvcache">keys and values</a> of every token so far. It stays in memory until the request ends.</li>
   </ul>
-  <p>Memory often sets the limit. Take a model with 32 layers, 8 key-value heads of 128 numbers each and 2 bytes per number. Each token stores a key and a value in every layer:</p>
-  <div class="math-block">\[ 32 \times 2 \times 8 \times 128 \times 2 \text{ bytes} = 131{,}072 \text{ bytes} = 128 \text{ KiB per token} \]</div>
-  <p>A request that reaches 2,048 tokens, prompt and answer together, holds 256 MiB. If 16 GiB is left after loading the weights, then \(16{,}384 / 256 = 64\) such requests fit at once. The 65th waits, however fast the processor is. Double the length and the number halves. This is why long conversations are expensive to host even when they are quiet.</p>
+  <p>The program that owns the processor is called a <span class="term">serving engine</span>. It runs these phases for many requests at once. The requests that share a decode step are called a <span class="term">batch</span>.</p>
+  <p>Our small machine has four places. A place is also called a <span class="term">slot</span>. Twelve customers ask at the same moment, and <mark>eight of them have to wait.</mark></p>
+
+  <figure class="viz" id="v-slots">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Four places on the machine.</strong> Twelve requests stand in line. The number under each dot says how many tokens its answer has. In every step, each running request gets one token, drawn as an amber square. The squares turn green when the request is finished. In the last step you choose the number of places. The second run has one mistake: the batch changes only when all its requests are done.</figcaption>
+  </figure>
+
+  <p>The first run shows <span class="term">continuous batching</span>. It is the first of three jobs that every engine has:</p>
+  <ol class="walk">
+    <li><strong>Keep the places full.</strong> After every step the engine takes finished requests out and lets waiting ones in.</li>
+    <li><strong>Share the memory.</strong> It hands out cache memory in small blocks and takes them back when a request ends. When memory runs out, new requests wait. Or one request is paused, and its cache is built again later.</li>
+    <li><strong>Plan the next step.</strong> Read a new prompt, or go on with the running answers? A very long prompt can freeze the answers of everybody else. So many engines cut the prefill into pieces and mix them with decode steps.</li>
+  </ol>
+  <h3>Memory sets the limit</h3>
+  <p>With nine places the twelve requests were done much sooner. So why not give the machine a hundred places? Each running request needs memory for its cache.</p>
+  <figure class="scene" id="sc-mem"><figcaption><strong>From one token to 64 requests.</strong> The example model has 32 layers, and 16&nbsp;GiB of memory are free after its weights are loaded. One KiB is 1,024 bytes. One MiB is 1,024&nbsp;KiB, and one GiB is 1,024&nbsp;MiB.</figcaption></figure>
+  <p>Now the same as a formula. A token stores two things in each layer: a key and a value. Each has 8 heads of 128 numbers, and a number takes 2 bytes.</p>
+  <div class="math-block">\[ \underbrace{32}_{\text{layers}} \times \underbrace{2}_{\text{key, value}} \times \underbrace{8}_{\text{heads}} \times \underbrace{128}_{\text{numbers}} \times \underbrace{2}_{\text{bytes}} = 131{,}072 \text{ bytes} = \kb{128 \text{ KiB for one token}} \]</div>
+  <ul class="points">
+    <li class="b">A request with 2,048 tokens, prompt and answer together, holds 256&nbsp;MiB.</li>
+    <li>16&nbsp;GiB are 16,384&nbsp;MiB, and \(16{,}384 / 256 = 64\). So 64 such requests fit.</li>
+    <li class="x">Request 65 waits, however fast the processor is.</li>
+    <li>Twice the length means half as many requests. That is why long conversations are expensive, even when nobody types.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> An engine keeps every place full: one request goes out, the next one comes in.</p>
+  <div id="c1"></div>
 </section>
 
-<section id="throughput">
-  <h2>Throughput against latency</h2>
-  <p><span class="term">Throughput</span> is the work done per second for everyone, in tokens per second or requests per second. <span class="term">Latency</span> is the time one user waits. Batching trades one for the other. A useful model of one decode step is a fixed part plus a part that grows with the batch size \(B\):</p>
-  <div class="math-block">\[ t_{\text{step}}(B) = a + bB, \qquad \text{throughput} = \frac{B}{a + bB} \]</div>
-  <p>The fixed part \(a\) is mainly reading the weights from memory, which is needed once per step however many requests share it. The part \(b\) is each request’s own work. Say \(a = 12\) ms and \(b = 0.35\) ms. Alone, a request gets a token every 12.35 ms, and the machine makes 81 tokens per second. In a batch of 32 a step takes 23.2 ms: each user’s stream is about half as fast, and the machine makes 1,379 tokens per second, 17 times as many.</p>
+<section id="throughput" class="step" data-min="16">
+  <h2>How many should share it?</h2>
+  <p class="why"><b>Why now</b> 64 requests fit into the memory. But should 64 customers really share one machine? More people in a bus make the trip longer for each of them.</p>
+  <p>Two numbers describe the machine, and they pull in different directions:</p>
+  <ul class="points">
+    <li class="o"><strong><span class="term">Throughput</span></strong> is the work done in a second for everybody. We count it in tokens or in requests.</li>
+    <li><strong><span class="term">Latency</span></strong> is the time that one customer waits.</li>
+  </ul>
+  <p>Start with the bus:</p>
+  <div id="t1"></div>
+  <p>A decode step is such a trip. The processor reads the weights of the model once, however many requests ride along. Each request then adds a little work of its own.</p>
 
   <figure class="viz" id="v-batch">
     <div class="viz-stage"></div>
-    <figcaption><strong>Batch size, throughput and time per token.</strong> Both curves come from the step-time formula above, with your values for \(a\) and \(b\). The green region holds the batch sizes that keep the time per token under your target. The model is a simplification: it leaves out prefill, and real step times bend upward when memory runs short. Find the point where a bigger batch stops being worth it.</figcaption>
+    <figcaption><strong>How many share the machine?</strong> One decode step has a fixed part of 12 milliseconds, and 0.35 milliseconds for each request. The bars show one step for different batches. One chart counts the tokens of the whole machine. The other shows how long each customer waits for a token. The model is simple: it leaves out prefill, and real steps get slower when memory runs short. In the last step, move the batch and both parts of the time.</figcaption>
   </figure>
 
-  <p>Throughput levels off at \(1/b\), and no batch size gets past it. The time per token never levels off. So the sensible batch is the largest one that still meets the latency target, and beyond the knee of the curve you are slowing everyone down for a few percent. Now set \(a\) near zero. The advantage of batching disappears, because there is no longer a shared cost to split.</p>
+  <p>Now the formula. Write \(\kw{B}\) for the number of requests in the batch. The fixed part is \(a\), and the time for each request is \(b\):</p>
+  <div class="math-block">\[ t_{\text{step}} = a + b\,\kw{B}, \qquad\allowbreak\qquad \ko{\text{throughput}} = \frac{\kw{B}}{a + b\,\kw{B}} \]</div>
+  <ul class="points">
+    <li class="o"><strong>The machine has a ceiling.</strong> No batch makes more than \(1/b\), here 2,857 tokens a second.</li>
+    <li class="e"><strong>The waiting has none.</strong> Each new request makes every step longer, for everybody.</li>
+    <li><strong>So choose from the limit.</strong> Take the largest batch that keeps the time you promised. Beyond it, you slow everybody down for a few percent.</li>
+    <li><strong>Without a fixed part there is nothing to share.</strong> With \(a = 0\), every batch gives the same throughput.</li>
+  </ul>
   <h3>The batching window</h3>
-  <p>For work done in one shot, such as computing embeddings or classifying, a server can hold the first request for a moment to let others join. That moment is the <span class="term">batching window</span>. With 100 requests per second and a window of 20 ms, about 2 more requests join the first. The window adds up to 20 ms to each request, so it helps only when traffic is dense enough to fill it. Continuous batching needs no window for generation, since newcomers join at the next step.</p>
+  <p>Some jobs are done in one shot. Examples are an embedding, or a label for a message. There a server can hold the first request for a moment, so that others can join it.</p>
+  <p>This moment is called the <span class="term">batching window</span>. Say 100 requests come in a second, and the window is 20 milliseconds long. Then about \(100 \times 0.02 = 2\) more requests join the first.</p>
+  <p>The window also adds up to 20 milliseconds to each request. So it helps only when many requests come. Continuous batching needs no window: a newcomer joins at the next step.</p>
+  <p class="keep"><b>Keep this</b> A bigger batch serves more people, and each of them more slowly.</p>
+  <div id="c2"></div>
 </section>
 
-<section id="streaming">
-  <h2>Streaming, backpressure and cancellation</h2>
-  <p><span class="term">Streaming</span> sends tokens to the client as they are produced, usually over one long-lived HTTP response. It leaves the total time unchanged and shortens the silence. It also creates a producer and a consumer that run at different speeds, and that raises two questions.</p>
-  <p><strong>What if the client reads slowly?</strong> A phone on a bad connection may take tokens more slowly than the model makes them. If the server stores everything it cannot send, a thousand slow clients exhaust its memory. The cure is a buffer of fixed size. When it is full, the producer waits. Passing “slow down” upstream like this is called <span class="term">backpressure</span>. On a shared batch you may not want one client to hold a slot forever, so pair it with a time limit after which the slow client is dropped.</p>
-  <p><strong>What if the client leaves?</strong> People close the tab. If nobody tells the engine, it generates the remaining 800 tokens for no one, holding a slot and cache memory. <span class="term">Cancellation</span> must travel the whole way: from the closed connection, through your gateway, to the engine. This is one of the most commonly missed savings.</p>
+<section id="streaming" class="step" data-min="16">
+  <h2>Tokens on the way</h2>
+  <p class="why"><b>Why now</b> The machine makes token after token. The customer sits in a train with a weak connection. How do the tokens get there?</p>
+  <p><span class="term">Streaming</span> sends each token as soon as it is made, usually over one long HTTP response. The total time stays the same. But the customer sees the first words early.</p>
+  <p>Now two sides work at different speeds. The engine makes tokens, and the phone takes them. Between them stands a <span class="term">buffer</span>, a small store for tokens that are made but not sent yet.</p>
+  <p>That raises two questions:</p>
+  <ul class="points">
+    <li class="b"><strong>What if the customer reads slowly?</strong> The first two runs show it.</li>
+    <li class="e"><strong>What if the customer leaves?</strong> That is the third run.</li>
+  </ul>
+
+  <figure class="viz" id="v-pipe">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Tokens on the way.</strong> An answer has 60 tokens. The engine makes one every 0.05 seconds, and the phone needs 0.12 seconds for each. The small squares are the 60 tokens. They are amber in the hand of the engine, violet in the buffer and green on the phone. The curve counts the tokens in the buffer. In the first run you can change its size at the end. The second run has one mistake: the buffer has no limit.</figcaption>
+  </figure>
+
+  <p>Three things to take from the runs:</p>
+  <ul class="points">
+    <li><strong>A full buffer says “slow down”.</strong> Passing this message back to the side that makes is called <span class="term">backpressure</span>.</li>
+    <li class="e"><strong>One slow customer must not hold a place forever.</strong> So add a time limit. After it, the connection is closed.</li>
+    <li class="o"><strong>A closed tab must say “stop”.</strong> This is called <span class="term">cancellation</span>. It has to travel the whole way, from the connection through your own servers to the engine. Many teams forget it, and pay for tokens that nobody reads.</li>
+  </ul>
+  <h3>The same thing as code</h3>
+  <p>Two small functions do this work. <code>produce</code> is the engine side, and <code>handle</code> is the side of the customer. First read what the important lines do:</p>
+  <table>
+    <thead><tr><th>Line</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>Queue(maxsize=4)</code></td><td>The buffer with room for 4 tokens. Without the number it has no limit, as in the second run.</td></tr>
+      <tr><td><code>await queue.put(…)</code></td><td>Puts one token into the buffer. If the buffer is full, this line waits. That is the backpressure.</td></tr>
+      <tr><td><code>await queue.get()</code></td><td>Takes the next token out. If the buffer is empty, this line waits.</td></tr>
+      <tr><td><code>await client.<wbr>send(token)</code></td><td>Sends it to the phone. If the customer has gone, this line raises an error.</td></tr>
+      <tr><td><code>task.cancel()</code></td><td>Stops the engine side. It stands under <code>finally</code>, so it runs in every case.</td></tr>
+      <tr><td><code>release_slot()</code></td><td>Gives the place back. It also runs in every case: success, error or stop.</td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">async def produce(queue, make_token, n):
     try:
         for i in range(n):
-            await queue.put(await make_token(i))   # waits here when the buffer is full
-        await queue.put(None)                      # end of the stream
+            # waits here when the buffer is full
+            await queue.put(await make_token(i))
+        # the end of the stream
+        await queue.put(None)
     finally:
-        release_slot()                             # runs on success, error or cancellation
+        # runs on success, error or cancellation
+        release_slot()
 
 async def handle(client, make_token, n):
-    queue = asyncio.Queue(maxsize=16)              # the bounded buffer
+    # the buffer with a limit
+    queue = asyncio.Queue(maxsize=4)
     task = asyncio.create_task(produce(queue, make_token, n))
     try:
         while (token := await queue.get()) is not None:
-            await client.send(token)               # raises if the client has gone
+            # raises an error if the client has gone
+            await client.send(token)
     finally:
-        task.cancel()                              # stop generating for nobody</code></pre>
-  <p>The two <code>finally</code> blocks do the important work. The slot is released whatever happens, and the producer is cancelled when the consumer stops. The notebook runs this pattern and counts the tokens saved. Two more consequences of streaming: you can no longer check the whole answer before showing it, and an error may arrive after half the answer is on screen, so the client needs a way to say “this answer was cut off”.</p>
+        # stop making tokens for nobody
+        task.cancel()</code></pre>
+  <p>The two <code>finally</code> blocks do the important work. The notebook runs this code with real waiting tasks and counts. It finds the numbers of the board: 35 tokens in the buffer without a limit, and 15 made for 10.</p>
+  <h3>Two more things change</h3>
+  <ul class="points">
+    <li>You can no longer check the whole answer before the customer sees it.</li>
+    <li>An error can come when half of the answer is on the screen. So the app needs a way to say “this answer was cut off”.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> A small buffer says slow down. A closed tab says stop.</p>
+  <div id="c3"></div>
 </section>
 
-<section id="autoscaling">
-  <h2>Queues, capacity and autoscaling</h2>
-  <p>When all slots are busy, requests wait in line. How long depends on <span class="term">utilization</span> \(\rho\), the share of capacity in use. For the simplest textbook queue, with one server and random arrivals and service times, the average time in the system is</p>
+<section id="autoscaling" class="step" data-min="20">
+  <h2>More people than places</h2>
+  <p class="why"><b>Why now</b> One machine is well used now. But at 12:02 the sale starts, and four times as many people come. What happens when all places are taken?</p>
+  <div id="t2"></div>
+  <h3>How full is too full?</h3>
+  <p>The share of the capacity that is in use is called <span class="term">utilization</span>. We write it \(\rho\), the Greek letter rho. At \(\rho = 0.5\), half of the capacity is used.</p>
+  <p>People wait even before a machine is full, because requests come in groups. The fuller it is, the longer they wait:</p>
+  <figure class="scene" id="sc-rho"><figcaption><strong>The last bit is the most expensive.</strong> The curve shows how long a request stays, compared with its own work. It holds for the simplest waiting line of the textbooks: one server, random arrivals and random service times.</figcaption></figure>
+  <p>The curve has a short formula. \(W\) is the average time in the system, waiting and work together:</p>
   <div class="math-block">\[ W = \frac{\text{service time}}{1 - \rho} \]</div>
-  <p>At \(\rho = 0.5\) a request takes twice its service time. At 0.9 it takes ten times. At 1 the line grows without end. Real servers with many slots do better than this formula, but the shape is the same: the last bit of utilization is paid for with everyone’s waiting time.</p>
-  <p>Traffic rises and falls, so one adds and removes copies of the server, called <span class="term">replicas</span>. Doing it automatically is <span class="term">autoscaling</span>. For language models two things make it hard:</p>
-  <ul>
-    <li><strong>Cold starts.</strong> A new replica needs a machine, then has to load many gigabytes of weights and warm up. That can take minutes, and the burst does not wait.</li>
-    <li><strong>The signal.</strong> Processor use is a poor guide, because a GPU can report itself busy with a batch of 2 and with a batch of 64. Scale on <span class="term">queue depth</span>, the number of requests waiting, or on requests in progress per replica. These grow as soon as demand exceeds supply.</li>
+  <ul class="points">
+    <li>At \(\rho = 0.5\) a request takes twice its service time. At 0.9 it takes ten times.</li>
+    <li class="e">At \(\rho = 1\) the line grows without end.</li>
+    <li>Real servers with many places do better than this formula, but the shape is the same.</li>
+  </ul>
+  <h3>Order more copies</h3>
+  <p>Traffic rises and falls. So a shop adds copies of its server, and removes them again. A copy is also called a <span class="term">replica</span>.</p>
+  <p>A program that does this by itself is an <span class="term">autoscaler</span>. For language models, two things make its work hard:</p>
+  <ul class="points">
+    <li class="w"><strong>The <span class="term">cold start</span>.</strong> A new copy needs a machine. Then it loads many gigabytes of weights and warms up. That can take minutes, and the customers do not wait for it.</li>
+    <li class="x"><strong>The signal.</strong> When should it order a copy? A GPU can report itself busy with a batch of 2 and with a batch of 64. So do not watch the processor. Watch the <span class="term">queue depth</span>, the number of requests that wait, or the requests in progress for each copy.</li>
   </ul>
 
   <figure class="viz" id="v-scale">
     <div class="viz-stage"></div>
-    <figcaption><strong>Autoscaling under a burst.</strong> A simulated ten minutes: one request per second at first, a burst from minute 2 to minute 6, then calm. Each replica runs 4 requests at a time, each taking 8 seconds on average (random, seeded). Every 5 seconds the autoscaler asks for enough replicas to hold all waiting and running requests at 75% of their slots, and it removes one after a minute of excess. The bottom panel shows p50 and p95 of total latency for requests that arrived in the last 30 seconds.</figcaption>
+    <figcaption><strong>Saturday, 12:02.</strong> Ten simulated minutes: one request a second, then four a second from 12:02 to 12:06, then one again. The arrivals are random, but the same on every visit. Each copy has 4 places, and a request takes 8 seconds on average. Every 5 seconds the autoscaler counts all requests. It orders enough copies, at most 16, so that three of four places are used. It removes a copy when there have been too many for a minute. The p50 is the time that half of the requests stay under. The p95 is the time for 95 of 100. A copy-minute is one copy that runs for one minute. The second run has one mistake: no copies are added.</figcaption>
   </figure>
 
-  <p>Let it play once with a cold start of 90 seconds. The queue builds for the whole cold start, and the pain lasts beyond it, because the new replicas must also work off the backlog. Then set the cold start near zero, and the same policy looks excellent. Finally raise the minimum number of replicas and watch the cost figure: you can buy your way out with idle machines. <span class="term">Scaling to zero</span> is the opposite choice. It costs nothing at night, and the first visitor in the morning waits for the full cold start.</p>
-  <div class="callout key"><span class="callout-title">Three ways to survive a burst</span><p>Keep spare capacity, which costs money. Make cold starts shorter, for example by keeping the weights on a local disk. Or shed load: refuse some requests quickly with a clear message, or send them to a smaller model. A quick refusal is kinder than a two-minute wait that ends in a timeout.</p></div>
+  <p>The long waits lasted longer than the cold start, because the new copies first had to work off the line. More copies that stand ready also help. But they cost money on every quiet day.</p>
+  <p>The notebook plays the same Saturday with a simulation of its own and other random numbers. There up to 202 requests wait and the p95 is 54.6 seconds, against 146 and 43 here. The shape is the same.</p>
+  <div class="callout key"><span class="callout-title">Three ways to survive a burst</span>
+    <p><strong>Keep spare copies.</strong> That costs money.</p>
+    <p><strong>Make the cold start shorter.</strong> One way is to keep the weights on a disk inside the machine.</p>
+    <p><strong>Send some requests away.</strong> Refuse them quickly with a clear message, or give them to a smaller model. A quick “no” is kinder than two minutes of waiting that end in an error.</p></div>
+  <p>The opposite of spare copies is <span class="term">scaling to zero</span>: at night no copy runs. That costs nothing, but the first customer in the morning waits for the whole cold start.</p>
+  <p class="keep"><b>Keep this</b> Watch the queue, not the processor. A new copy needs minutes to wake up.</p>
+  <div id="c4"></div>
 </section>
 
-<section id="limits">
-  <h2>Many tenants, and the token bucket</h2>
-  <p>A system that serves several customers from the same machines is <span class="term">multi-tenant</span>. Without limits, one customer’s runaway script takes every slot and all the others see an outage. A <span class="term">rate limit</span> gives each tenant a fair share.</p>
-  <p>The standard tool is the <span class="term">token bucket</span>. (These “tokens” are permits and have nothing to do with text.) Picture a bucket that holds at most \(S\) permits and refills at \(r\) permits per second. Each request takes one. If the bucket is empty, the request is refused, usually with HTTP status 429 and a hint about when to come back. So \(r\) sets the long-run average and \(S\) sets how large a burst is forgiven. In code, no timer is needed: compute the refill when a request arrives.</p>
+<section id="limits" class="step" data-min="14">
+  <h2>Fair shares</h2>
+  <p class="why"><b>Why now</b> More copies help when many people come. But what if one of them asks for everything?</p>
+  <p>Say two other shops also use Harbor’s machines. One night a script in one shop goes wrong, and it takes every place.</p>
+  <p>A system that serves several companies from the same machines is called <span class="term">multi-tenant</span>. Each company is a tenant. A <span class="term">rate limit</span> gives each tenant a fair share.</p>
+  <p>The usual tool is a bucket of coins. Each request takes one coin out. New coins fall in at a steady speed, until the bucket is full.</p>
+  <div id="t3"></div>
+
+  <figure class="viz" id="v-bucket">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Five coins, two new ones each second.</strong> Thirty seconds of requests from one shop. The white line counts the coins in the bucket. A green bar goes up for the requests that passed, and a rose bar goes down for the refused ones. In the last step you change the bucket and the kind of traffic.</figcaption>
+  </figure>
+
+  <p>The tool is called a <span class="term">token bucket</span>. Here a “token” is a permit, one of our coins. It has nothing to do with the pieces of a text.</p>
+  <p>A refused request usually gets the HTTP status 429, with a hint about when to come back.</p>
+  <p>The bucket has two numbers. \(S\) is its size, and \(r\) is the refill, the new coins in each second. In \(t\) seconds, no more than this can pass:</p>
+  <div class="math-block">\[ \text{most that can pass} = S + r\,t = 5 + 2 \times 30 = 65 \]</div>
+  <h3>The same thing as code</h3>
+  <p>No clock has to run. The program computes the new coins when a request arrives.</p>
+  <p>As an example, take the request at second 12. The last one came at second 2.95, and 0.90 coins were left.</p>
+  <table>
+    <thead><tr><th>Line</th><th>What it does</th><th>At second 12</th></tr></thead>
+    <tbody>
+      <tr><td><code>self.rate * (now - self.last)</code></td><td>The coins that fell in since the last request</td><td>2 × 9.05 = 18.1</td></tr>
+      <tr><td><code>min(self.size, …)</code></td><td>The bucket holds no more than its size</td><td>5, not 19</td></tr>
+      <tr><td><code>if self.level &gt;= cost</code></td><td>Is there a coin for this request?</td><td>5 ≥ 1, yes</td></tr>
+      <tr><td><code>self.level -= cost</code></td><td>Take it out</td><td>4 are left</td></tr>
+      <tr><td><code>return False</code></td><td>No coin: the request is refused</td><td>not reached</td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">def allow(self, now, cost=1):
-    self.level = min(self.size, self.level + self.rate * (now - self.last))   # refill since last time
+    # coins that fell in since the last request
+    new = self.rate * (now - self.last)
+    self.level = min(self.size, self.level + new)
     self.last = now
     if self.level &gt;= cost:
         self.level -= cost
         return True
     return False</code></pre>
-
-  <figure class="viz" id="v-bucket">
-    <div class="viz-stage"></div>
-    <figcaption><strong>Token-bucket sandbox.</strong> Thirty seconds of requests, each drawn as a tick: green was allowed, rose was refused. The amber line is the number of permits in the bucket. Choose a traffic pattern, then adjust the refill rate and the bucket size. Try to let the bursty pattern through completely without raising the refill rate above its average.</figcaption>
-  </figure>
-
-  <p>With the bursty pattern, a small bucket refuses a well-behaved customer whose average is within the limit. A larger bucket fixes that without raising the average at all. For language models, one limit on requests is not enough, because one request may be a hundred times bigger than another. Keep a second bucket whose permits are text tokens, by passing the token count as <code>cost</code>. The output length is unknown on arrival, so charge an estimate and correct it at the end.</p>
+  <h3>A second bucket for the text</h3>
+  <p>One request can be a hundred times bigger than another. So a limit on requests is not enough. Keep a second bucket whose coins are text tokens, and pass the number of tokens as <code>cost</code>.</p>
+  <p>Nobody knows the length of an answer when the request comes in. So charge an estimate first, and correct it at the end.</p>
+  <p class="keep"><b>Keep this</b> The refill of a token bucket sets the average. Its size sets the burst.</p>
+  <div id="c5"></div>
 </section>
 
-<section id="gateway">
-  <h2>The gateway: timeouts, retries, fallbacks</h2>
-  <p>A <span class="term">gateway</span> is one service that all model calls pass through. It holds the keys, applies limits, records usage, chooses a model, and handles failure in one place instead of in every application. Its tools for failure work as a set.</p>
-  <p><strong>Timeouts.</strong> Never wait without a limit. For streams use two: one for the first token and one for the gap between tokens.</p>
-  <p><strong>Retries.</strong> Many failures are brief, and a second attempt succeeds. But retry only what can succeed: a timeout, a 429, a server error. A malformed request will fail again. Be careful with anything that acts on the world, since a repeated “issue refund” may refund twice. An <span class="term">idempotency key</span>, one identifier sent with every attempt of the same action, lets the receiver recognize the repeat.</p>
-  <p><strong>Backoff and jitter.</strong> If a thousand clients fail at the same moment and all retry after exactly one second, they return as a wave and knock the server down again. That is a <span class="term">retry storm</span>. With <span class="term">exponential backoff</span> the wait doubles each time: 1, 2, 4, 8 seconds, up to a cap. This thins the waves but keeps them in step. <span class="term">Jitter</span> breaks the step: wait a <em>random</em> time between zero and the backoff value.</p>
+<section id="gateway" class="step" data-min="24">
+  <h2>When the server falls over</h2>
+  <p class="why"><b>Why now</b> So far the machines worked. Now the server fails for 6 seconds. 120 customers see an error, and all of them ask again.</p>
+  <p>At Harbor, all calls to a model pass through one service, the <span class="term">gateway</span>. It holds the keys, applies the limits, counts the use and chooses the model. It also handles failures, in one place instead of in every program:</p>
+  <ul class="points">
+    <li><strong>A time limit, or <span class="term">timeout</span>.</strong> Never wait without one. A stream needs two: one for the first token, and one for the gap between tokens.</li>
+    <li class="o"><strong>A second try, or <span class="term">retry</span>.</strong> Many failures are short. Try again only when it can help: after a timeout, a 429 or an error of the server. A request with a mistake in it will fail again.</li>
+    <li class="e"><strong>A number for each action.</strong> A repeated “pay the refund” may pay twice. So every try of the same action carries the same number, the <span class="term">idempotency key</span>. The receiver then sees that it is a repeat.</li>
+  </ul>
+  <h3>When should they ask again?</h3>
+  <p>The simplest rule is: after one second. Play the first run with it, and count the tries.</p>
 
   <figure class="viz" id="v-storm">
     <div class="viz-stage"></div>
-    <figcaption><strong>A retry storm, and how to calm it.</strong> A server goes down at time zero with 120 clients connected, and comes back when the outage ends. New clients also arrive steadily, 8 per second. Bars count attempts in each half second: green were served, rose failed. The dashed line is the server’s capacity. All three policies face the same outage, and refusing a request is free here, which is kinder than reality. Compare the total attempts and the time until the backlog is gone.</figcaption>
+    <figcaption><strong>Everybody asks again.</strong> The server fails at second 0 and is back at second 6. At the moment of the failure, 120 customers ask. In each second, 8 new ones come in. Each bar counts the tries in half a second: green were served, rose failed. The dashed line is what the server can serve, 30 a second. A refusal costs the server nothing here, and in reality it does cost something. Two runs have a mistake in the waiting rule. In the last step of the third run, change the failure and the server.</figcaption>
   </figure>
 
-  <p>With a fixed delay, the server wakes up to a wall of requests every second. Backoff without jitter shows tall separate spikes with idle gaps between them: the server is overloaded and then wasted, by turns. With jitter the same work is spread out and the capacity is used. One more danger: retries multiply. If three layers each try three times, one request at the top can become 27 at the bottom. Retry at one layer, and limit retries to a small share of traffic.</p>
-  <p><strong>Circuit breaker.</strong> When a provider is clearly down, stop calling it for a while. A <span class="term">circuit breaker</span> has three states. <em>Closed</em>: calls pass, failures are counted. After too many in a row it <em>opens</em>: calls fail at once, without waiting for a timeout. After a rest it becomes <em>half-open</em> and lets one trial call through, which closes it on success or opens it again on failure.</p>
-  <p><strong>Fallback.</strong> While the breaker is open, send the request to a second provider or a smaller model, or return a plain answer. Test the fallback on your evaluation set in advance, because a prompt tuned for one model may behave differently on another.</p>
-</section>
-
-<section id="caches">
-  <h2>Three kinds of cache</h2>
-  <p>The cheapest model call is the one you do not make. There are three common caches, and they differ in what must match.</p>
+  <p>Such a wall is called a <span class="term">retry storm</span>. The first repair is to wait longer each time.</p>
+  <p>The waits are 1 second, then 2, 4 and 8, and never more than 8. This is <span class="term">exponential backoff</span>. Is that enough?</p>
+  <div id="t4"></div>
+  <p>The second repair is <span class="term">jitter</span>: each customer waits a <em>random</em> time. The third run, <a href="#v-storm" data-run="jitter">A random wait</a>, plays it. Here are all three rules side by side:</p>
   <table>
-    <thead><tr><th>Cache</th><th>What must match</th><th>What it saves</th><th>Main danger</th></tr></thead>
+    <thead><tr><th>Wait before the next try</th><th>Tries in a minute</th><th>Last retry served</th></tr></thead>
     <tbody>
-      <tr><td>Exact match</td><td>The whole request, including model, settings and prompt version</td><td>The entire call</td><td>Stale answers; low hit rate on free text</td></tr>
-      <tr><td>Semantic</td><td>An embedding within some similarity of an earlier one (week 37)</td><td>The entire call</td><td>A similar question with a different answer</td></tr>
-      <tr><td>Prompt prefix</td><td>The first part of the prompt, token for token</td><td>Prefill of that part</td><td>One changed character early on spoils it</td></tr>
+      <tr><td>Always 1 second</td><td>2,374</td><td>second 19.5</td></tr>
+      <tr><td>1, 2, 4, 8 seconds</td><td>1,589</td><td>after second 60</td></tr>
+      <tr><td>Random, up to 1, 2, 4, 8 seconds</td><td>1,338</td><td>second 19.5</td></tr>
     </tbody>
   </table>
-  <p>The prompt-prefix cache never changes an answer: it reuses the stored keys and values of an identical beginning. To benefit, put what is fixed first (instructions, examples, documents) and what varies last. A timestamp on the first line defeats it completely.</p>
-  <p>The semantic cache is the risky one. “Can I return a tent?” and “Can I return an opened tent?” are close in meaning-space and may have opposite answers. Measure the rate of <em>wrong</em> hits, not only the hit rate, and never share a cache of personal answers between users. Include the user or tenant in the key. The notebook shows how the hit rate and the wrong-hit rate rise together as the threshold is loosened.</p>
+  <p>Here the first and the third rule end at the same second, because a refusal costs this server nothing. But the third needs about 1,000 tries fewer. A real server feels each of them.</p>
+  <p>As a formula, \(n\) counts the tries that have failed after the first one. It starts at 0:</p>
+  <div class="math-block">\[ \text{wait} = \text{a random time between } 0 \text{ and } \min(8,\ 2^{n}) \text{ seconds} \]</div>
+  <h3>Tries multiply</h3>
+  <p>Say the app, the gateway and the server code each try three times. Then one question at the top can become \(3 \times 3 \times 3 = 27\) calls at the bottom. So try again in one layer only, and keep the retries a small share of all traffic.</p>
+  <h3>Stop asking</h3>
+  <p>Sometimes a provider is clearly down. Then every call waits for its timeout, and every one fails.</p>
+  <p>A <span class="term">circuit breaker</span> is a switch that stops these calls for a while. It has three states:</p>
+  <ul class="points">
+    <li class="o"><strong>Closed.</strong> Calls pass, and the breaker counts failures in a row. The word comes from electricity: a closed switch lets the current through.</li>
+    <li class="e"><strong>Open.</strong> There were too many failures. Every call fails at once, and nobody waits for a timeout.</li>
+    <li class="w"><strong>Half open.</strong> The rest time is over, and the breaker finds out whether the provider works.</li>
+  </ul>
+
+  <figure class="viz" id="v-breaker">
+    <div class="viz-stage"></div>
+    <figcaption><strong>The switch that protects.</strong> A provider is down for the first 100 seconds. Harbor calls it every 5 seconds. The breaker opens after 3 failures in a row and rests for 30 seconds. A cross is a call that waited for its timeout. An empty ring is a call that was not sent. A tick is an answer. In the last step you choose the rest time.</figcaption>
+  </figure>
+
+  <p>So a half-open switch sends one call. If it works, the switch closes. If it fails, the switch opens again for the next rest.</p>
+  <p>While the switch is open, the request goes somewhere else. That is the <a data-recap="i41-4" href="i41-system-design.html#architectures">fallback</a> of last week: a second provider, a smaller model, or a plain answer.</p>
+  <p>Test the fallback before you need it, on a set of examples with known good answers. A prompt that was made for one model may behave differently on another.</p>
+  <p class="keep"><b>Keep this</b> Before a retry, wait longer each time, and never wait exactly as long as the others.</p>
+  <div id="c6"></div>
 </section>
 
-<section id="slo">
-  <h2>Objectives, percentiles and load tests</h2>
-  <p>A <span class="term">service-level objective</span> (SLO) is a target for something users feel, with a percentage and a period: “over 30 days, 95% of requests show the first token within 1.5 seconds”. An SLO that covers 100% cannot be met and only teaches people to ignore it. Choose percentiles rather than averages. An average of 2 seconds may hide one user in twenty who waits 20.</p>
-  <p>High percentiles matter more than they seem to. If a page needs five model calls and each is slow 5% of the time, independently, the chance that at least one is slow is \(1 - 0.95^5 \approx 23\%\). The rare case for a call is a common case for a user.</p>
-  <p>A <span class="term">load test</span> sends artificial traffic to find where the system breaks before users do. Four rules make it honest:</p>
-  <ul>
-    <li>Use realistic prompt and output lengths, with their long tail, and not one prompt repeated, which would also be served from a prefix cache.</li>
-    <li>Send requests at a fixed <em>rate</em>, whether or not earlier ones have finished. A tester that waits for each answer before sending the next slows down exactly when the server does, and so hides the queue.</li>
-    <li>Raise the rate in steps and find the knee, where p95 turns upward.</li>
-    <li>Report <span class="term">goodput</span>: the requests per second that met the SLO. Past the knee, throughput stays high while goodput collapses.</li>
+<section id="caches" class="step" data-min="16">
+  <h2>The call you do not make</h2>
+  <p class="why"><b>Why now</b> All these tools protect a call to the model. But the cheapest call is the one that you do not make.</p>
+  <p>A <span class="term">cache</span> keeps something from an earlier call and uses it again.</p>
+  <p>There are three kinds. The first two save the whole call. The third saves the prefill of the part that is the same.</p>
+  <table>
+    <thead><tr><th>Cache</th><th>What must match</th><th>Main danger</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Exact</strong></td><td>The whole request, with the model, the settings and the version of the prompt</td><td>Old answers. Free text rarely matches</td></tr>
+      <tr><td><strong>Semantic</strong></td><td>The meaning: an <a data-recap="w37-1" href="w37-semantic-search.html#pooling">embedding</a> close to an earlier one</td><td>A similar question with a different answer</td></tr>
+      <tr><td><strong>Prompt prefix</strong></td><td>The first part of the prompt, token for token</td><td>One changed character near the start spoils it</td></tr>
+    </tbody>
+  </table>
+  <p>The first two hold answers. Watch what they give back:</p>
+
+  <figure class="viz" id="v-cache">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Close, but not the same question.</strong> A question with its answer lies in the cache, and a new question comes. The similarity counts pieces of three letters that both sentences share. It stands in for a real embedding. The answers of Harbor are invented. The notebook measured the rates in the last step. It used 26 questions in 8 groups on 60 simulated days.</figcaption>
+  </figure>
+
+  <h3>The risky one and the safe one</h3>
+  <ul class="points">
+    <li class="e"><strong>The semantic cache is risky.</strong> Count the wrong answers, not only the hits. As the threshold goes down, both go up together.</li>
+    <li class="e"><strong>Keep people apart.</strong> Never share a cache of personal answers between customers. Put the customer or the shop into the key.</li>
+    <li class="o"><strong>The prefix cache is safe.</strong> It never changes an answer. It uses the stored <a data-recap="w34-2" href="w34-fast-inference.html#kvcache">keys and values</a> of an identical beginning.</li>
+    <li><strong>So order the prompt.</strong> Put what never changes first: instructions, examples, documents. Put what changes last.</li>
   </ul>
-  <p>The lesson notebook builds a small simulator of an LLM server and runs this test on it.</p>
+  <p class="keep"><b>Keep this</b> Close in meaning is not the same question.</p>
+  <div id="c7"></div>
+</section>
+
+<section id="slo" class="step" data-min="18">
+  <h2>Promise and test</h2>
+  <p class="why"><b>Why now</b> The assistant can now survive a bad Saturday. What may Harbor promise its customers? And how does it find out, before the next sale, whether the promise is true?</p>
+  <p>A <span class="term">service-level objective</span>, or SLO, is a goal for something that customers feel. It holds a number, a share and a period. Harbor’s first one uses the 1.5 seconds of last week:</p>
+  <ul class="points">
+    <li class="o"><strong>“Over 30 days, 95&nbsp;% of the requests show the first token within 1.5 seconds.”</strong></li>
+  </ul>
+  <p>Two rules for a good one:</p>
+  <ul class="points">
+    <li><strong>Never promise 100&nbsp;%.</strong> Nobody can keep that. Then people learn to ignore the goal.</li>
+    <li class="e"><strong>Use a <a data-recap="i41-5" href="i41-system-design.html#latency">percentile</a>, not an average.</strong> Say 19 customers wait 1 second and one waits 20. The average is \(39 / 20 \approx 2\) seconds. It hides the one who waited 20.</li>
+  </ul>
+  <h3>Rare for a call, common for a person</h3>
+  <p>One page of Harbor needs five calls to a model. Each call is slow 5 times in 100, and they do not depend on each other. All five are quick with a <a data-recap="w05-1" href="w05-probability.html#distributions">chance</a> of \(0.95^5 \approx 0.77\).</p>
+  <div class="math-block">\[ \ke{\text{at least one is slow}} = 1 - 0.95^5 \approx 0.23 \]</div>
+  <p>So 23 of 100 pages are slow, although only 5 of 100 calls are.</p>
+  <h3>Break it before the customers do</h3>
+  <p>A <span class="term">load test</span> sends artificial requests, and more and more of them. It looks for the point where the system breaks. Harbor promises 1.5 seconds, and tests with a limit of 1 second to keep some room.</p>
+
+  <figure class="viz" id="v-load">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Find the knee.</strong> The notebook measured these numbers with a small simulated server that has 32 places. For each rate it played 200 seconds of traffic with prompts and answers of different lengths. One chart shows the time that 95 of 100 requests stay under until their first token. On its scale, each line is ten times the line before. The other chart counts the finished requests, and those that were in time. Step 5 uses a second, smaller server.</figcaption>
+  </figure>
+
+  <p>The requests that kept the limit, counted for each second, are called <span class="term">goodput</span>:</p>
+  <div class="math-block">\[ \ko{\text{goodput}} = \frac{\text{requests in time}}{\text{seconds of the test}} \]</div>
+  <p>Four rules make a load test honest:</p>
+  <ol class="walk">
+    <li><strong>Use real lengths.</strong> Some prompts and answers are very long. Do not send one prompt again and again, because then a prefix cache saves most of the reading.</li>
+    <li><strong>Send at a fixed rate.</strong> Do not wait for the answers. A tester that waits gets slower when the server does, and so it hides the queue.</li>
+    <li><strong>Raise the rate in steps.</strong> Look for the <span class="term">knee</span>, the place where the p95 turns up.</li>
+    <li><strong>Report the goodput.</strong> After the knee the machine is as busy as before, but the answers come too late.</li>
+  </ol>
+  <p>The capacity that you may promise lies before the knee, not at the maximum. The notebook builds this server and the test, and you can break it yourself.</p>
+  <p class="keep"><b>Keep this</b> Test at a fixed rate. A tester that waits hides the queue.</p>
+  <div id="c8"></div>
 </section>
 
 <section id="confusions">
   <h2>Common confusions</h2>
-  <ul>
-    <li><strong>“A bigger batch is always more efficient.”</strong> Throughput approaches a ceiling of \(1/b\) while each user’s stream keeps getting slower. Past the knee you pay in latency for almost nothing.</li>
-    <li><strong>“Average latency is fine, so users are fine.”</strong> The average hides the tail, and people who make many calls meet the tail often. Look at p95 and p99.</li>
-    <li><strong>“GPU utilization is 100%, so we need more GPUs.”</strong> That number says something was running, and not how full the batch was. Look at queue depth and requests in progress.</li>
-    <li><strong>“Retries make a system more reliable.”</strong> They help with brief, independent failures. During an overload they add load to a system that has too much already, unless you add backoff, jitter and a limit.</li>
-    <li><strong>“A token bucket allows \(r\) requests in every second.”</strong> It allows \(r\) per second in the long run, and up to \(S\) at once if the bucket is full.</li>
-    <li><strong>“When the user closes the tab, the work stops.”</strong> Only if you passed the cancellation all the way to the engine.</li>
+  <ul class="points">
+    <li><strong>“A bigger batch is always better.”</strong> From 64 to 128 requests, the machine made 21&nbsp;% more tokens. But each customer got 18 tokens a second in place of 29. The ceiling is \(1/b\).</li>
+    <li><strong>“The average is fine, so the customers are fine.”</strong> Take 19 waits of 1 second and one of 20. Their average is about 2. People who make many calls meet the slow one often. Look at the p95 and the p99.</li>
+    <li><strong>“The GPU is 100&nbsp;% busy, so we need more GPUs.”</strong> That number says that something was running. It does not say how full the batch was. Count the requests that wait and the requests in progress.</li>
+    <li><strong>“Retries make a system safer.”</strong> They help when a failure is short and hits only a few. In an overload they add more load: 600 customers made 2,374 tries. You need a growing wait, jitter and a limit.</li>
+    <li><strong>“A token bucket lets \(r\) requests pass in every second.”</strong> It lets \(r\) a second pass over a long time. If the bucket is full, up to \(S\) can pass at once.</li>
+    <li><strong>“The customer closes the tab, so the work stops.”</strong> Only if your code passes the stop on to the engine. Then 15 tokens were made, and not 60.</li>
   </ul>
 </section>
 
@@ -201,30 +433,47 @@ async def handle(client, make_token, n):
   <div class="lenses">
     <div class="callout research">
       <span class="callout-title">Research lens</span>
-      <p>Serving is a scheduling problem with unknown job sizes: nobody knows how long an answer will be until it ends. Open questions follow. Can output length be predicted well enough to schedule by it? Should prefill and decode run on separate machines, since they stress different parts of the hardware? How should a scheduler share cache memory fairly? A simulator like this week’s is where such ideas are tried first.</p>
+      <p>Serving is a problem of planning jobs whose size nobody knows. An answer shows its length only when it ends.</p>
+      <p>Can the length be guessed well enough to plan with it? Should prefill and decode run on separate machines, since they use different parts of the hardware? How should an engine share its cache memory fairly?</p>
+      <p>Such ideas are first tried in a simulator, like the ones of this week.</p>
     </div>
     <div class="callout industry">
       <span class="callout-title">Industry lens</span>
-      <p>Even if you only ever call a hosted model, most of this week is yours: timeouts, jittered retries, a breaker, a fallback, per-customer limits, cancellation and caches. Put them in one gateway before the second application needs them. And run a failure drill: block the provider on purpose, on a quiet morning, and watch what your users would see.</p>
+      <p>Maybe you will only ever call a hosted model. Most of this week is still yours: timeouts, retries with jitter, a breaker, a fallback, limits, cancellation and caches.</p>
+      <p>Put them into one gateway before the second application needs them.</p>
+      <p>And practice a failure. Block the provider on purpose, on a quiet morning, and watch what your customers would see.</p>
     </div>
   </div>
 </section>
 
 <section id="recap" class="recap">
-  <h2>Recap</h2>
+  <h2>Recap: the page to keep</h2>
+  <table>
+    <thead><tr><th>Question</th><th>The rule</th><th>The example</th></tr></thead>
+    <tbody>
+      <tr><td>How many fit?</td><td>free memory ÷ memory of one request</td><td>16&nbsp;GiB ÷ 256&nbsp;MiB = 64</td></tr>
+      <tr><td>How many share?</td><td>\(t_{\text{step}} = a + bB\)</td><td>a batch of 51: 29.85 ms</td></tr>
+      <tr><td>What is the ceiling?</td><td>\(1/b\)</td><td>2,857 tokens a second</td></tr>
+      <tr><td>How long is the wait?</td><td>service time ÷ \((1-\rho)\)</td><td>\(\rho = 0.9\): ten times</td></tr>
+      <tr><td>Who may pass?</td><td>refill \(r\), size \(S\)</td><td>size 19: all 60 pass</td></tr>
+      <tr><td>When to try again?</td><td>random, up to \(\min(8, 2^n)\) seconds</td><td>1,338 tries, not 2,374</td></tr>
+      <tr><td>How many are slow?</td><td>\(1 - 0.95^5\)</td><td>23 of 100 pages</td></tr>
+      <tr><td>What may we promise?</td><td>a rate before the knee</td><td>5 requests a second</td></tr>
+    </tbody>
+  </table>
   <ul>
-    <li>A serving engine batches continuously, manages KV-cache memory and schedules prefill against decode; memory often limits how many requests fit.</li>
-    <li>Larger batches raise throughput toward a ceiling and slow every stream, so choose the largest batch that meets the latency target.</li>
-    <li>Streaming needs a bounded buffer for slow clients and cancellation that reaches the engine.</li>
-    <li>Waiting time explodes near full use; scale on queue depth, and remember that cold starts are longer than bursts are patient.</li>
-    <li>A token bucket limits the average and forgives bursts; retries need backoff, jitter and a limit, and a breaker stops hopeless calls.</li>
-    <li>State objectives as percentiles, and load-test at a fixed arrival rate with realistic sizes.</li>
+    <li>An engine batches continuously, shares its cache memory and plans the next step. Memory often limits how many requests fit.</li>
+    <li>A larger batch raises the throughput towards a ceiling and slows every customer. Choose the largest batch that keeps your limit.</li>
+    <li>A stream needs a small buffer for slow customers, and a stop that reaches the engine.</li>
+    <li>Waiting explodes when a system is almost full. Scale on the queue, and remember the cold start.</li>
+    <li>A token bucket limits the average and allows a burst. Retries need a growing wait, jitter and a limit, and a breaker stops hopeless calls.</li>
+    <li>State a goal as a percentile, and test it at a fixed rate with real lengths.</li>
   </ul>
 </section>
 
 <section id="checkpoint">
   <h2>Checkpoint</h2>
-  <p>Work each number out before you look at the options.</p>
+  <p>Work out each number before you look at the options.</p>
   <div id="quiz"></div>
 </section>
 
@@ -233,208 +482,847 @@ async def handle(client, make_token, n):
 <script src="../assets/js/curriculum.js"></script>
 <script src="../assets/js/viz.js"></script>
 <script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
+<script src="../assets/js/recaps/i41.js"></script>
+<script src="../assets/js/recaps/w05.js"></script>
+<script src="../assets/js/recaps/w34.js"></script>
+<script src="../assets/js/recaps/w37.js"></script>
 <script>
 (function () {
   'use strict';
   var C = VZ.colors;
+
+  /* ================================================================ shared: drawing helpers */
+  function n2(v) { return VZ.fmt(v, 2); }
+  function thou(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function R(role, text) { return '<em class="m-' + role + '">' + text + '</em>'; }   /* a word of a narration in its role color: x waiting, w running, o finished, e refused, b stored */
+  function tint(color, k) { return VZ.mix(C.bg, color, k == null ? 0.16 : k); }
+  /* several pieces of text on one line, each with its own color: [[text, color, weight], ...]; returns where it ends */
+  function seq(ctx, parts, x, y, size, alpha) { parts.forEach(function (p) { if (p[0] !== '') x += VZ.text(ctx, p[0], x, y, { size: size || 13, mono: true, color: p[1] || C.ink, weight: p[2] || 500, alpha: alpha }); }); return x; }
+  /* the words of a text placed on lines of at most maxW: [{ t, x, y, w }] with .h, the height used. y is the middle of the first line */
+  function lay(ctx, str, x, y, maxW, o) {
+    var sp = VZ.measure(ctx, ' ', o), X = x, Y = y, out = [];
+    str.split(' ').forEach(function (t) { var w = VZ.measure(ctx, t, o); if (X + w > x + maxW && X > x) { X = x; Y += o.lh; } out.push({ t: t, x: X, y: Y, w: w }); X += w + sp; });
+    out.h = Y - y + o.lh; return out;
+  }
+  function put(ctx, L, o, dx, dy) { L.forEach(function (w) { VZ.text(ctx, w.t, w.x + (dx || 0), w.y + (dy || 0), { size: o.size, weight: o.weight, mono: o.mono, alpha: o.alpha, color: o.color }); }); }
+  /* a tick or a cross: they differ in shape, not only in color */
+  function mark(ctx, x, y, ok, a, r) {
+    r = r || 5; var o = { color: ok ? C.green : C.rose, width: Math.max(1.6, r * 0.5), alpha: a };
+    if (ok) { VZ.line(ctx, x - r, y, x - r * 0.25, y + r * 0.75, o); VZ.line(ctx, x - r * 0.25, y + r * 0.75, x + r, y - r * 0.8, o); }
+    else { VZ.line(ctx, x - r * 0.8, y - r * 0.8, x + r * 0.8, y + r * 0.8, o); VZ.line(ctx, x - r * 0.8, y + r * 0.8, x + r * 0.8, y - r * 0.8, o); }
+  }
+  /* a panel with a small name in its corner */
+  function panel(ctx, x, y, w, h, name, o) {
+    o = o || {}; VZ.rrect(ctx, x, y, w, h, 9, { fill: o.fill || C.panel, stroke: o.stroke || null, width: o.width || 1.6, dash: o.dash, alpha: o.alpha });
+    if (name) VZ.text(ctx, name, x + 11, y + 15, { size: 12, color: o.color || C.dim, weight: o.weight || 600, alpha: o.alpha });
+  }
+  /* the value that q of all values stay under */
   function pct(arr, q) { if (!arr.length) return NaN; var a = arr.slice().sort(function (x, y) { return x - y; }); return a[Math.min(a.length - 1, Math.floor(q * a.length))]; }
 
-  /* ---------------------------------------------------------------- figure 1: batch size */
+  /* ================================================================ 1. four places on the machine */
   (function () {
-    var BM = 128;
-    VZ.stage('#v-batch', {
-      height: function (w) { return w < 620 ? 560 : 400; },
-      state: {},
+    var LEN = [3, 9, 4, 6, 2, 8, 3, 5, 7, 2, 4, 6], N = LEN.length, ALL = VZ.sum(LEN), LONG = VZ.max(LEN), PL = 4;
+    /* who works in which place, and when. together: false, a place is filled as soon as it is free; true, only when all are free */
+    function plan(P, together) {
+      var free = VZ.range(P).map(function () { return 0; }), b = [], next = 0, t = 0;
+      while (next < N) {
+        if (!together || free.every(function (f) { return f <= t; })) for (var p = 0; p < P && next < N; p++) if (free[p] <= t) { b.push({ i: next, p: p, s: t, e: t + LEN[next] }); free[p] = t + LEN[next]; next++; }
+        t++;
+      }
+      var T = VZ.max(free); return { b: b, P: P, T: T, use: ALL / (P * T) };
+    }
+    var GOOD = plan(PL, false), BAD = plan(PL, true), CASE = {}, BEST = 0;
+    VZ.range(12).forEach(function (k) { CASE[k + 1] = plan(k + 1, false); }); for (var k0 = 12; k0 >= 1; k0--) if (CASE[k0].T === LONG) BEST = k0;
+    function made(S, c) { return VZ.sum(S.b.map(function (q) { return VZ.clamp(Math.floor(c + 1e-6) - q.s, 0, q.e - q.s); })); }
+    function pc(v) { return VZ.fmt(100 * v, 0) + ' %'; }
+    var FLY = 0.9;   /* seconds for a request to walk from the line to its place */
+    /* the clock of the engine, in steps, at second t */
+    function clock(st, t) {
+      var k = st.step; if (st.run === 'ok') return k === 0 ? VZ.lin(t, 1, FLY + 0.2) : k === 1 ? 1 + 2 * VZ.lin(t, 2, 0.3) : k === 2 ? (st.pick == null ? 3 : 3 + 2 * VZ.lin(t, 2, FLY + 0.1)) : k === 3 ? 5 + (GOOD.T - 5) * VZ.lin(t, 6.4, 0.3) : CASE[st.P].T;
+      return k === 0 ? 3 * VZ.lin(t, 2.4, FLY + 0.2) : k === 1 ? 3 + 6 * VZ.lin(t, 3, 0.3) : k === 2 ? 9 + (BAD.T - 9) * VZ.lin(t, 5.4, 0.3) : BAD.T;
+    }
+    var q5 = GOOD.b[4], last = GOOD.b.filter(function (q) { return q.e === GOOD.T; })[0];
+    VZ.stage('#v-slots', {
+      title: 'Four places on the machine', height: function (w) { return w < 620 ? 366 : 322; }, state: { P: PL }, settle: 0.3,
+      runs: [['ok', 'Continuous batching'], ['bad', 'Wait for the slowest', 'broken']],
       controls: [
-        { type: 'slider', key: 'B', label: 'Batch size B', min: 1, max: BM, step: 1, value: 32 },
-        { type: 'slider', key: 'a', label: 'Fixed time a (ms)', min: 0, max: 40, step: 1, value: 12 },
-        { type: 'slider', key: 'b', label: 'Time per request b (ms)', min: 0.1, max: 1, step: 0.05, value: 0.35, fmt: function (v) { return v.toFixed(2); } },
-        { type: 'slider', key: 'goal', label: 'Target time per token (ms)', min: 5, max: 80, step: 1, value: 30 }
+        { type: 'steps', steps: {
+          ok: [
+            { dur: 2.4, say: 'Requests 1 to 4 take the four places. The other eight are ' + R('x', 'waiting') + '. In one step of the engine, each ' + R('w', 'running') + ' request gets <b>one token</b>.' },
+            { dur: 2.5, say: 'After 3 steps, request 1 has its ' + LEN[0] + ' tokens and is ' + R('o', 'finished') + '. The answer of request 2 is the longest one. It still needs ' + (LEN[1] - 3) + ' steps.' },
+            { say: 'Place 1 is empty now, and no place should stand idle. The other three requests are still running. <b>When should request 5 start?</b>',
+              ask: { options: ['When all four are finished', 'Now, in the next step', 'When request 2 is finished'], answer: 1, dur: 3.2, why: '<b>Now, in the next step.</b> Every step stands alone, so the group may change after each one. Request 5 takes place 1 at once. It needs only ' + LEN[4] + ' tokens, and it is finished before requests 2 and 4.' } },
+            { dur: 6.8, say: 'It goes on like this. When a request is finished, the next one takes its place. All twelve are done <b>after ' + GOOD.T + ' steps</b>. Of ' + PL + ' × ' + GOOD.T + ' = ' + PL * GOOD.T + ' squares, ' + ALL + ' were used. That is ' + pc(GOOD.use) + '.' },
+            { set: { P: PL }, say: function (st) {
+              var c = CASE[st.P];
+              if (st.P === BEST) return '<b>Found it: ' + BEST + ' places.</b> The twelve need ' + c.T + ' steps now, because the longest answer has ' + LONG + ' tokens. More places cannot make it shorter.';
+              return '<b>Your turn.</b> More places finish the work sooner. <b>What is the smallest number of places from which more bring nothing?</b> ' + (st.P < BEST ? 'With ' + st.P + ' places it takes ' + c.T + ' steps.' : 'With ' + st.P + ' it takes ' + c.T + ' steps. Would fewer places do the same?');
+            } }
+          ],
+          bad: [
+            { dur: 3.7, say: '<b>This run has one mistake:</b> the engine changes the group only when <u>all four</u> are finished. After 3 steps request 1 is done, but request 5 may not come in.' },
+            { dur: 3.4, say: 'Places 1, 3 and 4 are <b>empty</b> while request 2 is still running. The dashed squares show the lost steps. The first group needs ' + LEN[1] + ' steps, as many as its longest answer.' },
+            { dur: 5.8, say: 'The next two groups lose steps in the same way. All twelve are done only after ' + R('e', BAD.T + ' steps') + '. Of ' + PL * BAD.T + ' squares, ' + ALL + ' were used, and that is ' + pc(BAD.use) + '.' },
+            { dur: 2.6, say: '<b>The fix:</b> fill each place as soon as it is free. The same machine and the same twelve requests need ' + R('o', GOOD.T + ' steps') + ', not ' + BAD.T + '.' }
+          ]
+        } },
+        { type: 'slider', key: 'P', label: 'Places', min: 2, max: 12, step: 1, value: PL, fmt: String, when: function (st) { return st.run === 'ok' && st.step === 4; } }
       ],
+      watch: function (st, s) {
+        if (st.run === 'bad' && st.step === 3) return [['mistake', BAD.T + ' steps', 'e'], ['fixed', GOOD.T + ' steps', 'o']];
+        var S = st.run === 'bad' ? BAD : CASE[st.run === 'ok' && st.step === 4 ? st.P : PL], c = clock(st, s ? s.stepT : 99), f = Math.floor(c + 1e-6);
+        return [['step', String(f)], ['waiting', String(S.b.filter(function (q) { return q.s >= c - 1e-6 && !(q.s === 0) && !(st.pick != null && q === q5); }).length), 'x'], ['finished', String(S.b.filter(function (q) { return q.e <= f; }).length), 'o'], ['squares used', f ? pc(made(S, c) / (S.P * f)) : '…']];
+      },
       draw: function (ctx, s, st) {
-        var narrow = s.w < 620, step = function (B) { return st.a + st.b * B; }, thr = function (B) { return 1000 * B / step(B); };
-        var top = 62, H = narrow ? (s.h - top - 34) / 2 : s.h - top - 34, xs = VZ.linspace(1, BM, 128);
-        var A = { x: 4, y: top, w: narrow ? s.w - 8 : s.w / 2 - 6, h: H }, D = narrow ? { x: 4, y: top + H + 6, w: s.w - 8, h: H - 6 } : { x: s.w / 2 + 2, y: top, w: s.w / 2 - 6, h: H };
-        var best = Math.floor((st.goal - st.a) / st.b + 1e-9); best = best < 1 ? 0 : Math.min(BM, best);
-        [['step time', VZ.fmt(step(st.B), 1) + ' ms', step(st.B) <= st.goal ? C.green : C.rose], ['one stream', Math.round(1000 / step(st.B)) + ' tok/s', C.ink], ['whole machine', Math.round(thr(st.B)) + ' tok/s', C.blue]].forEach(function (q, i) {
-          var x = 14 + i * Math.min(170, (s.w - 28) / 3); VZ.text(ctx, q[0], x, 14, { size: 11.5, color: C.dim }); VZ.text(ctx, q[1], x, 36, { size: narrow ? 14.5 : 18, weight: 700, color: q[2] });
+        var nw = s.w < 620, m = nw ? 10 : 16, W = s.w - 2 * m, t = s.stepT, k = st.step, bad = st.run === 'bad', task = !bad && k === 4, fix = bad && k === 3, c = clock(st, t);
+        var lab = nw ? 20 : 62, x0 = m + lab, xmax = Math.max(24, task ? CASE[st.P].T : 0), cw = (W - lab) / xmax;
+        /* the lanes of one plan, up to the clock c */
+        function lanes(S, c, top, H, fly) {
+          var lh = H / S.P, f = Math.floor(c + 1e-6), ph = lh - (S.P > 8 ? 2 : 5), small = lh < 20;
+          VZ.range(S.P).forEach(function (p) {
+            var y = top + p * lh; VZ.rrect(ctx, x0, y, W - lab, ph, 4, { fill: C.panel });
+            VZ.text(ctx, nw ? String(p + 1) : 'place ' + (p + 1), m, y + ph / 2 + 0.5, { size: small ? 11 : 12.5, color: C.dim });
+            for (var j = 0; j < Math.min(f, S.T); j++) if (!S.b.some(function (q) { return q.p === p && j >= q.s && j < q.e; })) VZ.rrect(ctx, x0 + j * cw + 1.5, y + 2, cw - 3, ph - 4, 3, { stroke: C.faint, width: 1.2, dash: [3, 3] });
+          });
+          S.b.forEach(function (q) {
+            if (c < q.s || c === q.s && !(q.s === 0 || fly && fly[0] === q.i)) return; var y = top + q.p * lh, done = f >= q.e, col = done ? C.green : C.amber, a = fly && fly.indexOf(q.i) >= 0 && c <= q.s ? 0 : 1;
+            for (var j = q.s; j < q.e; j++) { var p = VZ.clamp(c - j, 0, 1); if (p > 0) VZ.rrect(ctx, x0 + j * cw + 1, y + 1, Math.max(1, (cw - 2) * p), ph - 2, 3, { fill: col }); else if (!done && a) VZ.rrect(ctx, x0 + j * cw + 1.5, y + 2, cw - 3, ph - 4, 3, { stroke: C.amber, width: 1, alpha: 0.4 }); }
+            if (a) { var tw = VZ.measure(ctx, String(q.i + 1), { size: small ? 11 : 13, weight: 750, mono: true }) + 6, on = c - q.s >= Math.min(0.99, tw / cw); VZ.text(ctx, String(q.i + 1), x0 + q.s * cw + 4, y + ph / 2 + 0.5, { size: small ? 11 : 13, weight: 750, mono: true, color: on ? VZ.on(col) : C.ink }); }
+          });
+        }
+        function axis(y) { VZ.range(5).forEach(function (i) { var v = i * 6; VZ.text(ctx, v ? String(v) : '0', x0 + v * cw, y, { size: 11.5, color: C.dim, align: i === 4 && xmax === 24 ? 'right' : i ? 'center' : 'left' }); }); }
+        if (fix) {   /* both plans, one under the other */
+          var hh = nw ? 104 : 96, p1 = VZ.prog(t, 1.9, 0.3);
+          [[BAD, 'mistake: wait for the slowest', C.rose, BAD.T], [GOOD, 'fixed: fill each free place', C.green, GOOD.T * p1]].forEach(function (q, i) {
+            var y = 12 + i * (hh + (nw ? 66 : 50)); VZ.text(ctx, q[1], m, y + 4, { size: 13.5, weight: 700, color: q[2] }); lanes(q[0], q[3], y + 18, hh, null);
+            if (!i || p1 > 0.95) VZ.text(ctx, q[0].T + ' steps, ' + pc(q[0].use) + ' of the squares used', s.w - m, nw ? y + 18 + hh + 8 : y + 4, { size: 13, weight: 700, align: 'right', color: q[2] });
+          });
+          axis(s.h - 14); return;
+        }
+        /* the line: one round dot for each request, with the number of its tokens */
+        var r = nw ? 11 : 14, gap = nw ? W / N : 40, lx = function (i) { return nw ? m + gap * (i + 0.5) : m + 70 + gap * (i + 0.5); }, ly = nw ? 40 : 28, S = bad ? BAD : CASE[task ? st.P : PL], top = nw ? 86 : 76, H = nw ? 190 : 172, lh = H / S.P;
+        VZ.text(ctx, nw ? 'the line, with the tokens of each answer' : 'the line', m, nw ? 13 : 28, { size: 12.5, color: C.dim }); if (!nw) VZ.text(ctx, 'tokens', m, 55, { size: 12.5, color: C.dim });
+        var fly = k === 0 ? [0, 1, 2, 3] : !bad && k === 2 && st.pick != null ? [4] : [], pf = fly.length ? VZ.prog(t, FLY, 0.1) : 1;
+        lanes(S, c, top, H, pf < 1 ? fly : null);
+        LEN.forEach(function (n, i) {
+          var q = S.b.filter(function (z) { return z.i === i; })[0], moving = fly.indexOf(i) >= 0 && pf < 1, gone = q.s < c || q.s === 0 && !moving || fly.indexOf(i) >= 0 && !moving;
+          VZ.text(ctx, String(n), lx(i), ly + (nw ? 21 : 27), { size: 12, mono: true, color: gone ? C.faint : C.ink, align: 'center' });
+          if (gone) { VZ.circle(ctx, lx(i), ly, r, { stroke: C.axis, width: 1.2 }); VZ.text(ctx, String(i + 1), lx(i), ly + 0.5, { size: 11.5, color: C.faint, align: 'center' }); return; }
+          var X = moving ? VZ.lerp(lx(i), x0 + 10, pf) : lx(i), Y = moving ? VZ.lerp(ly, top + (q.p + 0.5) * lh, pf) : ly;
+          VZ.circle(ctx, X, Y, r, { fill: C.blue }); VZ.text(ctx, String(i + 1), X, Y + 0.5, { size: nw ? 11.5 : 13, weight: 750, align: 'center', color: VZ.on(C.blue) });
         });
-        var P = VZ.plot(ctx, A, { xmin: 0, xmax: BM, ymin: 0, ymax: 1.12 * thr(BM), xlabel: 'batch size', ylabel: 'tokens per second, machine' });
-        var Q = VZ.plot(ctx, D, { xmin: 0, xmax: BM, ymin: 0, ymax: Math.max(step(BM), st.goal) * 1.12, xlabel: 'batch size', ylabel: 'ms per token, each user' });
-        [P, Q].forEach(function (p) { if (best > 0) VZ.rrect(ctx, p.x, p.y, p.X(best) - p.x, p.h, 0, { fill: VZ.alpha(C.green, 0.1) }); });
-        VZ.curve(ctx, P, xs, xs.map(thr), { color: C.blue }); VZ.curve(ctx, Q, xs, xs.map(step), { color: C.amber });
-        VZ.line(ctx, Q.x, Q.Y(st.goal), Q.x + Q.w, Q.Y(st.goal), { color: C.green, dash: [5, 4] });
-        VZ.circle(ctx, P.X(st.B), P.Y(thr(st.B)), 6, { fill: C.blue, stroke: C.white }); VZ.circle(ctx, Q.X(st.B), Q.Y(step(st.B)), 6, { fill: C.amber, stroke: C.white });
-        VZ.label(ctx, 'ceiling 1/b = ' + Math.round(1000 / st.b), P.x + P.w - 6, P.y + P.h - 16, { align: 'right', size: 11, color: C.dim });
-        VZ.text(ctx, best ? 'Largest batch within target: ' + best + (best === BM ? '+' : '') + ', giving ' + Math.round(thr(best)) + ' tok/s' : 'No batch size meets this target.', 14, s.h - 14, { size: narrow ? 11 : 13, weight: 600, color: best ? C.green : C.rose });
+        axis(top + H + 8); if (!nw) VZ.text(ctx, 'step', m, top + H + 8, { size: 12, color: C.dim });
+        /* the clock, and how many squares were used so far */
+        var f = Math.floor(c + 1e-6), y2 = top + H + (nw ? 34 : 40), u = made(S, c), full = S.P * f, end = c >= S.T;
+        if (c > 0 && !end) VZ.line(ctx, x0 + c * cw, top - 4, x0 + c * cw, top + H - 2, { color: C.white, width: 1.6 });
+        var A = [['after ' + f + (f === 1 ? ' step' : ' steps') + (nw ? '' : ':  '), C.ink, 700]], B = [[u + ' of ' + full + ' squares used', C.dim], [f ? '  = ' + pc(u / full) : '', end ? (bad ? C.rose : C.green) : C.ink, 700]];
+        if (nw) { seq(ctx, A, m, y2, 14); seq(ctx, B, m, y2 + 22, 13); VZ.text(ctx, end ? 'all twelve are finished' : 'an outline is a token that is still to come', m, y2 + 43, { size: 12, color: end ? (bad ? C.rose : C.green) : C.dim }); }
+        else { var xe = seq(ctx, A.concat(B), m, y2, 14); VZ.text(ctx, end ? 'all twelve are finished' : 'an outline is a token that is still to come', s.w - m, y2, { size: 12.5, align: 'right', color: end ? (bad ? C.rose : C.green) : C.dim, alpha: xe < s.w - m - 260 ? 1 : 0 }); }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 2: autoscaling */
+  /* ================================================================ 2. how many share the machine */
   (function () {
-    var T = 600, DT = 0.25, SLOTS = 4, MEAN = 8, MAXR = 16, res = null, head = 0, hold = 0;
-    function sim(st) {
-      var r = VZ.rng(42), n = Math.round(T / DT), ready = st.minr, starting = [], calm = 0, queue = [], run = [], reqs = [];
-      var out = { t: [], rate: [], ready: [], start: [], q: [], p50: [], p95: [], cost: 0 };
+    var A = 12, B1 = 0.35, LIMIT = 30, BM = 128, ROWS = [1, 8, 32, 64, 128], XS = VZ.range(BM).map(function (i) { return i + 1; });
+    function step(B, a, b) { return a + b * B; }                             /* milliseconds of one step */
+    function machine(B, a, b) { return 1000 * B / step(B, a, b); }           /* tokens a second, all together */
+    function one(B, a, b) { return 1000 / step(B, a, b); }                   /* tokens a second for one customer */
+    function best(a, b) { var B = Math.floor((LIMIT - a) / b + 1e-9); return B < 1 ? 0 : Math.min(BM, B); }
+    function t0(B) { return n2(step(B, A, B1)); } function m0(B) { return thou(machine(B, A, B1)); } function o0(B) { return thou(one(B, A, B1)); }
+    var MORE = Math.round(100 * (machine(128, A, B1) / machine(64, A, B1) - 1));
+    VZ.stage('#v-batch', {
+      title: 'How many share the machine?', height: function (w) { return w < 620 ? 524 : 408; }, state: { B: 64, a: A, b: B1 },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 1.4, say: 'One request alone. The step has a fixed part of ' + A + ' milliseconds and ' + n2(B1) + ' for the request. So a token takes ' + t0(1) + ' milliseconds. That makes <b>' + m0(1) + ' tokens a second</b>.' },
+          { dur: 1.4, say: 'Eight share one step. The fixed part is paid only once, so the step takes ' + t0(8) + ' milliseconds, not eight times as long. The machine makes ' + R('o', m0(8) + ' tokens a second') + '. Each customer gets ' + o0(8) + '.' },
+          { dur: 1.4, say: 'With 32, the machine makes ' + R('o', m0(32)) + ', which is ' + Math.round(machine(32, A, B1) / machine(1, A, B1)) + ' times as much as with one. But each customer now gets ' + o0(32) + ' tokens a second, not ' + o0(1) + '.' },
+          { say: 'With 64 requests, a step takes ' + t0(64) + ' milliseconds, and the machine makes ' + m0(64) + ' tokens a second. Now double the batch to 128. <b>How much more does the machine make?</b>',
+            ask: { options: ['Twice as much', 'Nothing more', 'About a fifth more'], answer: 2, dur: 1.4, why: '<b>About a fifth more.</b> The step takes ' + A + ' + 0.35 × 128 = ' + t0(128) + ' milliseconds. So the machine makes 128 tokens in that time, or ' + m0(128) + ' a second. That is ' + MORE + ' % more. Each customer falls from ' + o0(64) + ' to ' + o0(128) + '.' } },
+          { dur: 1.4, say: 'There is a <b>ceiling</b>. In a huge batch the fixed part hardly counts, and each request still takes ' + n2(B1) + ' milliseconds. So the machine never makes more than 1,000 ÷ ' + n2(B1) + ' = <b>' + thou(1000 / B1) + ' tokens a second</b>.' },
+          { set: { B: 64, a: A, b: B1 }, say: function (st) {
+            var g = best(st.a, st.b), T = step(st.B, st.a, st.b);
+            if (!st.a) return '<b>No fixed part, nothing to share.</b> Now every batch makes ' + thou(1000 / st.b) + ' tokens a second. A bigger batch only makes each customer wait longer.';
+            if (!g) return '<b>No batch keeps the limit now.</b> The fixed part alone takes ' + st.a + ' milliseconds. Make it shorter.';
+            if (st.B === g) return '<b>Found it: ' + g + '.</b> A step takes ' + n2(T) + ' milliseconds, and the machine makes ' + thou(machine(g, st.a, st.b)) + ' tokens a second. Now set the fixed part to 0. What does a batch bring then?';
+            return '<b>Your turn.</b> Each customer should get a token at least every <b>' + LIMIT + ' milliseconds</b>. <b>What is the largest batch that keeps this?</b> With ' + st.B + ', a step takes ' + n2(T) + ' milliseconds. ' + (T > LIMIT ? 'That is too long.' : 'There is still room.');
+          } }
+        ] },
+        { type: 'slider', key: 'B', label: 'Batch', min: 1, max: BM, step: 1, value: 64, fmt: String, at: [5] },
+        { type: 'slider', key: 'a', label: 'Fixed part (ms)', min: 0, max: 40, step: 1, value: A, fmt: String, at: [5] },
+        { type: 'slider', key: 'b', label: 'Each request (ms)', min: 0.1, max: 1, step: 0.05, value: B1, fmt: n2, at: [5] }
+      ],
+      watch: function (st) {
+        var k = st.step, hid = k === 3 && st.pick == null, B = k === 5 ? st.B : [1, 8, 32, 128, 128][k], a = k === 5 ? st.a : A, b = k === 5 ? st.b : B1;
+        return [['batch', String(B)], ['one step', hid ? '?' : n2(step(B, a, b)) + ' ms', 'w'], ['machine', hid ? '?' : thou(machine(B, a, b)) + ' tokens/s', 'o'], ['each customer', hid ? '?' : thou(one(B, a, b)) + ' tokens/s']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, m = nw ? 10 : 14, W = s.w - 2 * m, k = st.step, t = s.stepT, hid = k === 3 && st.pick == null, task = k === 5, a = task ? st.a : A, b = task ? st.b : B1;
+        var p = hid ? 1 : VZ.prog(t, 0.9, 0.1), rowsN = task ? 0 : Math.min(ROWS.length, k + (k === 3 ? 2 : 1)), rh = nw ? 23 : 25, y0 = 40;
+        /* the table of steps: a bar for the time, then what the machine and one customer get */
+        var tiny = s.w < 310, bx = m + (nw ? 42 : 60), bw = tiny ? 64 : nw ? 110 : W * 0.42, cols = nw ? [bx + bw + 46, bx + bw + (tiny ? 106 : 100), s.w - m] : [bx + bw + 76, bx + bw + 76 + (W - bw - 136) * 0.5, s.w - m];
+        VZ.text(ctx, 'batch', m, 14, { size: 12, color: C.dim }); VZ.text(ctx, nw ? 'one step (ms)' : 'time of one step, in milliseconds', bx, 14, { size: 12, color: C.dim });
+        VZ.text(ctx, nw ? 'machine' : 'machine, tokens a second', cols[1], 14, { size: 12, color: C.dim, align: 'right' }); VZ.text(ctx, nw ? 'each' : 'each customer', cols[2], 14, { size: 12, color: C.dim, align: 'right' });
+        function row(B, y, h, pr, empty, max) {
+          var f = bw / max, T = step(B, a, b), g = VZ.clamp(pr, 0, 1), over = task && T > LIMIT;
+          VZ.text(ctx, String(B), m, y + h / 2, { size: 14, mono: true, weight: 700 }); VZ.rrect(ctx, bx, y, bw, h - 5, 5, { fill: C.panel });
+          if (empty) { VZ.rrect(ctx, bx, y, bw, h - 5, 5, { stroke: C.faint, dash: [4, 4], width: 1.3 }); [0, 1, 2].forEach(function (i) { VZ.text(ctx, '?', cols[i], y + h / 2 - 2, { size: 14, mono: true, weight: 700, align: 'right' }); }); return; }
+          VZ.rrect(ctx, bx, y, Math.max(2, a * f * Math.min(1, g * 1.6)), h - 5, 5, { fill: C.dim }); if (g > 0.5) VZ.rrect(ctx, bx + a * f + 1.5, y, Math.max(1.5, b * B * f * (g - 0.5) * 2 - 1.5), h - 5, 4, { fill: C.amber });
+          if (g < 0.8) return; var al = (g - 0.8) * 5;
+          VZ.text(ctx, n2(T), cols[0], y + h / 2 - 2, { size: 13, mono: true, weight: 600, align: 'right', alpha: al, color: over ? C.rose : C.ink });
+          VZ.text(ctx, thou(machine(B, a, b)), cols[1], y + h / 2 - 2, { size: 13, mono: true, weight: 700, align: 'right', color: C.green, alpha: al }); VZ.text(ctx, thou(one(B, a, b)), cols[2], y + h / 2 - 2, { size: 13, mono: true, align: 'right', alpha: al });
+        }
+        if (task) {
+          var T = step(st.B, a, b), mx = Math.max(60, T * 1.02), xl = bx + LIMIT * bw / mx; row(st.B, y0 - 6, 40, 1, false, mx);
+          VZ.line(ctx, xl, y0 - 12, xl, y0 + 38, { color: C.white, width: 2, dash: [5, 4] }); VZ.text(ctx, 'limit ' + LIMIT + ' ms', xl, y0 + 50, { size: 12, weight: 600, align: 'center' });
+          VZ.legend(ctx, [{ label: 'fixed part', color: C.dim }, { label: st.B === 1 ? 'the request' : 'the ' + st.B + ' requests', color: C.amber }], m, y0 + 82);
+          VZ.text(ctx, T <= LIMIT ? (s.w < 330 ? 'limit kept' : 'the limit is kept') : 'too slow', s.w - m, y0 + 82, { size: 13, weight: 700, color: T <= LIMIT ? C.green : C.rose, align: 'right' });
+        } else {
+          for (var i = 0; i < rowsN; i++) row(ROWS[i], y0 + i * rh - 6, rh, i === rowsN - 1 && k < 4 ? p : 1, hid && i === rowsN - 1, 60);
+          if (rowsN < 5) VZ.legend(ctx, [{ label: 'fixed part', color: C.dim }, { label: nw ? 'the requests' : 'the work for the requests', color: C.amber }], bx, y0 + rowsN * rh + 4);
+        }
+        /* the two curves */
+        var top = y0 + 5 * rh + 14, ch = nw ? (s.h - top - 6) / 2 : s.h - top - 4, tw = nw ? W : W / 2 - 8;
+        var Bn = task ? st.B : [1, 8, 32, hid ? 64 : 128, 128][k], prev = task ? st.B : [1, 1, 8, 64, 128][k], cur = VZ.lerp(prev, Bn, p), ymx = Math.max(machine(BM, a, b) * 1.12, k === 4 ? 3200 : 0), ymax = task ? ymx : 3200, zmax = task ? Math.max(60, step(BM, a, b) * 1.05) : 60;
+        function chart(x, y, name, col, f, ymx, fm) {
+          VZ.text(ctx, name, x + 2, y + 6, { size: 12.5, weight: 600, color: C.ink });
+          var P = VZ.plot(ctx, { x: x, y: y + 12, w: tw, h: ch - 12 }, { xmin: 0, xmax: BM, ymin: 0, ymax: ymx, xticks: [1, 32, 64, 96, 128], yfmt: thou, yticks: VZ.ticks(0, ymx, 3) });
+          return P;
+        }
+        var P1 = chart(m - 2, top, s.w < 780 ? 'machine: tokens a second, by batch' : 'the machine: tokens a second, for each batch', C.green, null, ymax), P2 = chart(nw ? m - 2 : m + W / 2 + 8, nw ? top + ch : top, s.w < 780 ? 'each customer: ms for a token, by batch' : 'each customer: milliseconds for a token, for each batch', C.amber, null, zmax);
+        if (task) { var gg = best(a, b), lim = P2.Y(LIMIT); VZ.line(ctx, P2.x, lim, P2.x + P2.w, lim, { color: C.white, width: 1.6, dash: [5, 4] }); }
+        if (k === 4 || task) { var yc = P1.Y(1000 / b); if (yc >= P1.y) { VZ.line(ctx, P1.x, yc, P1.x + P1.w * (task ? 1 : p), yc, { color: C.white, width: 1.6, dash: [5, 4] }); VZ.text(ctx, 'ceiling ' + thou(1000 / b), P1.x + 8, yc + (yc - P1.y < 20 ? 11 : -9), { size: 12, weight: 600, alpha: p }); } }
+        var xs = XS.filter(function (v) { return task || v <= cur + 1e-6; }); if (!task && xs.length < cur) xs.push(cur);
+        VZ.curve(ctx, P1, xs, xs.map(function (v) { return machine(v, a, b); }), { color: C.green }); VZ.curve(ctx, P2, xs, xs.map(function (v) { return step(v, a, b); }), { color: C.amber });
+        var here = task ? [st.B] : ROWS.slice(0, rowsN).filter(function (v) { return v <= cur + 0.01; });
+        here.concat(!task && here.indexOf(Bn) < 0 ? [cur] : []).forEach(function (v) { var on = task || Math.abs(v - cur) < 0.02; VZ.circle(ctx, P1.X(v), P1.Y(machine(v, a, b)), on ? 6 : 4, { fill: C.green, stroke: on ? C.white : null, width: 2 }); VZ.circle(ctx, P2.X(v), P2.Y(step(v, a, b)), on ? 6 : 4, { fill: C.amber, stroke: on ? C.white : null, width: 2 }); });
+      }
+    });
+  })();
+
+  /* ================================================================ 3. tokens on the way */
+  (function () {
+    var N = 60, MAKE = 0.05, TAKE = 0.12, SMALL = 4, NOLIMIT = 1e9, LEAVE = 10;
+    /* the engine makes, the buffer holds, the phone takes. log: [time, made, in the buffer, received, in the hand of the engine, on the way] */
+    function pipe(size, leave) {
+      var made = 0, sent = 0, q = 0, big = 0, t = 0, waits = 0, since = 0, next = MAKE, blocked = false, busy = false, till = 0, gone = false, L = [[0, 0, 0, 0, 0, 0]];
+      function log() { L.push([t, made, q, sent, blocked ? 1 : 0, busy ? 1 : 0]); }
+      function add() { q++; big = Math.max(big, q); }
+      while (!gone) {
+        var tn = Infinity; if (!blocked && made < N) tn = Math.min(tn, next); if (busy) tn = Math.min(tn, till); if (tn === Infinity) break; t = tn;
+        if (busy && till <= t + 1e-9) { busy = false; sent++; if (leave && sent >= leave) { gone = true; log(); break; } }
+        if (!blocked && made < N && next <= t + 1e-9) { made++; if (q < size || !busy && q === 0) { add(); next = t + MAKE; } else { blocked = true; since = t; } }
+        if (!busy && q > 0) { q--; busy = true; till = t + TAKE; if (blocked) { blocked = false; waits += t - since; add(); next = t + MAKE; } }
+        log();
+      }
+      return { L: L, made: made, sent: sent, big: big, end: t, waits: waits, size: size };
+    }
+    function at(S, t) { var i = 0; while (i + 1 < S.L.length && S.L[i + 1][0] <= t + 1e-9) i++; return S.L[i]; }
+    function sec(v) { return n2(v) + ' s'; }
+    var A = pipe(SMALL), U = pipe(NOLIMIT), G = pipe(SMALL, LEAVE), CASE = {}, BEST = 0, FULL = A.L.filter(function (e) { return e[2] >= SMALL; })[0][0], PEAK = U.L.filter(function (e) { return e[2] === U.big; })[0][0], WASTE = G.made - G.sent;
+    VZ.range(40).forEach(function (i) { CASE[i + 1] = pipe(i + 1); if (!BEST && CASE[i + 1].waits < 1e-6) BEST = i + 1; });
+    function clock(st, t) {
+      var k = st.step;
+      if (st.run === 'ok') return k === 0 ? 0.3 * VZ.lin(t, 2.4, 0.3) : k === 1 ? VZ.lerp(0.3, 1, VZ.lin(t, 3, 0.2)) : k === 2 ? VZ.lerp(1, A.end, VZ.lin(t, 5, 0.2)) : A.end;
+      if (st.run === 'big') return k === 0 ? 1.2 * VZ.lin(t, 2.6, 0.3) : k === 1 ? VZ.lerp(1.2, PEAK, VZ.lin(t, 3, 0.2)) : U.end;
+      return k === 0 ? G.end * VZ.lin(t, 4, 0.3) : G.end;
+    }
+    VZ.stage('#v-pipe', {
+      title: 'Tokens on the way', height: function (w) { return w < 620 ? 402 : 372; }, state: { S: SMALL },
+      runs: [['ok', 'A small buffer'], ['big', 'A buffer without a limit', 'broken'], ['gone', 'The customer leaves']],
+      controls: [
+        { type: 'steps', steps: {
+          ok: [
+            { dur: 2.9, say: 'The engine makes a token every ' + n2(MAKE) + ' seconds. The phone needs ' + n2(TAKE) + ' seconds for each. The tokens that are too early wait in the ' + R('b', 'buffer') + '. It has room for ' + SMALL + '.' },
+            { dur: 3.4, say: 'After ' + n2(FULL) + ' seconds the buffer is full. The engine has the ' + R('w', 'next token') + ' in its hand and <b>must wait</b> until the phone takes one. This is backpressure.' },
+            { dur: 5.4, say: 'All ' + N + ' tokens are on the phone after ' + n2(A.end) + ' seconds. The phone set the speed. The buffer never held more than ' + SMALL + ', and the engine waited ' + n2(A.waits) + ' seconds in all.' },
+            { set: { S: SMALL }, say: function (st) {
+              var c = CASE[st.S];
+              if (st.S === BEST) return '<b>Found it: ' + BEST + '.</b> The engine never waits now. But look at the end: the last token still arrives after ' + n2(c.end) + ' seconds. The customer gains nothing.';
+              return '<b>Your turn.</b> Give the buffer more room. <b>What is the smallest size with which the engine never waits?</b> ' + (c.waits > 1e-6 ? 'With ' + st.S + ' it waits ' + n2(c.waits) + ' seconds in all.' : 'With ' + st.S + ' it never waits. Would less room do?');
+            } }
+          ],
+          big: [
+            { dur: 3, say: '<b>This run has one mistake:</b> the buffer has <u>no limit</u>. The engine never has to wait, so it makes tokens at full speed. The phone is not faster than before.' },
+            { dur: 3.4, say: 'After ' + n2(PEAK) + ' seconds the engine is done, and ' + R('e', U.big + ' tokens') + ' stand in the buffer. For 1,000 slow customers that can be ' + thou(U.big * 1000) + ' tokens in the memory of the server.' },
+            { dur: 2.4, say: '<b>The fix:</b> give the buffer a limit. It holds ' + R('o', 'at most ' + SMALL) + ', not ' + U.big + '. The last token arrives at the same moment in both cases, after ' + n2(A.end) + ' seconds.' }
+          ],
+          gone: [
+            { dur: 4.4, say: 'The same small buffer. After ' + G.sent + ' tokens, at ' + n2(G.end) + ' seconds, the customer has read enough and <b>closes the tab</b>.' },
+            { say: 'Your program has <b>no code</b> for a closed tab. The answer still has its place on the machine. <b>What happens to this place?</b>',
+              ask: { options: ['It stays taken', 'It is free at once', 'It is free when the answer ends'], answer: 0, dur: 1.2, why: '<b>It stays taken.</b> Nobody takes tokens out of the buffer any more. So the engine waits with token ' + G.made + ' in its hand. Nobody told it to stop, and no other customer gets the place.' } },
+            { dur: 3.2, say: 'Now with code for it. The closed connection sends ' + R('e', 'stop') + ' back to the buffer and to the engine. The place is ' + R('o', 'free') + '. ' + G.made + ' tokens were made for the ' + G.sent + ' that were sent, and ' + (N - G.made) + ' were never made.' }
+          ]
+        } },
+        { type: 'slider', key: 'S', label: 'Room in the buffer', min: 1, max: 40, step: 1, value: SMALL, fmt: String, when: function (st) { return st.run === 'ok' && st.step === 3; } }
+      ],
+      watch: function (st, s) {
+        if (st.run === 'big' && st.step === 2) return [['mistake', U.big + ' in the buffer', 'e'], ['fixed', SMALL + ' in the buffer', 'o'], ['last token', sec(A.end)]];
+        if (st.run === 'ok' && st.step === 3) { var c = CASE[st.S]; return [['most in the buffer', String(c.big), 'b'], ['the engine waited', sec(c.waits), 'w'], ['last token', sec(c.end)]]; }
+        var S = st.run === 'ok' ? A : st.run === 'big' ? U : G, e = at(S, clock(st, s ? s.stepT : 99));
+        return [['made', String(e[1]), 'w'], ['in the buffer', String(e[2]), 'b'], ['on the phone', String(e[3]), 'o']].concat(st.run === 'gone' && st.step ? [['the place', st.step === 2 && (!s || s.stepT > 2.1) ? 'free' : st.step === 1 && st.pick == null ? '?' : 'taken', st.step === 2 && (!s || s.stepT > 2.1) ? 'o' : null]] : []);
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, m = nw ? 8 : 14, W = s.w - 2 * m, t = s.stepT, k = st.step, run = st.run, fix = run === 'big' && k === 2, task = run === 'ok' && k === 3, S = run === 'ok' ? (task ? CASE[st.S] : A) : run === 'big' ? U : G, c = clock(st, t);
+        if (task) c = S.end; var e = at(S, c), gone = run === 'gone' && c >= G.end - 1e-6, stop = run === 'gone' && k === 2;
+        var H = nw ? 176 : 170, gap = nw ? 16 : 58, tiny = s.w < 310, w1 = nw ? 74 : 190, w3 = tiny ? 88 : nw ? 118 : 250, w2 = W - w1 - w3 - 2 * gap, x1 = m, x2 = m + w1 + gap, x3 = s.w - m - w3, y = 10, cy = y + H * 0.55, q = tiny ? 8 : nw ? 11 : 14, g = tiny ? 10 : nw ? 13.5 : 17;
+        var free = stop && VZ.prog(t, 0.4, 1.9) > 0.5;
+        panel(ctx, x1, y, w1, H, 'the engine', { stroke: gone && !free ? C.amber : free ? C.green : null }); panel(ctx, x2, y, w2, H, 'the buffer'); panel(ctx, x3, y, w3, H, nw ? 'the phone' : 'the phone of the customer', { stroke: gone ? C.rose : null, dash: gone ? [5, 4] : null });
+        /* the engine: how many it has made, and a token in its hand */
+        VZ.text(ctx, String(e[1]), x1 + w1 / 2, y + 48, { size: 26, weight: 750, mono: true, align: 'center' }); VZ.text(ctx, 'made', x1 + w1 / 2, y + 70, { size: 12, color: C.dim, align: 'center' });
+        var hand = e[4] && !free; if (hand) { VZ.rrect(ctx, x1 + w1 / 2 - q / 2 - 2, cy + 8, q + 4, q + 4, 4, { fill: C.amber }); }
+        VZ.text(ctx, free ? 'place free' : hand ? 'waits' : e[1] >= N ? 'done' : e[1] ? 'works' : 'starts', x1 + w1 / 2, y + H - 18, { size: 13, weight: 700, align: 'center', color: free ? C.green : hand ? C.amber : C.dim });
+        /* the buffer: a place for each token it may hold */
+        var cols = nw ? VZ.clamp(Math.floor((w2 - 2) / g), 3, 7) : 10, room = Math.min(40, S.size), bx = x2 + (w2 - cols * g + (g - q)) / 2, by = y + 32, cx = function (i) { return bx + i % cols * g; }, ry = function (i) { return by + Math.floor(i / cols) * g; };
+        if (S.size < 1e8) VZ.range(room).forEach(function (i) { VZ.rrect(ctx, cx(i), ry(i), q, q, 3, { stroke: C.axis, width: 1.3 }); });
+        VZ.range(e[2]).forEach(function (i) { VZ.rrect(ctx, cx(i), ry(i), q, q, 3, { fill: C.violet, alpha: free ? 0.3 : 1 }); });
+        VZ.text(ctx, fix ? 'no limit: ' + U.big : S.size < 1e8 ? e[2] + ' of ' + S.size : e[2] + (nw ? ', no limit' : ' tokens, no limit'), x2 + w2 / 2, y + H - 18, { size: tiny ? 11.5 : 13, weight: 700, align: 'center', color: fix ? C.rose : e[2] ? C.violet : C.dim });
+        /* the phone: 60 squares */
+        var pc = nw ? 8 : 12, px = x3 + (w3 - pc * g + (g - q)) / 2, py = y + 32; VZ.range(N).forEach(function (i) { var X = px + i % pc * g, Y = py + Math.floor(i / pc) * g; if (i < e[3]) VZ.rrect(ctx, X, Y, q, q, 3, { fill: C.green }); else VZ.rrect(ctx, X, Y, q, q, 3, { stroke: C.grid, width: 1.2 }); });
+        VZ.text(ctx, gone ? (nw ? 'tab closed' : 'tab closed, ' + e[3] + ' came') : e[3] + ' of ' + N, x3 + w3 / 2, y + H - 18 + (nw ? 6 : 0), { size: nw ? 12 : 13, weight: 700, align: 'center', color: gone ? C.rose : e[3] ? C.green : C.dim });
+        /* the wires, with a token on its way, or the stop that goes back */
+        var last = 0; S.L.forEach(function (z) { if (z[0] <= c && z[3] === e[3] && z[5]) { if (!last) last = z[0]; } });
+        [[x1 + w1, x2], [x2 + w2, x3]].forEach(function (z, i) { VZ.arrow(ctx, z[0] + 3, cy, z[1] - 3, cy, { color: C.axis, width: 2, head: nw ? 7 : 9 }); if (i && e[5] && !gone && c < S.end) { var f = VZ.clamp((c - last) / TAKE, 0, 1); VZ.rrect(ctx, VZ.lerp(z[0] - 4, z[1] + 4, f) - q / 2, cy - q / 2, q, q, 3, { fill: C.violet }); } });
+        if (stop) [[x3, x2 + w2, 0.2], [x2, x1 + w1, 1.1]].forEach(function (z) { var f = VZ.prog(t, 0.7, z[2]); if (f > 0) { VZ.arrow(ctx, z[0] - 3, cy + 22, VZ.lerp(z[0] - 3, z[1] + 3, f), cy + 22, { color: C.rose, width: 2.6, head: nw ? 8 : 10 }); if (!nw) VZ.text(ctx, 'stop', (z[0] + z[1]) / 2, cy + 40, { size: 13, weight: 700, color: C.rose, align: 'center', alpha: f }); } });
+        /* the tokens in the buffer over time */
+        var y2 = y + H + 14, big = run === 'big', yM = big ? 40 : task ? Math.max(6, Math.min(40, st.S) * 1.15) : 6;
+        VZ.text(ctx, 'tokens in the buffer', m, y2 + 6, { size: 12.5, weight: 600 });
+        var P = VZ.plot(ctx, { x: m - 6, y: y2 + 12, w: W + 8, h: s.h - y2 - 14 }, { xmin: 0, xmax: 8, ymin: 0, ymax: yM, xticks: nw ? [0, 2, 4, 6, 8] : VZ.range(9), xfmt: function (v) { return v ? v + ' s' : '0 s'; }, yticks: big ? [0, 10, 20, 30, 40] : VZ.ticks(0, yM, 3) });
+        function stairs(S, to, col, w) { var xs = [], ys = []; S.L.forEach(function (z, i) { if (z[0] > to) return; if (i) { xs.push(z[0]); ys.push(ys[ys.length - 1]); } xs.push(z[0]); ys.push(z[2]); }); xs.push(Math.min(to, S.end)); ys.push(ys[ys.length - 1]); VZ.curve(ctx, P, xs, ys, { color: col, width: w || 2.4, fill: VZ.alpha(col, 0.16) }); }
+        if (fix) { stairs(U, U.end, C.rose); stairs(A, A.end * VZ.prog(t, 1.5, 0.4), C.green, 3); VZ.text(ctx, 'mistake: up to ' + U.big, P.X(PEAK) + 26, P.y + 10, { size: 13, weight: 700, color: C.rose }); VZ.text(ctx, (nw ? 'fixed: at most ' : 'fixed: never more than ') + SMALL, P.X(2), P.Y(SMALL) - 12, { size: 13, weight: 700, color: C.green }); }
+        else {
+          if (S.size < 1e8 && P.Y(S.size) >= P.y) { VZ.line(ctx, P.x, P.Y(S.size), P.x + P.w, P.Y(S.size), { color: C.white, width: 1.4, dash: [5, 4] }); VZ.text(ctx, 'the limit: ' + S.size, P.x + P.w - 8, P.Y(S.size) - 9, { size: 12, align: 'right', weight: 600 }); }
+          stairs(S, c, C.violet); if (c < S.end - 1e-6 || gone) VZ.line(ctx, P.X(c), P.y, P.X(c), P.y + P.h, { color: C.white, width: 1.4 });
+          if (gone) VZ.text(ctx, nw ? 'the tab is closed' : 'the tab is closed after ' + sec(G.end), P.X(c) + 8, P.y + P.h * 0.55, { size: 12.5, weight: 600, color: C.rose });
+          if (!gone && c >= S.end - 1e-6) { VZ.line(ctx, P.X(S.end), P.Y(0) - 26, P.X(S.end), P.Y(0), { color: C.green, width: 2.4 }); VZ.label(ctx, 'last token: ' + sec(S.end), P.X(6.5), S.size < 3 ? P.y + 22 : P.y + P.h * 0.72, { size: 12.5, align: 'right', color: C.green, fill: C.bg }); }
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 4. Saturday, 12:02 */
+  (function () {
+    var T = 600, DT = 0.25, SLOTS = 4, MEAN = 8, MAXR = 16, QUIET = 1, PEAK = 4, COLD = 90, MIN = 3, GOAL = 20, memo = {};
+    function sim(auto, cold, minr) {
+      var key = [auto, cold, minr].join(); if (memo[key]) return memo[key];
+      var r = VZ.rng(42), n = Math.round(T / DT), ready = minr, starting = [], calm = 0, queue = [], run = [], reqs = [], out = { t: [], ready: [], start: [], q: [], p50: [], p95: [], cost: 0 };
+      function add(t) { var q = { at: t, dur: MEAN * (0.4 + 0.6 * -Math.log(1 - r() * 0.999)), done: 1e9 }; reqs.push(q); queue.push(q); }
       for (var i = 0; i < n * 3; i++) {
-        var t = i * DT, rate = t >= T ? 0 : t >= 120 && t < 360 ? st.peak : 1;
+        var t = i * DT, rate = t >= T ? 0 : t >= 120 && t < 360 ? PEAK : QUIET;
         if (r() < rate * DT * 0.5) add(t); if (r() < rate * DT * 0.5) add(t);
         run = run.filter(function (e) { return e > t; });
         starting = starting.filter(function (e) { if (e <= t) { ready++; return false; } return true; });
         while (queue.length && run.length < ready * SLOTS) { var q = queue.shift(); q.done = t + q.dur; run.push(q.done); }
-        if (st.auto && i % 20 === 0) {
-          var want = VZ.clamp(Math.ceil((queue.length + run.length) / (SLOTS * 0.75)), st.minr, MAXR), have = ready + starting.length;
-          if (want > have) { for (var k = have; k < want; k++) starting.push(t + st.cold); calm = 0; }
+        if (auto && i % 20 === 0) {   /* every 5 seconds: enough copies for all requests at three quarters of their places */
+          var want = VZ.clamp(Math.ceil((queue.length + run.length) / (SLOTS * 0.75)), minr, MAXR), have = ready + starting.length;
+          if (want > have) { for (var k = have; k < want; k++) starting.push(t + cold); calm = 0; }
           else if (want < have) { calm += 5; if (calm >= 60 && ready > 0) { ready--; calm = 45; } } else calm = 0;
         }
-        if (t < T) { out.cost += (ready + starting.length) * DT; if (i % 8 === 0) { out.t.push(t); out.rate.push(rate); out.ready.push(ready); out.start.push(ready + starting.length); out.q.push(queue.length); } }
+        if (t < T) { out.cost += (ready + starting.length) * DT / 60; if (i % 8 === 0) { out.t.push(t / 60); out.ready.push(ready); out.start.push(ready + starting.length); out.q.push(queue.length); } }
         else if (!queue.length) break;
       }
-      function add(t) { var q = { at: t, dur: MEAN * (0.4 + 0.6 * -Math.log(1 - r() * 0.999)), done: 1e9 }; reqs.push(q); queue.push(q); }
-      out.t.forEach(function (t) { var w = reqs.filter(function (q) { return q.at <= t && q.at > t - 30; }).map(function (q) { return Math.min(q.done - q.at, 600); }); out.p50.push(pct(w, 0.5) || 0); out.p95.push(pct(w, 0.95) || 0); });
-      out.all = pct(reqs.map(function (q) { return Math.min(q.done - q.at, 600); }), 0.95); out.n = reqs.length; return out;
+      function stay(q) { return Math.min(q.done - q.at, 600); }
+      out.t.forEach(function (m) { var t = m * 60, w = reqs.filter(function (q) { return q.at <= t && q.at > t - 30; }).map(stay); out.p50.push(pct(w, 0.5) || 0); out.p95.push(pct(w, 0.95) || 0); });
+      out.all = pct(reqs.map(stay), 0.95); out.n = reqs.length; out.top = VZ.max(out.q); out.topAt = out.t[VZ.argmax(out.q)]; out.maxP = VZ.max(out.p95); return memo[key] = out;
+    }
+    var G = sim(true, COLD, MIN), F = sim(false, COLD, MIN), i0 = VZ.argmax(G.q), EMPTY = 0, ALL16 = 0; for (var j = i0; j < G.t.length; j++) { if (!EMPTY && !G.q[j]) EMPTY = G.t[j]; if (!ALL16 && G.ready[j] >= MAXR) ALL16 = G.t[j]; }
+    var ALONE = sim(true, 0, 12).all, EARLY = G.start[G.t.indexOf(2)] - MIN;
+    var CAN = MIN * SLOTS / MEAN, BIG = MAXR * SLOTS / MEAN;
+    function hour(v) { var a = Math.floor(v + 1e-6); return '12:' + (a < 10 ? '0' : '') + a; }
+    function hms(v) { var x = Math.round(v * 60 / 5) * 5; return '12:' + ('0' + Math.floor(x / 60)).slice(-2) + ':' + ('0' + x % 60).slice(-2); }
+    function sec(v) { return VZ.fmt(v, 0) + ' s'; }
+    function clock(st, t) {
+      var k = st.step;
+      if (st.run === 'ok') return k === 0 ? 2 * VZ.lin(t, 2, 0.3) : k === 1 ? VZ.lerp(2, 2.6, VZ.lin(t, 2.4, 0.2)) : k === 2 ? (st.pick == null ? 2.6 : VZ.lerp(2.6, 3.7, VZ.lin(t, 2.6, 0.2))) : k === 3 ? VZ.lerp(3.7, 4.6, VZ.lin(t, 2.6, 0.2)) : k === 4 ? VZ.lerp(4.6, 10, VZ.lin(t, 4, 0.2)) : 10;
+      return k === 0 ? 6 * VZ.lin(t, 3.6, 0.3) : k === 1 ? VZ.lerp(6, 10, VZ.lin(t, 2.6, 0.2)) : 10;
     }
     VZ.stage('#v-scale', {
-      height: function (w) { return w < 620 ? 540 : 480; }, animate: true,
-      state: {},
+      title: 'Saturday, 12:02', height: function (w) { return w < 620 ? 520 : 470; }, state: { cold: COLD, min: MIN },
+      runs: [['ok', 'Copies on demand'], ['bad', 'No copies are added', 'broken']],
       controls: [
-        { type: 'slider', key: 'peak', label: 'Burst (requests per second)', min: 1, max: 5, step: 0.5, value: 4, fmt: function (v) { return v.toFixed(1); } },
-        { type: 'slider', key: 'cold', label: 'Cold start (s)', min: 0, max: 180, step: 5, value: 90 },
-        { type: 'slider', key: 'minr', label: 'Minimum replicas', min: 1, max: 12, step: 1, value: 3 },
-        { type: 'toggle', key: 'auto', label: 'Autoscaling', value: true },
-        { type: 'button', label: 'Show the whole run', onClick: function (st, stage) { head = T; hold = 0; stage.pause(); } }
+        { type: 'steps', steps: {
+          ok: [
+            { dur: 2.4, say: 'Before the sale, ' + QUIET + ' request comes in each second. ' + MIN + ' copies have ' + MIN * SLOTS + ' places, and a request needs ' + MEAN + ' seconds. So they can serve ' + MIN * SLOTS + ' ÷ ' + MEAN + ' = <b>' + VZ.fmt(CAN, 1) + ' requests a second</b>. That is enough. After a small group of requests, the autoscaler has already ordered ' + EARLY + ' more.' },
+            { dur: 2.7, say: 'At 12:02 the sale starts, and <b>' + PEAK + ' requests</b> come in each second. The ' + MIN + ' copies can serve only ' + VZ.fmt(CAN, 1) + ', so the others ' + R('x', 'wait') + '. The autoscaler sees the queue and ' + R('w', 'orders new copies') + ' at once.' },
+            { say: 'But a new copy needs <b>' + COLD + ' seconds</b> to load the model. The sale goes on until 12:06. <b>When does the queue stop growing?</b>',
+              ask: { options: ['As soon as the copies are ordered', 'About ' + COLD + ' seconds after the sale starts', 'At 12:06, when the sale ends'], answer: 1, dur: 3, why: '<b>About ' + COLD + ' seconds after the sale starts.</b> Until then almost all new copies are still starting. At ' + hms(G.topAt) + ' the line has its greatest length: ' + R('x', G.top + ' requests wait') + '.' } },
+            { dur: 3, say: 'Soon ' + MAXR + ' copies are ' + R('o', 'ready') + '. They can serve ' + MAXR * SLOTS + ' ÷ ' + MEAN + ' = ' + BIG + ' requests a second, and only ' + PEAK + ' come in. So the line gets shorter. At ' + hms(EMPTY) + ' nobody waits any more.' },
+            { dur: 4.4, say: 'After a quiet minute, the copies go one by one. In the ten minutes, 95 % of the requests took <b>at most ' + sec(G.all) + '</b>. Without any waiting it would be ' + VZ.fmt(ALONE, 0) + '. The shop paid for <b>' + VZ.fmt(G.cost, 0) + ' copy-minutes</b>.' },
+            { set: { cold: COLD, min: MIN }, say: function (st) {
+              var c = sim(true, st.cold, st.min), more = st.min > MIN, quick = st.cold < COLD;
+              if (c.all < GOAL) return '<b>Found it.</b> The p95 is ' + VZ.fmt(c.all, 1) + ' seconds, for ' + VZ.fmt(c.cost, 0) + ' copy-minutes. ' + (more && quick ? 'You used both ways.' : more ? 'You paid for copies that stand ready, also in the quiet minutes. Can you also do it with a faster start?' : 'You did it with a faster start. Can you also do it with more copies?');
+              return '<b>Your turn.</b> 95 % of the requests should be done in <b>less than ' + GOAL + ' seconds</b>. Change the cold start or the number of copies that always run. Now the p95 is ' + VZ.fmt(c.all, 1) + ' seconds.';
+            } }
+          ],
+          bad: [
+            { dur: 4, say: '<b>This run has one mistake:</b> <u>no copies are added</u>. ' + MIN + ' copies serve ' + VZ.fmt(CAN, 1) + ' requests a second, and ' + PEAK + ' come in. The queue grows for the whole sale. At 12:06, ' + R('e', F.q[F.t.indexOf(6)] + ' requests') + ' wait.' },
+            { dur: 3, say: 'The sale is over, but the line is not. At 12:10 there are still ' + R('e', F.q[F.q.length - 1]) + ' requests in it. The p95 of the ten minutes is <b>' + sec(F.all) + '</b>, more than six minutes.' },
+            { dur: 2.4, say: '<b>The fix:</b> let the autoscaler watch the queue. At most ' + R('o', G.top) + ' requests wait, not ' + F.top + '. The p95 is ' + R('o', sec(G.all)) + ', not ' + sec(F.all) + '.' }
+          ]
+        } },
+        { type: 'slider', key: 'cold', label: 'Cold start (seconds)', min: 0, max: 180, step: 5, value: COLD, fmt: String, when: function (st) { return st.run === 'ok' && st.step === 5; } },
+        { type: 'slider', key: 'min', label: 'Copies that always run', min: MIN, max: 12, step: 1, value: MIN, fmt: String, when: function (st) { return st.run === 'ok' && st.step === 5; } }
       ],
-      init: function (st) { res = sim(st); if (VZ.reduced) head = T; },
-      onChange: function (k, v, st) { res = sim(st); },
-      tick: function (s) { if (head >= T) { hold += s.dt; if (hold > 3) { head = 0; hold = 0; } } else head = Math.min(T, head + s.dt * 32); },
+      watch: function (st, s) {
+        if (st.run === 'bad' && st.step === 2) return [['mistake', 'p95 ' + sec(F.all), 'e'], ['fixed', 'p95 ' + sec(G.all), 'o']];
+        var S = st.run === 'bad' ? F : st.step === 5 ? sim(true, st.cold, st.min) : G, c = clock(st, s ? s.stepT : 99), i = Math.max(0, S.t.filter(function (v) { return v <= c + 1e-6; }).length - 1), end = c >= 10;
+        if (end) return [['longest queue', String(S.top), 'x'], ['p95', VZ.fmt(S.all, 1) + ' s'], ['copy-minutes', VZ.fmt(S.cost, 0)]];
+        return [['time', hms(c)], ['waiting', String(S.q[i]), 'x'], ['ready', S.ready[i] + ' copies', 'o'], ['starting', S.start[i] - S.ready[i] + ' copies', 'w']];
+      },
       draw: function (ctx, s, st) {
-        var narrow = s.w < 620, up = head / T, i = VZ.clamp(Math.floor(up * res.t.length), 1, res.t.length) - 1, top = 62, ph = (s.h - top - 8) / 3, xs = res.t.map(function (t) { return t / 60; });
-        [['Whole run, p95', VZ.fmt(res.all, 0) + ' s', res.all > 30 ? C.rose : C.green], ['Replica-minutes', VZ.fmt(res.cost / 60, 0), C.amber], ['Requests', String(res.n), C.ink]].forEach(function (q, k) {
-          var x = 14 + k * Math.min(170, (s.w - 28) / 3); VZ.text(ctx, q[0], x, 14, { size: 11.5, color: C.dim }); VZ.text(ctx, q[1], x, 37, { size: 18, weight: 700, color: q[2] });
-        });
-        function panel(k, max, title, items, last) {
-          var P = VZ.plot(ctx, { x: 0, y: top + k * ph + 12, w: s.w - 4, h: ph - 12 }, { xmin: 0, xmax: 10, ymin: 0, ymax: max, xticks: VZ.range(narrow ? 6 : 11).map(function (v) { return narrow ? v * 2 : v; }), xfmt: function (v) { return v ? String(v) : '0 min'; }, yticks: VZ.ticks(0, max, 3) });
-          VZ.rrect(ctx, P.X(2), P.y, P.X(6) - P.X(2), P.h, 0, { fill: VZ.alpha(C.blue, 0.07) });
-          VZ.text(ctx, title, P.x, P.y - 9, { size: 12, weight: 600 }); var tw = VZ.measure(ctx, title, { size: 12, weight: 600 });
-          VZ.legend(ctx, items, P.x + tw + 14, P.y - 9, { size: 11 });
+        var nw = s.w < 620, m = nw ? 6 : 10, W = s.w - 2 * m, k = st.step, bad = st.run === 'bad', task = !bad && k === 5, fix = bad && k === 2, S = bad ? F : task ? sim(true, st.cold, st.min) : G, c = clock(st, s.stepT), pf = fix ? VZ.prog(s.stepT, 1.6, 0.3) : 1;
+        var ph = (s.h - 8) / 3, up = function (S) { return S.t.filter(function (v) { return v <= c + 1e-6; }).length / S.t.length; };
+        function pane(i, max, name, items) {
+          var y = 6 + i * ph; VZ.text(ctx, name, m + 4, y + 8, { size: 12.5, weight: 700 });
+          var P = VZ.plot(ctx, { x: m - 4, y: y + 14, w: W + 8, h: ph - 16 }, { xmin: 0, xmax: 10, ymin: 0, ymax: max, xticks: [0, 2, 4, 6, 8, 10], xfmt: hour, yticks: VZ.ticks(0, max, 3) });
+          VZ.rrect(ctx, P.X(2), P.y, P.X(6) - P.X(2), P.h, 0, { fill: VZ.alpha(C.white, 0.05) }); if (!i) { VZ.text(ctx, 'the sale', P.X(5), P.Y(nw ? 9 : 10.5), { size: 12, color: C.dim, align: 'center' }); if (!nw) VZ.text(ctx, PEAK + ' requests a second', P.X(5), P.Y(6), { size: 12, color: C.dim, align: 'center' }); }
+          /* the key: a short piece of each line, so that dashed and full lines can be told apart */
+          var x = s.w - m - 6; items.slice().reverse().forEach(function (q) { x -= VZ.measure(ctx, q[0], { size: 12 }); VZ.text(ctx, q[0], x, y + 8, { size: 12, color: C.dim }); x -= 24; VZ.line(ctx, x, y + 8, x + 18, y + 8, { color: q[1], width: 2.6, dash: q[2] }); x -= 12; });
           return P;
         }
-        var P1 = panel(0, Math.max(6, VZ.max(res.start) * 1.15), 'Replicas', [{ label: 'ready', color: C.green }, { label: 'with starting', color: C.amber }]);
-        VZ.curve(ctx, P1, xs, res.start, { color: C.amber, dash: [4, 3], upTo: up }); VZ.curve(ctx, P1, xs, res.ready, { color: C.green, upTo: up });
-        var P2 = panel(1, Math.max(8, VZ.max(res.q) * 1.15), 'Requests waiting', []); VZ.curve(ctx, P2, xs, res.q, { color: C.rose, upTo: up, fill: VZ.alpha(C.rose, 0.18) });
-        var P3 = panel(2, Math.max(30, VZ.max(res.p95) * 1.15), 'Latency (s)', [{ label: 'p50', color: C.blue }, { label: 'p95', color: C.violet }]);
-        VZ.curve(ctx, P3, xs, res.p50, { color: C.blue, upTo: up }); VZ.curve(ctx, P3, xs, res.p95, { color: C.violet, upTo: up });
-        [P1, P2, P3].forEach(function (P) { VZ.line(ctx, P.X(head / 60), P.y, P.X(head / 60), P.y + P.h, { color: C.white, width: 1, alpha: 0.5 }); });
-        if (!narrow) VZ.text(ctx, 'now: ' + res.ready[i] + ' ready, ' + res.q[i] + ' waiting, p95 ' + VZ.fmt(res.p95[i], 0) + ' s', s.w - 14, 14, { size: 12, color: C.dim, align: 'right' });
+        var u = up(S), P1 = pane(0, 18, nw ? 'Copies' : 'Copies of the server', bad && !fix ? [['ready', C.green]] : [['ready', C.green], [nw ? 'with ordered' : 'ready and ordered', C.amber, [5, 4]]]);
+        if (fix) { VZ.curve(ctx, P1, G.t, G.start, { color: C.amber, dash: [5, 4], upTo: pf }); VZ.curve(ctx, P1, G.t, G.ready, { color: C.green, width: 2.8, upTo: pf }); VZ.curve(ctx, P1, F.t, F.ready, { color: C.rose }); }
+        else { if (!bad) VZ.curve(ctx, P1, S.t, S.start, { color: C.amber, dash: [5, 4], upTo: u }); VZ.curve(ctx, P1, S.t, S.ready, { color: C.green, width: 2.8, upTo: u }); }
+        var qm = bad ? 650 : Math.max(task ? 40 : 170, S.top * 1.15), P2 = pane(1, qm, 'Requests that wait', fix ? [['mistake', C.rose], ['fixed', C.green]] : []);
+        if (fix) { VZ.curve(ctx, P2, F.t, F.q, { color: C.rose, fill: VZ.alpha(C.rose, 0.12) }); VZ.curve(ctx, P2, G.t, G.q, { color: C.green, width: 2.8, upTo: pf, fill: VZ.alpha(C.green, 0.2) }); }
+        else VZ.curve(ctx, P2, S.t, S.q, { color: C.blue, width: 2.6, upTo: u, fill: VZ.alpha(C.blue, 0.2) });
+        var lm = bad ? 420 : Math.max(60, S.maxP * 1.12), P3 = pane(2, lm, nw ? 'Seconds until done' : 'Seconds from the question to the end of the answer', fix ? [['mistake', C.rose], ['fixed', C.green]] : [['p50', C.dim, [5, 4]], ['p95', C.ink]]);
+        if (fix) { VZ.curve(ctx, P3, F.t, F.p95, { color: C.rose }); VZ.curve(ctx, P3, G.t, G.p95, { color: C.green, width: 2.8, upTo: pf }); }
+        else { if (task) VZ.line(ctx, P3.x, P3.Y(GOAL), P3.x + P3.w, P3.Y(GOAL), { color: C.green, width: 1.4, dash: [2, 4] }); VZ.curve(ctx, P3, S.t, S.p50, { color: C.dim, dash: [5, 4], width: 2, upTo: u }); VZ.curve(ctx, P3, S.t, S.p95, { color: C.ink, width: 2.6, upTo: u }); }
+        if (c < 10 - 1e-6) [P1, P2, P3].forEach(function (P) { VZ.line(ctx, P.X(c), P.y, P.X(c), P.y + P.h, { color: C.white, width: 1.4 }); });
+        /* the greatest length of the line, once it is known */
+        if (c > S.topAt + 0.05 && S.top > 3 && !fix) { var X = P2.X(S.topAt), Y = P2.Y(S.top), rt = S.topAt < 5; VZ.circle(ctx, X, Y, 4.5, { fill: C.blue, stroke: C.white, width: 1.6 }); VZ.label(ctx, S.top + ' wait', X + (rt ? 8 : -8), Y + 3, { size: 13, weight: 700, align: rt ? 'left' : 'right', fill: C.bg }); }
+        if (fix) { VZ.text(ctx, String(F.top), P2.X(6) - 12, P2.Y(F.top) + 1, { size: 13, weight: 700, color: C.rose, align: 'right' }); if (pf > 0.6) VZ.text(ctx, String(G.top), P2.X(G.topAt) + 8, P2.Y(G.top) - 3, { size: 13, weight: 700, color: C.green }); }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 3: token bucket */
+  /* ================================================================ 5. five coins, two new ones each second */
   (function () {
-    var T = 30, REQ = { steady: [], bursty: [], greedy: [] }, r = VZ.rng(5);
+    var T = 30, SIZE = 5, RATE = 2, REQ = { bursty: [], steady: [], greedy: [] }, r = VZ.rng(5), NAME = { bursty: 'in groups', steady: 'steady', greedy: 'greedy' };
     VZ.range(60).forEach(function (i) { REQ.steady.push(i * 0.5 + r() * 0.3); });
     [2, 12, 22].forEach(function (t) { VZ.range(20).forEach(function (i) { REQ.bursty.push(t + i * 0.05); }); });
     VZ.range(180).forEach(function (i) { REQ.greedy.push(i / 6 + r() * 0.1); });
+    /* the same rule as allow() in the text; xs and ys are the coins over time */
+    function run(pat, size, rate) {
+      var level = size, last = 0, xs = [0], ys = [size], ok = [], pass = 0;
+      function grow(t) { var full = last + (size - level) / rate; if (level < size && full < t) { xs.push(full); ys.push(size); } level = Math.min(size, level + rate * (t - last)); last = t; xs.push(t); ys.push(level); }
+      REQ[pat].forEach(function (t) { grow(t); var y = level >= 1; if (y) { level -= 1; pass++; } ok.push(y); xs.push(t); ys.push(level); });
+      if (last < T) grow(T);
+      return { xs: xs, ys: ys, ok: ok, pass: pass, n: REQ[pat].length, pat: pat, size: size, rate: rate };
+    }
+    function coins(S, t) { var i = 0; while (i + 1 < S.xs.length && S.xs[i + 1] <= t + 1e-9) i++; return i + 1 < S.xs.length && S.xs[i + 1] > S.xs[i] ? VZ.lerp(S.ys[i], S.ys[i + 1], VZ.clamp((t - S.xs[i]) / (S.xs[i + 1] - S.xs[i]), 0, 1)) : S.ys[i]; }
+    function count(S, a, b, yes) { return REQ[S.pat].filter(function (t, i) { return t >= a && t < b && S.ok[i] === yes; }).length; }
+    var A = run('bursty', SIZE, RATE), B20 = run('bursty', 20, RATE), P1 = count(A, 2, 3, true), R1 = count(A, 2, 3, false), LEFT = coins(A, 2.95), FULLAT = 2.95 + (SIZE - LEFT) / RATE, BEST = 0;
+    for (var z = 30; z >= 1; z--) if (run('bursty', z, RATE).pass === 60) BEST = z;
+    function clock(st, t) { var k = st.step; return k === 0 ? 1.9 * VZ.lin(t, 1.6, 0.3) : k === 1 ? VZ.lerp(1.9, 3, VZ.lin(t, 3, 0.2)) : k === 2 ? VZ.lerp(3, 11.5, VZ.lin(t, 3, 0.2)) : k === 3 ? VZ.lerp(11.5, T, VZ.lin(t, 3.6, 0.2)) : k === 4 && st.pick != null ? T * VZ.lin(t, 3, 0.2) : T; }
+    function now(st) { return st.step === 5 ? run(st.pat, st.S, st.r) : st.step === 4 && st.pick != null ? B20 : A; }
     VZ.stage('#v-bucket', {
-      height: function (w) { return w < 620 ? 380 : 360; },
-      state: {},
+      title: 'Five coins, two new ones each second', height: function (w) { return w < 620 ? 430 : 350; }, state: { S: SIZE, r: RATE, pat: 'bursty' },
       controls: [
-        { type: 'seg', key: 'pat', label: 'Traffic', options: [['bursty', 'Bursty, 2 per s'], ['steady', 'Steady, 2 per s'], ['greedy', 'Greedy, 6 per s']] },
-        { type: 'slider', key: 'rate', label: 'Refill rate r (per second)', min: 0.5, max: 8, step: 0.5, value: 2, fmt: function (v) { return v.toFixed(1); } },
-        { type: 'slider', key: 'size', label: 'Bucket size S', min: 1, max: 30, step: 1, value: 5 }
+        { type: 'steps', steps: [
+          { dur: 2, say: 'The bucket of this shop holds ' + SIZE + ' coins and is full. Each request takes one coin. ' + RATE + ' new ones fall in each second, but a full bucket cannot take them.' },
+          { dur: 3.3, say: 'At second 2, <b>20 requests</b> come within one second. ' + R('o', P1 + ' pass') + ': ' + SIZE + ' coins were there, and one more fell in during that second. ' + R('e', R1 + ' are refused') + '.' },
+          { dur: 3.3, say: 'Nobody asks now, and the bucket fills again, ' + RATE + ' coins a second. At about second ' + VZ.fmt(FULLAT, 0) + ' it is full. All coins after that are lost.' },
+          { dur: 3.9, say: 'The same happens at seconds 12 and 22. In the end ' + R('o', A.pass) + ' of ' + A.n + ' requests passed. Yet this shop asked for ' + A.n + ' in ' + T + ' seconds. That is ' + A.n / T + ' a second, no more than the limit.' },
+          { say: 'The shop keeps the average, but it asks in groups. All 60 should pass, and the <b>average limit must stay at ' + RATE + ' a second</b>. <b>What do you change?</b>',
+            ask: { options: ['The refill', 'The refill and the size', 'The size of the bucket'], answer: 2, dur: 3.3, why: '<b>The size of the bucket.</b> The refill sets the average, so it stays. The size says how many can pass at once. With room for 20 coins, ' + R('o', B20.pass + ' of ' + B20.n) + ' pass.' } },
+          { set: { S: SIZE, r: RATE, pat: 'bursty' }, say: function (st) {
+            var c = run(st.pat, st.S, st.r), res = c.pass + ' of ' + c.n + ' pass';
+            if (st.pat === 'steady') return 'This shop asks for ' + c.n / T + ' a second, one after the other. Now <b>' + res + '</b>. ' + (c.pass === c.n ? 'Without groups, a small bucket is enough.' : 'The refill is below its average, so a bigger bucket helps only at the start.');
+            if (st.pat === 'greedy') return 'This shop asks for ' + c.n / T + ' a second, and ' + VZ.fmt(st.r, st.r % 1 ? 1 : 0) + ' new coins fall in. Now <b>' + res + '</b>. ' + (c.pass === c.n ? 'There are enough coins for all of them.' : 'A bigger bucket lets in a few more at the start. After that only the refill counts.');
+            if (st.r > RATE) return 'The refill is ' + VZ.fmt(st.r, 1) + ' now, so the average limit is higher than before. ' + res + '. <b>Set it back to ' + RATE + '</b> and use the size.';
+            if (st.S === BEST && st.r === RATE) return '<b>Found it: ' + BEST + ' coins.</b> All 60 pass. ' + BEST + ' is enough for a group of 20, because one coin falls in while the group arrives. Now try the greedy shop.';
+            return '<b>Your turn.</b> Keep the refill at ' + RATE + '. <b>What is the smallest bucket with which all 60 pass?</b> With ' + st.S + ', ' + res + '.' + (c.pass === c.n ? ' Would a smaller one do?' : '');
+          } }
+        ] },
+        { type: 'seg', key: 'pat', label: 'Requests', options: [['bursty', 'In groups'], ['steady', 'Steady'], ['greedy', 'Greedy']], at: [5] },
+        { type: 'slider', key: 'S', label: 'Size of the bucket', min: 1, max: 30, step: 1, value: SIZE, fmt: String, at: [5] },
+        { type: 'slider', key: 'r', label: 'New coins each second', min: 0.5, max: 8, step: 0.5, value: RATE, fmt: function (v) { return VZ.fmt(v, 1); }, at: [5] }
       ],
+      watch: function (st, s) { var S = now(st), c = clock(st, s ? s.stepT : 99); return [['second', VZ.fmt(c, 0)], ['coins', n2(coins(S, c))], ['passed', String(count(S, 0, c + 1e-6, true)), 'o'], ['refused', String(count(S, 0, c + 1e-6, false)), 'e']]; },
       draw: function (ctx, s, st) {
-        var narrow = s.w < 620, req = REQ[st.pat], level = st.size, last = 0, xs = [0], ys = [level], ok = [], pass = 0;
-        req.forEach(function (t) {
-          var full = last + (st.size - level) / st.rate; if (full < t) { xs.push(full); ys.push(st.size); }
-          level = Math.min(st.size, level + st.rate * (t - last)); last = t; xs.push(t); ys.push(level);
-          if (level >= 1) { level -= 1; ok.push(true); pass++; } else ok.push(false); xs.push(t); ys.push(level);
-        });
-        var full = last + (st.size - level) / st.rate; if (full < T) { xs.push(full); ys.push(st.size); } xs.push(T); ys.push(Math.min(st.size, level + st.rate * (T - last)));
-        VZ.text(ctx, pass + ' of ' + req.length + ' requests allowed', 14, 18, { size: 15, weight: 700, color: pass === req.length ? C.green : C.ink });
-        VZ.text(ctx, 'Most a bucket can allow in 30 s: S + 30r = ' + VZ.fmt(st.size + 30 * st.rate, 0), 14, 40, { size: 12, color: C.dim });
-        var P = VZ.plot(ctx, { x: 2, y: 78, w: s.w - 6, h: s.h - 78 - 96 }, { xmin: 0, xmax: T, ymin: 0, ymax: Math.max(6, st.size * 1.1), xticks: VZ.range(7).map(function (i) { return i * 5; }), ylabel: 'permits' });
-        VZ.line(ctx, P.x, P.Y(st.size), P.x + P.w, P.Y(st.size), { color: C.dim, dash: [4, 4] }); VZ.text(ctx, 'permits in the bucket (dashed: full)', P.x, P.y - 11, { size: 11.5, color: C.amber });
-        VZ.curve(ctx, P, xs, ys, { color: C.amber, width: 2, fill: VZ.alpha(C.amber, 0.12) });
-        var y = P.y + P.h + 32; VZ.line(ctx, P.x, y + 26, P.x + P.w, y + 26, { color: C.axis });
-        req.forEach(function (t, i) { if (t <= T) VZ.line(ctx, P.X(t), y + (ok[i] ? 0 : 26), P.X(t), y + (ok[i] ? 24 : 50), { color: ok[i] ? C.green : C.rose, width: narrow ? 1.3 : 2 }); });
-        VZ.text(ctx, 'yes', P.x - 8, y + 13, { size: 11, color: C.green, align: 'right' }); VZ.text(ctx, 'no', P.x - 8, y + 39, { size: 11, color: C.rose, align: 'right' });
-        VZ.text(ctx, 'seconds', P.x + P.w, y + 60, { size: 11, color: C.dim, align: 'right' }); VZ.text(ctx, 'each tick is one request', P.x, y + 60, { size: 11, color: C.dim });
+        var nw = s.w < 620, m = nw ? 8 : 14, W = s.w - 2 * m, S = now(st), c = clock(st, s.stepT), lv = coins(S, c), per = 5, rows = Math.ceil(S.size / per);
+        /* the bucket: a round place for each coin */
+        var bw = nw ? W : 168, bh = nw ? 104 : s.h - 24, bx = m, by = nw ? 8 : 12, inW = nw ? 200 : 132, r0 = Math.min(11, (nw ? 66 : 172) / Math.max(rows, 1) / 2 - 1.2, nw ? 12 : 12), cols = nw ? 10 : 5, nr = Math.ceil(S.size / cols); if (nw) r0 = Math.min(s.w < 310 ? 6 : 9, 62 / nr / 2 - 1);
+        var gx = s.w < 310 ? 14 : nw ? 19.5 : 25, gy = 2 * r0 + (nw ? 3 : 4), kx = nw ? bx + 14 : bx + (bw - gx * cols) / 2, floor = by + bh - (nw ? 14 : 86);
+        panel(ctx, bx, by, bw, bh, 'the bucket');
+        VZ.line(ctx, kx - 6, floor + 3, kx + gx * cols + 2, floor + 3, { color: C.ink, width: 2.4 }); [kx - 6, kx + gx * cols + 2].forEach(function (x) { VZ.line(ctx, x, floor + 3, x, floor - nr * gy - 4, { color: C.ink, width: 2.4 }); });
+        VZ.range(S.size).forEach(function (i) { var X = kx + (i % cols + 0.5) * gx - 2, Y = floor - (Math.floor(i / cols) + 0.5) * gy, f = VZ.clamp(lv - i, 0, 1); VZ.circle(ctx, X, Y, r0, { stroke: C.axis, width: 1.3 }); if (f > 0) VZ.circle(ctx, X, Y, r0 * (f >= 1 ? 1 : 0.25 + 0.65 * f), { fill: C.ink, alpha: f >= 1 ? 1 : 0.55 }); });
+        var tx = nw ? kx + gx * cols + 18 : bx + 14, ty = nw ? by + 42 : by + bh - 58;
+        VZ.text(ctx, n2(lv), tx, ty, { size: 22, weight: 750, mono: true }); VZ.text(ctx, 'of ' + S.size + ' coins', tx, ty + 22, { size: 12.5, color: C.dim }); VZ.text(ctx, '+ ' + VZ.fmt(S.rate, S.rate % 1 ? 1 : 0) + ' a second', tx, ty + 41, { size: 12.5, color: C.dim });
+        /* coins over time, and the requests that passed or not */
+        var x0 = nw ? m - 4 : bx + bw + 14, w0 = s.w - x0 - (nw ? 4 : 8), y0 = nw ? by + bh + 14 : 12, h0 = s.h - y0 - 6, h1 = h0 * 0.44, xt = nw ? [0, 10, 20, 30] : [0, 5, 10, 15, 20, 25, 30], xf = function (v) { return v ? v + ' s' : '0 s'; };
+        VZ.text(ctx, 'coins in the bucket', x0 + 8, y0 + 6, { size: 12.5, weight: 600 });
+        var ym = Math.max(6, S.size * 1.12), P = VZ.plot(ctx, { x: x0, y: y0 + 12, w: w0, h: h1 - 10 }, { xmin: 0, xmax: T, ymin: 0, ymax: ym, xticks: xt, xfmt: function () { return ''; }, yticks: VZ.ticks(0, ym, 3) });
+        var xs = S.xs.filter(function (v) { return v <= c + 1e-9; }), ys = S.ys.slice(0, xs.length); xs.push(c); ys.push(lv); VZ.curve(ctx, P, xs, ys, { color: C.ink, width: 2 });
+        var y2 = y0 + h1 + 2, mx = S.pat === 'bursty' ? 20 : 10, Q = VZ.plot(ctx, { x: x0, y: y2 + 14, w: w0, h: h0 - h1 - 14 }, { xmin: 0, xmax: T, ymin: -mx, ymax: mx, xticks: xt, xfmt: xf, yticks: [-mx, 0, mx], yfmt: function (v) { return String(Math.abs(v)); } });
+        var lx = x0 + 8 + VZ.text(ctx, nw ? 'requests:' : 'requests in each second:', x0 + 8, y2 + 8, { size: 12.5, weight: 600 }) + 10; VZ.legend(ctx, [{ label: 'passed', color: C.green }, { label: 'refused', color: C.rose }], lx, y2 + 8);
+        VZ.range(T).forEach(function (i) { var a = count(S, i, Math.min(i + 1, c + 1e-6), true), b = count(S, i, Math.min(i + 1, c + 1e-6), false), bwid = Q.w / T - 1.5, X = Q.X(i) + 0.75; if (c < i) return; if (a) VZ.rrect(ctx, X, Q.Y(a), bwid, Q.Y(0) - Q.Y(a), 2, { fill: C.green }); if (b) VZ.rrect(ctx, X, Q.Y(0), bwid, Q.Y(-b) - Q.Y(0), 2, { fill: C.rose });
+          if (S.pat === 'bursty') { if (a) VZ.text(ctx, String(a), X + bwid + 5, Q.Y(a) + 9, { size: 12.5, weight: 700, color: C.green }); if (b) VZ.text(ctx, String(b), X + bwid + 5, Q.Y(-b) - 8, { size: 12.5, weight: 700, color: C.rose }); } });
+        if (c < T - 1e-6) [P, Q].forEach(function (p) { VZ.line(ctx, p.X(c), p.y, p.X(c), p.y + p.h, { color: C.white, width: 1.3, alpha: 0.7 }); });
+        var sum = S.pass + ' of ' + S.n + ' passed'; if (c >= T - 1e-6 && Q.x + Q.w - VZ.measure(ctx, sum, { size: 13, weight: 750 }) > lx + 150) VZ.text(ctx, sum, Q.x + Q.w, y2 + 8, { align: 'right', size: 13, weight: 750, color: S.pass === S.n ? C.green : C.ink });
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 4: retry storm */
+  /* ================================================================ 6a. everybody asks again */
   (function () {
-    var BIN = 0.5, H = 60, runs = null, NAMES = { fixed: 'Every 1 s', expo: 'Backoff', jitter: 'Backoff + jitter' };
-    function sim(policy, st) {
-      var r = VZ.rng(9), n = H / BIN, due = VZ.range(n).map(function () { return []; }), ok = [], bad = [], cap = Math.round(st.cap * BIN), left = 0, last = 0;
-      function put(t, c) { var k = Math.floor(t / BIN); if (k < n) due[k].push({ t: t, tries: c.tries, first: c.first }); else left++; }
-      VZ.range(120).forEach(function () { put(r() * 0.2, { tries: 0, first: true }); });
-      for (var i = 0; i < H * 8; i++) put(i / 8, { tries: 0 });
+    var BIN = 0.5, H = 60, OUT = 6, CAP = 30, CROWD = 120, NEW = 8, GOAL = 15, memo = {}, NAME = { fixed: 'always 1 second', expo: '1, 2, 4, 8 seconds', jitter: 'random, up to 1, 2, 4, 8' };
+    /* customers who fail wait and ask again; the three policies differ only in the wait */
+    function sim(policy, out, capS) {
+      var key = [policy, out, capS].join(); if (memo[key]) return memo[key];
+      var r = VZ.rng(9), n = H / BIN, due = VZ.range(n).map(function () { return []; }), ok = [], bad = [], open = [], cap = Math.round(capS * BIN), left = 0, last = 0, came = 0, done = 0;
+      function put(t, c) { var k = Math.floor(t / BIN); if (k < n) due[k].push({ t: t, tries: c.tries }); else left++; }
+      VZ.range(CROWD).forEach(function () { put(r() * 0.2, { tries: 0 }); }); for (var i = 0; i < H * NEW; i++) put(i / NEW, { tries: 0 });
       for (var k = 0; k < n; k++) {
         var served = 0, fail = 0;
-        for (var pass = 0; pass < due[k].length; pass++) {
-          var c = due[k][pass], up = c.t >= st.out && served < cap;
-          if (up) { served++; if (c.tries > 0) last = k * BIN + BIN; continue; }
-          fail++; c.tries++;
-          var wait = policy === 'fixed' ? 1 : Math.min(8, Math.pow(2, c.tries - 1)); if (policy === 'jitter') wait = 0.05 + r() * wait;
+        for (var p = 0; p < due[k].length; p++) {
+          var c = due[k][p]; if (!c.tries) came++;
+          if (c.t >= out && served < cap) { served++; if (c.tries > 0) last = k * BIN + BIN; continue; }
+          fail++; c.tries++; var wait = policy === 'fixed' ? 1 : Math.min(8, Math.pow(2, c.tries - 1)); if (policy === 'jitter') wait = 0.05 + r() * wait;
           put(c.t + wait, c);
         }
-        ok.push(served); bad.push(fail);
+        ok.push(served); bad.push(fail); done += served; open.push(came - done);
       }
-      return { ok: ok, bad: bad, total: VZ.sum(ok) + VZ.sum(bad), last: last, left: left };
+      var all = ok.map(function (v, i) { return v + bad[i]; });
+      return memo[key] = { ok: ok, bad: bad, all: all, open: open, total: VZ.sum(all), last: last, left: left, high: VZ.max(all.slice(1)), highAt: (VZ.argmax(all.slice(1)) + 1) * BIN, n: came };
     }
-    function all(st) { runs = {}; Object.keys(NAMES).forEach(function (p) { runs[p] = sim(p, st); }); }
+    var F = sim('fixed', OUT, CAP), X = sim('expo', OUT, CAP), J = sim('jitter', OUT, CAP), HALF = CAP * BIN, BEST = 0, BUSY = 0; for (var b = OUT / BIN; J.ok[b] === HALF; b++) BUSY = (b + 1) * BIN; for (var z = 60; z >= 12; z -= 2) { var q = sim('jitter', OUT, z); if (!q.left && q.last <= GOAL) BEST = z; }
+    function gone(S) { return S.left ? 'not in this minute' : 'second ' + VZ.fmt(S.last, 1); }
+    function clock(st, t) {
+      var k = st.step, L = function (a, b, d) { return VZ.lerp(a, b, VZ.lin(t, d, 0.3)); };
+      if (st.run === 'fixed') return k === 0 ? L(0, 1, 1.6) : k === 1 ? L(1, 6, 3) : k === 2 ? L(6, H, 5) : H;
+      if (st.run === 'expo') return k === 0 ? L(0, 4, 2.8) : k === 1 ? (st.pick == null ? 4 : L(4, 8, 2.4)) : k === 2 ? L(8, H, 5) : H;
+      return k === 0 ? L(0, 6, 3) : k === 1 ? L(6, H, 5) : H;
+    }
     VZ.stage('#v-storm', {
-      height: function (w) { return w < 620 ? 430 : 400; },
-      state: {},
+      title: 'Everybody asks again', height: function (w) { return w < 620 ? 410 : 380; }, state: { out: OUT, cap: CAP },
+      runs: [['fixed', 'Again after one second', 'broken'], ['expo', 'Exactly the same wait', 'broken'], ['jitter', 'A random wait']],
       controls: [
-        { type: 'seg', key: 'pol', label: 'Retry policy', options: [['fixed', NAMES.fixed], ['expo', NAMES.expo], ['jitter', NAMES.jitter]] },
-        { type: 'slider', key: 'out', label: 'Outage length (s)', min: 1, max: 20, step: 1, value: 6 },
-        { type: 'slider', key: 'cap', label: 'Capacity (requests per second)', min: 12, max: 60, step: 2, value: 30 }
+        { type: 'steps', steps: {
+          fixed: [
+            { dur: 2, say: 'At second 0 the server fails, and ' + CROWD + ' customers see an error. <b>This run has one mistake:</b> everybody asks again after <u>exactly one second</u>. So they all come back together.' },
+            { dur: 3.4, say: 'They fail again, and new customers join them. The wall gets higher each second. At second ' + VZ.fmt(F.highAt, 0) + ' it has ' + R('e', F.high + ' tries') + ' in half a second. The server could serve ' + HALF + '.' },
+            { dur: 5.4, say: 'At second ' + OUT + ' the server is back. From each wall it serves ' + HALF + ' customers, and all the others fail again. The last retry is served at second ' + VZ.fmt(F.last, 1) + '. ' + F.n + ' customers made ' + R('e', thou(F.total) + ' tries') + '.' },
+            { dur: 2.4, say: '<b>The fix:</b> let each customer wait a random time that may grow. The same ' + J.n + ' customers make ' + R('o', thou(J.total) + ' tries') + ', not ' + thou(F.total) + '. The other two runs lead there.' }
+          ],
+          expo: [
+            { dur: 3.2, say: 'Now the wait grows: 1 second, then 2, 4 and 8. <b>But this run still has a mistake:</b> the wait is <u>the same for everybody</u>. The first customers failed at seconds 0, 1 and 3.' },
+            { say: 'Now they wait 4 seconds. The server is back at second ' + OUT + '. <b>When do these customers ask again?</b>',
+              ask: { options: ['All together at second 7', 'As soon as the server is back', 'Spread out between seconds 6 and 14'], answer: 0, dur: 2.8, why: '<b>All together at second 7.</b> 3 + 4 = 7, and that holds for every one of them. ' + X.all[14] + ' tries come in half a second, and the server can serve ' + HALF + '. The others fail again and now wait 8 seconds.' } },
+            { dur: 5.4, say: 'So the wall comes back every 8 seconds. In between only new customers come, ' + NEW * BIN + ' in half a second, and the server <b>has little to do</b>. After a minute, ' + R('e', X.left + ' customers') + ' still wait for their next try.' },
+            { dur: 2.4, say: '<b>The fix:</b> make the wait random. The tries spread out, and the last retry is served at ' + R('o', 'second ' + VZ.fmt(J.last, 1)) + '. With the same wait for all, it took longer than a minute.' }
+          ],
+          jitter: [
+            { dur: 3.4, say: 'Now each customer waits a <b>random</b> time, up to 1 second, then up to 2, 4 and 8. The first tries still come together. After that they spread out, and there is no wall.' },
+            { dur: 5.4, say: 'When the server is back, there is always somebody who asks. It is full until second ' + VZ.fmt(BUSY, 0) + ', and the last retry is served at second ' + VZ.fmt(J.last, 1) + '. It took ' + R('o', thou(J.total) + ' tries') + ', the fewest of the three rules.' },
+            { set: { out: OUT, cap: CAP }, say: function (st) {
+              var c = sim('jitter', st.out, st.cap), g = !c.left && c.last <= GOAL;
+              if (st.out !== OUT) return 'The failure lasts <b>' + st.out + (st.out === 1 ? ' second' : ' seconds') + '</b> now. ' + (c.left ? 'With a random wait, some customers still have no answer after a minute.' : 'With a random wait, the last retry is served at second ' + VZ.fmt(c.last, 1) + '.') + ' Set it back to ' + OUT + ' for the task.';
+              if (st.cap === BEST) return '<b>Found it: ' + BEST + ' a second.</b> The last retry is served at second ' + VZ.fmt(c.last, 1) + '. Only ' + NEW + ' new customers come each second. The rest of this speed works off the line.';
+              return '<b>Your turn.</b> The failure lasts ' + OUT + ' seconds. The last retry should be served by <b>second ' + GOAL + '</b>. <b>How small may the capacity be?</b> With ' + st.cap + ' a second it is ' + (c.left ? 'later than second 60.' : 'second ' + VZ.fmt(c.last, 1) + '.') + (g ? ' Would less do?' : '');
+            } }
+          ]
+        } },
+        { type: 'slider', key: 'cap', label: 'Capacity (a second)', min: 12, max: 60, step: 2, value: CAP, fmt: String, when: function (st) { return st.run === 'jitter' && st.step === 2; } },
+        { type: 'slider', key: 'out', label: 'Length of the failure (s)', min: 1, max: 20, step: 1, value: OUT, fmt: String, when: function (st) { return st.run === 'jitter' && st.step === 2; } }
       ],
-      init: function (st) { all(st); }, onChange: function (k, v, st) { if (k !== 'pol') all(st); },
+      watch: function (st, s) {
+        if (st.run !== 'jitter' && st.step === 3) { var B = st.run === 'fixed' ? F : X; return [['mistake', thou(B.total) + ' tries', 'e'], ['fixed', thou(J.total) + ' tries', 'o']]; }
+        var task = st.run === 'jitter' && st.step === 2, S = task ? sim('jitter', st.out, st.cap) : sim(st.run, OUT, CAP), c = clock(st, s ? s.stepT : 99), i = Math.min(H / BIN, Math.floor(c / BIN + 1e-6) + (c < H ? 1 : 0));
+        return [['second', VZ.fmt(c, 0)], ['tries so far', thou(VZ.sum(S.all.slice(0, i))), 'e'], ['served', thou(VZ.sum(S.ok.slice(0, i))), 'o'], ['no answer yet', String(S.open[i - 1]), 'x']];
+      },
       draw: function (ctx, s, st) {
-        var R = runs[st.pol], narrow = s.w < 620, max = 0; Object.keys(runs).forEach(function (p) { runs[p].ok.forEach(function (v, i) { if (i > 0) max = Math.max(max, v + runs[p].bad[i]); }); });
-        var P = VZ.plot(ctx, { x: 2, y: 34, w: s.w - 6, h: s.h - 34 - 122 }, { xmin: 0, xmax: H, ymin: 0, ymax: max * 1.1, xlabel: 'seconds since the failure', ylabel: 'attempts per half second' });
-        VZ.legend(ctx, [{ label: 'served', color: C.green }, { label: 'failed', color: C.rose }], 14, 18);
-        VZ.rrect(ctx, P.x, P.y, P.X(st.out) - P.x, P.h, 0, { fill: VZ.alpha(C.rose, 0.1) });
-        var bw = Math.max(1, P.w * BIN / H - (narrow ? 0.4 : 1));
-        R.ok.forEach(function (v, i) {
-          var x = P.X(i * BIN), b = Math.min(max * 1.1, v + R.bad[i]); if (R.bad[i]) VZ.rrect(ctx, x, P.Y(b), bw, P.Y(Math.min(v, b)) - P.Y(b), 0, { fill: C.rose }); if (v) VZ.rrect(ctx, x, P.Y(v), bw, P.Y(0) - P.Y(v), 0, { fill: C.green });
+        var nw = s.w < 620, m = nw ? 6 : 10, W = s.w - 2 * m, k = st.step, run = st.run, fix = run !== 'jitter' && k === 3, task = run === 'jitter' && k === 2, out = task ? st.out : OUT, cap = task ? st.cap : CAP, c = clock(st, s.stepT);
+        function chart(S, y, h, to, ym, name, col) {
+          VZ.text(ctx, name, m + 4, y + 8, { size: 12.5, weight: 700, color: col });
+          var P = VZ.plot(ctx, { x: m - 4, y: y + 14, w: W + 8, h: h - 14 }, { xmin: 0, xmax: H, ymin: 0, ymax: ym, xticks: nw ? [0, 15, 30, 45, 60] : [0, 10, 20, 30, 40, 50, 60], xfmt: function (v) { return v ? v + ' s' : '0 s'; }, yticks: [0, 50, 100, 150] });
+          VZ.rrect(ctx, P.x, P.y, P.X(out) - P.x, P.h, 0, { fill: VZ.alpha(C.rose, 0.12) });
+          var bw = P.w * BIN / H, w = Math.max(1.2, bw - (nw ? 0.5 : 1.2));
+          S.ok.forEach(function (v, i) { if (i * BIN > to || to <= 0) return; var x = P.X(i * BIN), f = S.bad[i]; if (v) VZ.rrect(ctx, x, P.Y(v), w, P.Y(0) - P.Y(v), 0, { fill: C.green }); if (f) VZ.rrect(ctx, x, P.Y(v + f), w, P.Y(v) - P.Y(v + f) - (v ? 0.8 : 0), 0, { fill: C.rose }); });
+          VZ.line(ctx, P.x, P.Y(cap * BIN), P.x + P.w, P.Y(cap * BIN), { color: C.white, width: 1.6, dash: [5, 4] }); return P;
+        }
+        if (fix) {
+          var B = run === 'fixed' ? F : X, h2 = (s.h - 14) / 2, p = VZ.prog(s.stepT, 1.8, 0.3);
+          chart(B, 4, h2, H, 180, 'mistake: ' + NAME[run], C.rose); var P2 = chart(J, 10 + h2, h2, H * p, 180, 'fixed: ' + NAME.jitter, C.green);
+          [[B, 4, C.rose, 1], [J, 10 + h2, C.green, p > 0.9 ? 1 : 0]].forEach(function (z) { VZ.text(ctx, thou(z[0].total) + ' tries', s.w - m - 14, z[1] + 38, { size: 14, weight: 750, align: 'right', color: z[2], alpha: z[3] }); VZ.text(ctx, z[0].left ? z[0].left + ' still wait after a minute' : 'last retry served at second ' + VZ.fmt(z[0].last, 1), s.w - m - 14, z[1] + 57, { size: 12.5, align: 'right', alpha: z[3] }); });
+          return;
+        }
+        var tiny = s.w < 310, S = task ? sim('jitter', out, cap) : sim(run, OUT, CAP), foot = task ? 106 : 74, hp = s.h - foot - 6, ym = 190;
+        var P = chart(S, 4, hp, c, ym, tiny ? 'tries per half second' : 'tries in each half second', C.ink); VZ.legend(ctx, [{ label: 'served', color: C.green }, { label: 'failed', color: C.rose }], s.w - m - (tiny ? 120 : nw ? 142 : 150), 12);
+        var dn = nw ? 'down' : 'server down', dw = VZ.measure(ctx, dn, { size: 12, weight: 700 }), din = P.X(out) - P.x > dw + 3; VZ.text(ctx, din ? dn : '\u25C2 ' + dn, din ? (P.x + P.X(out) - dw) / 2 : P.X(out) + 4, P.y + 10, { size: 12, weight: 700, color: C.rose }); var cs = 'the server can serve ' + cap * BIN, cx = P.x + P.w - 8 - VZ.measure(ctx, cs, { size: 12, weight: 600 }), cy = P.y + (tiny ? 30 : 14); VZ.text(ctx, cs, cx, cy, { size: 12, weight: 600 }); VZ.line(ctx, cx - 30, cy, cx - 7, cy, { color: C.white, width: 1.6, dash: [5, 4] });
+        if (run === 'fixed' && c > F.highAt + 0.4) VZ.text(ctx, String(F.high), P.X(F.highAt + 1.2), P.Y(F.high) + 4, { size: 13, weight: 700, color: C.rose });
+        if (c < H) VZ.line(ctx, P.X(c), P.y, P.X(c), P.y + P.h, { color: C.white, width: 1.2, alpha: 0.6 });
+        var y = hp + 14;
+        if (task) {   /* the three rules side by side, for the knobs as they are */
+          var X1 = m + (tiny ? 142 : nw ? 186 : 260), X2 = s.w - m - 6; VZ.text(ctx, tiny ? 'the wait' : 'wait before the next try', m + 4, y + 4, { size: 12, color: C.dim }); VZ.text(ctx, 'tries', X1 + 40, y + 4, { size: 12, color: C.dim, align: 'right' }); VZ.text(ctx, nw ? 'last retry' : 'last retry served', X2, y + 4, { size: 12, color: C.dim, align: 'right' });
+          ['fixed', 'expo', 'jitter'].forEach(function (p, i) { var Z = sim(p, out, cap), yy = y + 27 + i * 23, on = p === 'jitter'; VZ.rrect(ctx, m, yy - 11, W, 21, 5, { fill: on ? tint(C.green, 0.14) : C.panel }); VZ.text(ctx, tiny && on ? 'random, up to 8 s' : NAME[p], m + 8, yy, { size: 12.5, weight: on ? 700 : 500 }); VZ.text(ctx, thou(Z.total), X1 + 40, yy, { size: 12.5, mono: true, weight: 700, align: 'right' }); VZ.text(ctx, Z.left ? 'after 60 s' : VZ.fmt(Z.last, 1) + ' s', X2, yy, { size: 12.5, mono: true, weight: 700, align: 'right', color: on ? (!Z.left && Z.last <= GOAL ? C.green : C.ink) : C.ink }); });
+          return;
+        }
+        var i = Math.min(H / BIN, Math.floor(c / BIN + 1e-6) + (c < H ? 1 : 0)), cw = W / 3;
+        [[thou(VZ.sum(S.all.slice(0, i))), 'tries so far', C.ink], [thou(VZ.sum(S.ok.slice(0, i))), 'served', C.green], [String(S.open[Math.max(0, i - 1)]), nw ? 'no answer yet' : 'customers without an answer', C.blue]].forEach(function (z, j) { panel(ctx, m + j * cw + (j ? 4 : 0), y, cw - (j ? 4 : 0) - (j < 2 ? 4 : 0), foot - 14, null); VZ.text(ctx, z[0], m + j * cw + (tiny ? 9 : 14), y + 22, { size: 20, weight: 750, mono: true, color: z[2] }); VZ.text(ctx, z[1], m + j * cw + (tiny ? 9 : 14), y + 44, { size: 12, color: C.dim }); });
+      }
+    });
+  })();
+
+  /* ================================================================ 6b. the switch that protects */
+  (function () {
+    var LIMIT = 3, REST = 30, EVERY = 5, DOWN = 100, N = 32, memo = {};
+    /* closed: calls pass. LIMIT failures in a row: open for the rest time. Then half open: one call finds out */
+    function run(rest) {
+      if (memo[rest]) return memo[rest]; var f = 0, op = null, L = [];
+      for (var i = 0; i < N; i++) {
+        var now = i * EVERY, was = op === null ? 'closed' : now - op >= rest ? 'half' : 'open', res = 'skip', after = was;
+        if (was !== 'open') { if (now < DOWN) { f++; res = 'fail'; if (f >= LIMIT || was === 'half') { op = now; after = 'open'; } } else { f = 0; op = null; res = 'ok'; after = 'closed'; } }
+        L.push({ t: now, was: was, res: res, after: after });
+      }
+      return memo[rest] = { L: L, fail: num(L, 'fail'), skip: num(L, 'skip'), ok: num(L, 'ok'), first: L.filter(function (c) { return c.res === 'ok'; })[0].t };
+    }
+    function num(L, r) { return L.filter(function (c) { return c.res === r; }).length; }
+    var A = run(REST), ALONE = DOWN / EVERY, BEST = 0, LAST = (N - 1) * EVERY, trials = A.L.filter(function (c) { return c.was === 'half'; }).map(function (c) { return c.t; }), SK = A.L.filter(function (c) { return c.res === 'skip' && c.t < trials[0]; }).length;
+    VZ.range(12).forEach(function (i) { var R0 = (i + 1) * 5, c = run(R0); if (c.fail <= 4 && c.first === DOWN) BEST = R0; });
+    var NAMES = { closed: 'closed', open: 'open', half: 'half open' }, SAYS = { closed: 'calls pass', open: 'calls are stopped', half: 'after the rest' };
+    /* the last second that is on the board */
+    function clock(st, t) { var k = st.step, L = function (a, b, d) { return VZ.lerp(a, b, VZ.lin(t, d, 0.3)); }; return k === 0 ? L(0, 5, 1) : k === 1 ? L(5, 10, 0.8) : k === 2 ? L(10, 35, 2) : k === 3 ? (st.pick == null ? 39 : L(39, 40, 0.6)) : k === 4 ? L(40, LAST, 4) : LAST; }
+    VZ.stage('#v-breaker', {
+      title: 'The switch that protects', height: function (w) { return w < 620 ? 344 : 296; }, state: { rest: REST },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 1.4, say: 'The provider is down. The switch is ' + R('o', 'closed') + ', so every call passes. Each one waits until its timeout and then ' + R('e', 'fails') + '. The customer waits too.' },
+          { dur: 1.3, say: 'At second 10, the third call in a row fails. The limit is ' + LIMIT + ', so the switch ' + R('e', 'opens') + '.' },
+          { dur: 2.4, say: 'For ' + REST + ' seconds <b>no call is sent</b>. ' + SK + ' calls are stopped at once. These customers do not wait for a timeout. They get the second provider, or a plain answer.' },
+          { say: 'At second ' + trials[0] + ' the rest time is over. The switch cannot know whether the provider works again, and it wants to find out. <b>How many calls should it send?</b>',
+            ask: { options: ['All that come', 'None', 'Only one'], answer: 2, dur: 1, why: '<b>Only one.</b> One call is enough to find out. If the provider is still down, only one customer waits. That is the case here, so the switch opens again for ' + REST + ' seconds.' } },
+          { dur: 4.4, say: 'One more try fails at second ' + trials[1] + '. The next one, at second ' + trials[2] + ', works, and the switch closes. Only ' + R('e', A.fail + ' calls') + ' waited for a timeout, and ' + A.skip + ' were stopped at once. Without the switch it would be ' + ALONE + '.' },
+          { set: { rest: REST }, say: function (st) {
+            var c = run(st.rest), txt = 'With ' + st.rest + ' seconds, ' + c.fail + ' calls fail and the first answer comes at second ' + c.first + '.';
+            if (st.rest === BEST) return '<b>Found it: ' + BEST + ' seconds.</b> ' + c.fail + ' calls fail, and the first answer comes at second ' + c.first + '. It fits this failure only. You never know in advance how long the next one lasts.';
+            return '<b>Your turn.</b> Choose the rest time. <b>At most 4 calls may fail, and the first answer must come at second ' + DOWN + '.</b> ' + txt + (c.fail > 4 ? ' That is too many.' : ' That is too late.');
+          } }
+        ] },
+        { type: 'slider', key: 'rest', label: 'Rest time (seconds)', min: 5, max: 60, step: 5, value: REST, fmt: String, at: [5] }
+      ],
+      watch: function (st, s) { var S = st.step === 5 ? run(st.rest) : A, c = clock(st, s ? s.stepT : 99), L = S.L.filter(function (z) { return z.t <= c + 1e-6; }); return [['second', VZ.fmt(Math.min(c, LAST), 0)], ['failed', String(num(L, 'fail')), 'e'], ['not sent', String(num(L, 'skip'))], ['answered', String(num(L, 'ok')), 'o']]; },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, m = nw ? 8 : 14, W = s.w - 2 * m, S = st.step === 5 ? run(st.rest) : A, c = clock(st, s.stepT), i = -1; S.L.forEach(function (z, j) { if (z.t <= c + 1e-6) i = j; });
+        var cur = S.L[i].after; if (st.step === 3 && st.pick == null) cur = 'half'; if (st.step === 3 && st.pick != null && c < 40 - 1e-6) cur = 'half';
+        /* the three states as three lamps */
+        var gap = nw ? 6 : 14, w = (W - 2 * gap) / 3, h = nw ? 92 : 84; ['closed', 'open', 'half'].forEach(function (q, j) {
+          var x = m + j * (w + gap), on = q === cur, col = { closed: C.green, open: C.rose, half: C.amber }[q]; VZ.rrect(ctx, x, 10, w, h, 9, { fill: on ? tint(col, 0.2) : C.panel, stroke: on ? col : null, width: 2 });
+          var a = x + (nw ? w / 2 - 26 : 26), y = nw ? 34 : 52, b = a + 52; VZ.circle(ctx, a, y, 4, { fill: on ? col : C.faint }); VZ.circle(ctx, b, y, 4, { fill: on ? col : C.faint });   /* the switch itself */
+          VZ.line(ctx, a, y, q === 'closed' ? b : a + (q === 'open' ? 36 : 46), q === 'closed' ? y : y - (q === 'open' ? 22 : 12), { color: on ? col : C.faint, width: 3.4 });
+          VZ.text(ctx, NAMES[q], nw ? x + w / 2 : x + 96, nw ? 60 : 43, { size: nw ? 14 : 16, weight: 750, align: nw ? 'center' : 'left', color: on ? col : C.dim }); VZ.text(ctx, SAYS[q], nw ? x + w / 2 : x + 96, nw ? 80 : 64, { size: nw ? 11 : 12.5, align: nw ? 'center' : 'left', color: on ? C.ink : C.dim });
         });
-        VZ.line(ctx, P.x, P.Y(st.cap * BIN), P.x + P.w, P.Y(st.cap * BIN), { color: C.white, dash: [5, 4] });
-        VZ.label(ctx, 'server is down until ' + st.out + ' s; dashed: capacity', P.x + P.w - 6, P.y + 14, { size: 11, align: 'right', color: C.dim });
-        var y = s.h - 100, c1 = narrow ? s.w * 0.36 : 160, c2 = narrow ? s.w * 0.62 : 330;
-        VZ.text(ctx, 'policy', 14, y, { size: 11.5, color: C.dim }); VZ.text(ctx, 'attempts', c1 + 20, y, { size: 11.5, color: C.dim }); VZ.text(ctx, 'last retry served', c2 + 6, y, { size: 11.5, color: C.dim });
-        Object.keys(NAMES).forEach(function (p, i) {
-          var yy = y + 24 + i * 24, on = p === st.pol, q = runs[p], o = { size: 13, weight: on ? 700 : 500, color: on ? C.amber : C.dim };
-          VZ.text(ctx, NAMES[p], 14, yy, o); VZ.text(ctx, String(q.total), c1 + 20, yy, o); VZ.text(ctx, q.left ? 'after 60 s' : VZ.fmt(q.last, 1) + ' s', c2 + 6, yy, o);
+        /* the calls in the order of time, with the switch and without it */
+        var y0 = h + 24, x0 = m + (nw ? 4 : 8), cw = (W - (nw ? 8 : 16)) / N, X = function (t) { return x0 + (t / EVERY + 0.5) * cw; }, r = nw ? 3.6 : 7, xd = x0 + DOWN / EVERY * cw, y1 = y0 + 48, y2 = y0 + (nw ? 128 : 112);
+        VZ.rrect(ctx, x0, y0, xd - x0 - 2, y2 - y0 + 24, 6, { fill: VZ.alpha(C.rose, 0.11) }); VZ.rrect(ctx, xd, y0, s.w - m - xd, y2 - y0 + 24, 6, { fill: VZ.alpha(C.green, 0.11) });
+        VZ.text(ctx, nw ? 'the provider is down' : 'the provider is down for ' + DOWN + ' seconds', x0 + 8, y0 + 13, { size: 12, weight: 700, color: C.rose }); VZ.text(ctx, nw ? 'works' : 'it works again', xd + 8, y0 + 13, { size: 12, weight: 700, color: C.green });
+        function put(z, y, a) { if (z.res === 'skip') VZ.circle(ctx, X(z.t), y, r, { stroke: C.dim, width: 1.4, alpha: a }); else mark(ctx, X(z.t), y, z.res === 'ok', a, r); }
+        S.L.forEach(function (z, j) { if (j <= i) { if (z.was === 'half') VZ.rrect(ctx, X(z.t) - Math.max(r + 3, cw / 2), y1 - r - 5, 2 * Math.max(r + 3, cw / 2), 2 * r + 10, 4, { stroke: C.amber, width: 1.6 }); put(z, y1, 1); } else VZ.circle(ctx, X(z.t), y1, 1.4, { fill: C.faint }); });
+        VZ.text(ctx, nw ? 'with the switch: ' + num(S.L.slice(0, i + 1), 'fail') + ' wait for a timeout' : 'with the switch: ' + num(S.L.slice(0, i + 1), 'fail') + ' calls wait for a timeout', x0 + 8, y1 + 23, { size: 12, color: C.ink });
+        S.L.forEach(function (z, j) { if (j <= i) put({ t: z.t, res: z.t < DOWN ? 'fail' : 'ok' }, y2 - (nw ? 10 : 6), 0.75); });
+        VZ.text(ctx, 'without it: ' + Math.min(ALONE, i + 1) + (nw ? ' wait for a timeout' : ' calls wait for a timeout'), x0 + 8, y2 + 14, { size: 12, color: C.dim });
+        (nw ? [0, 50, 100, 150] : [0, 20, 40, 60, 80, 100, 120, 140]).forEach(function (v) { VZ.text(ctx, v ? v + ' s' : '0 s', X(v) + (v ? 0 : 4), y2 + 38, { size: 11.5, color: C.dim, align: 'center' }); });
+        var ly = s.h - (nw ? 38 : 16), lx = x0 + 6; [['a call that failed', 'fail'], ['not sent', 'skip'], ['an answer', 'ok'], ['a try after the rest', 'try']].forEach(function (q) { if (q[1] === 'try') { if (nw) { lx = x0 + 6; ly += 22; } VZ.rrect(ctx, lx - 6, ly - 7, 13, 14, 4, { stroke: C.amber, width: 1.6 }); } else if (q[1] === 'skip') VZ.circle(ctx, lx, ly, 4.5, { stroke: C.dim, width: 1.4 }); else mark(ctx, lx, ly, q[1] === 'ok', 1, 4.5); lx += 12 + VZ.text(ctx, nw && q[1] === 'fail' ? 'failed' : q[0], lx + 12, ly, { size: 12, color: C.dim }) + 22; });
+        if (st.step === 5) VZ.text(ctx, nw ? 'first answer: ' + S.first + ' s' : 'first answer at second ' + S.first, s.w - m - 4, ly, { size: 13, weight: 700, align: 'right', color: S.first === DOWN ? C.green : C.rose });
+      }
+    });
+  })();
+
+  /* ================================================================ 7. close, but not the same question */
+  (function () {
+    /* pieces of three letters stand in for a real embedding */
+    function pieces(t) { t = '  ' + t + '  '; var c = {}; for (var i = 0; i < t.length - 2; i++) { var k = t.slice(i, i + 3); c[k] = (c[k] || 0) + 1; } return c; }
+    function near(a, b) { var A = pieces(a), B = pieces(b), d = 0, n = function (x) { return VZ.sum(Object.keys(x).map(function (k) { return x[k] * x[k]; })); }; Object.keys(A).forEach(function (k) { d += A[k] * (B[k] || 0); }); return d / Math.sqrt(n(A) * n(B)); }
+    var SHIP = 'do you ship to canada', CAN = 'can you ship to canada', TENT = 'can i return a tent', OPEN = 'can i return an opened tent', YES = 'Yes, it takes five days.', BACK = 'Yes, within 30 days.', NO = 'No, only unopened tents.', TH = 0.7, S1 = near(SHIP, CAN), S2 = near(TENT, OPEN);
+    /* measured in the notebook: [threshold, all hits, wrong answers], in percent of all questions */
+    var NB = [[0.3, 78.3, 37.1], [0.4, 66.5, 23.3], [0.5, 62.6, 19.6], [0.6, 54.6, 14.9], [0.7, 42.2, 8.4], [0.8, 19.2, 0], [0.9, 0, 0], [1, 0, 0]], BEST = NB.filter(function (r) { return !r[2]; }).reduce(function (a, b) { return b[1] > a[1] ? b : a; });
+    function f1(v) { return VZ.fmt(v, 1); }
+    var ST = [
+      { old: SHIP, ans: YES, ask: SHIP, sem: false, hit: true, ok: true, get: YES }, { old: SHIP, ans: YES, ask: CAN, sem: false, hit: false },
+      { old: SHIP, ans: YES, ask: CAN, sem: true, sim: S1, hit: true, ok: true, get: YES }, { old: TENT, ans: BACK, ask: OPEN, sem: true, sim: S2, hit: true, ok: false, get: BACK, right: NO }];
+    VZ.stage('#v-cache', {
+      title: 'Close, but not the same question', height: function (w) { return w < 620 ? 344 : 300; }, state: { th: 0.7 },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 2.2, say: 'An ' + R('b', 'exact cache') + '. Somebody asked this question before, and the answer was kept. Now the same question comes, <b>letter for letter</b>. The cache gives the kept answer, and the model is not called. This is called a <b>hit</b>.' },
+          { dur: 2.2, say: 'The next customer writes “can” in place of “do”. The meaning is the same, but the letters are not. So the exact cache finds nothing, and the model has to work again. This is a <b>miss</b>.' },
+          { dur: 2.2, say: 'A ' + R('b', 'semantic cache') + ' compares the meaning. It gives the kept answer when the similarity reaches the <b>threshold</b>, here ' + n2(TH) + '. The two questions reach ' + n2(S1) + '. So it is a hit, and the answer is ' + R('o', 'right') + '.' },
+          { say: 'Harbor takes a tent back within 30 days, but <b>only if it is unopened</b>. The kept answer is for the question without “opened”. The similarity is ' + n2(S2) + ', and the threshold is ' + n2(TH) + '. <b>What does this customer get?</b>',
+            ask: { options: ['The kept answer, and it is wrong', 'The kept answer, and it is right', 'A new answer from the model'], answer: 0, dur: 2, why: '<b>The kept answer, and it is wrong.</b> ' + n2(S2) + ' is more than ' + n2(TH) + ', so it is a hit. One word changes the answer, but it hardly changes the similarity. The customer is told “yes” and will come back angry.' } },
+          { set: { th: 0.7 }, say: function (st) {
+            var r = NB.filter(function (z) { return Math.abs(z[0] - st.th) < 0.01; })[0];
+            if (r === BEST) return '<b>Found it: ' + f1(BEST[0]) + '.</b> About one question in five is a hit, and no answer was wrong in this test. If you look only at the hits, you choose a lower one.';
+            return '<b>Your turn.</b> The notebook asked many questions with each threshold. <b>Which one gives the most hits without a wrong answer?</b> With ' + f1(r[0]) + ', ' + f1(r[1]) + ' % are hits and ' + f1(r[2]) + ' % of all answers are wrong.' + (r[1] ? '' : ' Nothing is saved.');
+          } }
+        ] },
+        { type: 'slider', key: 'th', label: 'Threshold', min: 0.3, max: 1, step: 0.1, value: 0.7, fmt: f1, at: [4] }
+      ],
+      watch: function (st) {
+        if (st.step === 4) { var r = NB.filter(function (z) { return Math.abs(z[0] - st.th) < 0.01; })[0]; return [['threshold', f1(r[0])], ['hits', f1(r[1]) + ' %'], ['wrong answers', f1(r[2]) + ' %', 'e']]; }
+        var q = ST[st.step], hid = st.step === 3 && st.pick == null; return [['cache', q.sem ? 'semantic' : 'exact', 'b']].concat(q.sem ? [['similarity', n2(q.sim)], ['threshold', n2(TH)]] : []).concat([['result', hid ? '?' : q.hit ? 'hit' : 'miss']], q.hit ? [['answer', hid ? '?' : q.ok ? 'right' : 'wrong', hid ? null : q.ok ? 'o' : 'e']] : []);
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, m = nw ? 8 : 14, W = s.w - 2 * m, t = s.stepT;
+        if (st.step === 4) {   /* the measured rates */
+          VZ.text(ctx, 'measured in the notebook, in % of all questions', m + 4, 14, { size: 12, color: C.dim }); VZ.legend(ctx, [{ label: 'right answers', color: C.green }, { label: 'wrong answers', color: C.rose }], m + 4, 36);
+          var P = VZ.plot(ctx, { x: m - 4, y: 46, w: W + 8, h: s.h - 50 }, { xmin: 0, xmax: 8, ymin: 0, ymax: 90, xticks: [], yticks: [0, 20, 40, 60, 80], xlabel: 'threshold' }), cw = P.w / 8;
+          NB.forEach(function (r, i) {
+            var on = Math.abs(r[0] - st.th) < 0.01, x = P.x + i * cw + cw * 0.16, w = cw * 0.68, good = r[1] - r[2], a = on ? 1 : 0.45; if (on) VZ.rrect(ctx, P.x + i * cw + 1, P.y, cw - 2, P.h, 4, { fill: VZ.alpha(C.white, 0.08), stroke: C.white, width: 1.6 });
+            if (r[2]) VZ.rrect(ctx, x, P.Y(r[2]), w, P.Y(0) - P.Y(r[2]), 2, { fill: C.rose, alpha: a }); if (good > 0) VZ.rrect(ctx, x, P.Y(r[1]), w, P.Y(r[2]) - P.Y(r[1]) - 1, 2, { fill: C.green, alpha: a });
+            VZ.text(ctx, nw ? VZ.fmt(r[1], 0) : f1(r[1]) + ' %', x + w / 2, P.Y(r[1]) - 10, { size: 12, weight: on ? 750 : 500, align: 'center', color: on ? C.ink : C.dim }); VZ.text(ctx, f1(r[0]), x + w / 2, P.y + P.h + 13, { size: 12, mono: true, align: 'center', weight: on ? 750 : 500, color: on ? C.ink : C.dim });
+          }); return;
+        }
+        var q = ST[st.step], hid = st.step === 3 && st.pick == null, p1 = hid ? 1 : VZ.prog(t, 0.5, 0.1), p2 = hid ? 0 : VZ.prog(t, 0.6, 1.1), h = nw ? 78 : 88, cw2 = nw ? W : W / 2 - 8, o = { size: nw ? 14 : 16, weight: 650 };
+        function card(x, y, name, str, sub, col) { VZ.rrect(ctx, x, y, cw2, h, 9, { fill: tint(col, 0.14), stroke: col, width: 1.6 }); VZ.text(ctx, name, x + 12, y + 16, { size: 12, color: C.dim }); VZ.text(ctx, '“' + str + '?”', x + 12, y + 40, o); if (sub) VZ.text(ctx, sub, x + 12, y + h - 17, { size: 13, color: C.ink }); }
+        card(m, 10, q.sem ? 'kept in the semantic cache' : 'kept in the exact cache', q.old, 'answer: ' + q.ans, C.violet); var bx = nw ? m : m + W / 2 + 8, by = nw ? 10 + h + 8 : 10;
+        card(bx, by, 'the new question', q.ask, null, C.blue);
+        /* how close they are */
+        var y = by + h + (nw ? 24 : 34), x0 = m + 6, bw = W - 12, X = function (v) { return x0 + bw * v; };
+        if (q.sem) {
+          VZ.text(ctx, 'similarity', x0, y, { size: 12.5, color: C.dim }); VZ.rrect(ctx, x0, y + 16, bw, 14, 5, { fill: C.panel }); VZ.rrect(ctx, x0, y + 16, bw * q.sim * p1, 14, 5, { fill: C.blue }); VZ.text(ctx, n2(q.sim), X(q.sim) + 7, y + 23, { size: 14, mono: true, weight: 750, alpha: p1 });
+          VZ.line(ctx, X(TH), y + 8, X(TH), y + 38, { color: C.white, width: 2.4 }); VZ.text(ctx, 'threshold ' + n2(TH), X(TH), y - 1, { size: 12.5, weight: 600, align: 'center' });
+        } else { var same = q.hit; VZ.text(ctx, 'the letters are', x0, y + 14, { size: 14 }); var w = VZ.measure(ctx, 'the letters are ', { size: 14 }); VZ.text(ctx, same ? 'all the same' : 'not all the same', x0 + w, y + 14, { size: 14, weight: 750, alpha: p1 }); mark(ctx, x0 + w + VZ.measure(ctx, same ? 'all the same' : 'not all the same', { size: 14, weight: 750 }) + 16, y + 14, same, p1, 5); }
+        /* what the customer gets */
+        var y2 = y + 56, hh = s.h - y2 - 10, col = hid ? C.faint : !q.hit ? C.amber : q.ok ? C.green : C.rose; VZ.rrect(ctx, m, y2, W, hh, 9, { fill: hid ? null : tint(col, 0.14 * p2), stroke: hid ? C.faint : VZ.mix(C.panel, col, p2), dash: hid ? [5, 4] : null, width: 1.8 });
+        if (hid) { VZ.text(ctx, 'What does the customer get?', m + W / 2, y2 + hh / 2, { size: 14, color: C.dim, align: 'center' }); return; }
+        VZ.text(ctx, q.hit ? 'hit: the kept answer' : 'miss', m + 14, y2 + 18, { size: 13, weight: 700, color: col, alpha: p2 });
+        VZ.text(ctx, q.hit ? '“' + q.get + '”' : 'The model is called again.', m + 14, y2 + 41, { size: nw ? 14 : 16, weight: 650, alpha: p2 });
+        if (q.hit) { var rx = s.w - m - 16; VZ.text(ctx, q.ok ? 'right' : 'wrong', rx, y2 + 18, { size: 13, weight: 750, align: 'right', color: col, alpha: p2 }); mark(ctx, rx - (q.ok ? 44 : 52), y2 + 18, q.ok, p2, 5); }
+        if (q.right) VZ.text(ctx, 'true answer: ' + q.right, nw ? m + 14 : s.w - m - 16, nw ? y2 + 62 : y2 + 41, { size: 13, align: nw ? 'left' : 'right', color: C.ink, alpha: p2 });
+      }
+    });
+  })();
+
+  /* ================================================================ 8. find the knee */
+  (function () {
+    /* measured in the notebook: [rate, p50, p95 of the first token in seconds, finished a second, in time a second] */
+    var D = [[1, 0.05, 0.14, 0.99, 0.99], [2, 0.06, 0.17, 1.99, 1.99], [3, 0.06, 0.19, 2.95, 2.95], [4, 0.07, 0.22, 3.97, 3.97], [5, 0.07, 0.44, 4.77, 4.72], [6, 0.73, 2.74, 5.72, 3.35], [7, 16.57, 25.36, 6.03, 0.77], [8, 28.66, 54.29, 6.08, 0.22], [9, 44.02, 81.60, 6.13, 0.19]];
+    var LIMIT = 1, WAITS = 4.0, FIXED = 42.9, PLACES = 8, WORKERS = 16, SENT = 4.4, BEST = Math.max.apply(null, D.filter(function (r) { return r[2] <= LIMIT; }).map(function (r) { return r[0]; })), DEC = [-1, 0, 1, 2];
+    function s2(v) { return v < 10 ? n2(v) : VZ.fmt(v, 1); }
+    VZ.stage('#v-load', {
+      title: 'Find the knee', height: function (w) { return w < 620 ? 462 : 340; }, state: { rate: 8 },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 1.2, say: 'One request a second. 95 % of them show the first token within <b>' + n2(D[0][2]) + ' seconds</b>. The limit is ' + LIMIT + ' second, so all of them are in time.' },
+          { dur: 2.2, say: 'Up to 5 a second, nobody notices anything. The p95 is ' + n2(D[4][2]) + ' seconds. The machine finishes ' + n2(D[4][3]) + ' requests a second, and ' + R('o', n2(D[4][4]) + ' of them are in time') + '.' },
+          { dur: 1.4, say: 'At 6 a second the curve turns up. This place is the <b>knee</b>. The p95 is now ' + n2(D[5][2]) + ' seconds. The machine finishes more than before, but only ' + R('o', n2(D[5][4])) + ' a second are in time.' },
+          { say: 'At 7 a second the machine is as busy as it can be. It finishes ' + n2(D[6][3]) + ' requests a second. But half of the requests wait <b>more than 16 seconds</b> for the first token. <b>How many of the ' + VZ.fmt(D[6][3], 0) + ' are in time?</b>',
+            ask: { options: ['About 6', 'Fewer than 1', 'About 4'], answer: 1, dur: 1.4, why: '<b>Fewer than 1.</b> The goodput falls to ' + R('e', n2(D[6][4])) + ' a second. The queue grows during the whole test, so almost everybody comes too late. The machine works at full speed for answers that nobody waits for.' } },
+          { dur: 1.8, say: 'Another, smaller server can finish 4 a second. One tester has ' + WORKERS + ' workers, and each <b>waits for its answer</b> before it asks again. The other sends <b>' + SENT + ' a second</b>, whatever happens. Only the second one sees the queue, and it gets longer as the test goes on.' },
+          { set: { rate: 8 }, say: function (st) {
+            var r = D[st.rate - 1];
+            if (st.rate === BEST) return '<b>Found it: ' + BEST + ' a second.</b> The p95 is ' + n2(r[2]) + ' seconds. The machine can finish 6 a second, but this is what Harbor may promise. The real goal of 1.5 seconds gives the same rate.';
+            return '<b>Your turn.</b> <b>What is the highest rate at which 95 % see the first token within ' + LIMIT + ' second?</b> At ' + st.rate + ' the p95 is ' + s2(r[2]) + ' seconds.' + (r[2] <= LIMIT ? ' Is there room for more?' : ' That is too slow.');
+          } }
+        ] },
+        { type: 'slider', key: 'rate', label: 'Requests a second', min: 1, max: 9, step: 1, value: 8, fmt: String, at: [5] }
+      ],
+      watch: function (st) {
+        if (st.step === 4) return [['waits for answers', 'p95 ' + VZ.fmt(WAITS, 1) + ' s', 'e'], ['fixed rate', 'p95 ' + VZ.fmt(FIXED, 1) + ' s']];
+        var r = D[st.step === 5 ? st.rate - 1 : [0, 4, 5, 6][st.step]], hid = st.step === 3 && st.pick == null; return [['rate', r[0] + ' a second'], ['p95', hid ? '?' : s2(r[2]) + ' s'], ['finished', n2(r[3]) + ' a second'], ['in time', hid ? '?' : n2(r[4]) + ' a second', 'o']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, m = nw ? 6 : 10, W = s.w - 2 * m, k = st.step, t = s.stepT, hid = k === 3 && st.pick == null;
+        if (k === 4) {   /* two testers of the same small server */
+          var hh = (s.h - 34) / 2, bx = m + 12, bw = W - 24, mx = 48; VZ.text(ctx, '95 % of the requests were done within', m + 4, 14, { size: 12.5, color: C.dim });
+          [['a tester that waits for its answers', WORKERS + ' workers, so never more than ' + WORKERS + ' requests at once', WAITS, C.rose, 0.1], ['a tester with a fixed rate', SENT + ' new requests a second, for a server that can finish 4', FIXED, C.ink, 0.7]].forEach(function (z, i) {
+            var y = 30 + i * hh, p = VZ.prog(t, 0.9, z[4]); panel(ctx, m, y, W, hh - 8, null); var L = lay(ctx, z[1], bx, 0, bw, { size: 12.5, lh: 17 }); y += Math.max(0, (hh - 8 - 104 - L.h) / 2); VZ.text(ctx, z[0], bx, y + 22, { size: 15, weight: 750 }); L = lay(ctx, z[1], bx, y + 44, bw, { size: 12.5, lh: 17 }); L.h = L[L.length - 1].y - y - 44 + 17; put(ctx, L, { size: 12.5, color: C.dim });
+            var by = y + 44 + L.h + 6; VZ.rrect(ctx, bx, by, bw, 22, 5, { fill: C.bg }); VZ.rrect(ctx, bx, by, Math.max(3, bw * z[2] / mx * p), 22, 5, { fill: z[3] }); if (p > 0.9) { var tx = VZ.fmt(z[2], 1) + ' s', ins = i === 1; VZ.text(ctx, tx, bx + bw * z[2] / mx + (ins ? -10 : 10), by + 11.5, { size: 15, weight: 750, mono: true, align: ins ? 'right' : 'left', color: ins ? VZ.on(C.ink) : C.ink }); }
+            VZ.text(ctx, i ? 'the queue can be seen' : 'the queue is hidden', bx, by + 40, { size: 13, weight: 650, color: i ? C.ink : C.rose, alpha: p });
+          }); return;
+        }
+        var upTo = k === 0 ? 1 : k === 1 ? 5 : k === 2 ? 6 : k === 3 ? 7 : 9, from = k === 0 ? 0 : k === 1 ? 1 : k === 2 ? 5 : 6, p = k === 5 || hid ? 1 : VZ.prog(t, k === 1 ? 1.6 : 0.9, 0.1), cur = k === 5 ? 9 : VZ.lerp(from, upTo, p), sel = k === 5 ? st.rate : upTo;
+        var tw = nw ? W : W / 2 - 6, th = nw ? (s.h - 26) / 2 : s.h - 6, lg = function (v) { return Math.log(v) / Math.LN10; };
+        VZ.text(ctx, 'p95 until the first token, in seconds', m + 4, 12, { size: 12.5, weight: 700 });
+        var P = VZ.plot(ctx, { x: m - 4, y: 18, w: tw + 6, h: th - 18 }, { xmin: 0.5, xmax: 9.5, ymin: -1, ymax: 2.1, xticks: VZ.range(9).map(function (i) { return i + 1; }), yticks: DEC, yfmt: function (v) { return String(+Math.pow(10, v).toFixed(1)); }, xlabel: nw ? null : 'requests that come in each second' });
+        VZ.line(ctx, P.x, P.Y(0), P.x + P.w, P.Y(0), { color: C.white, width: 1.8, dash: [5, 4] }); VZ.text(ctx, 'limit: ' + LIMIT + ' second', P.x + 8, P.Y(0) - 10, { size: 12, weight: 600 });
+        var pts = D.filter(function (r) { return r[0] <= cur + 1e-6 && !(hid && r[0] === 7); }); pts.forEach(function (r, i) { if (i) VZ.line(ctx, P.X(pts[i - 1][0]), P.Y(lg(pts[i - 1][2])), P.X(r[0]), P.Y(lg(r[2])), { color: C.ink, width: 2.2 }); });
+        pts.forEach(function (r) { var on = r[0] === sel, good = r[2] <= LIMIT; VZ.circle(ctx, P.X(r[0]), P.Y(lg(r[2])), on ? 7 : 4.5, { fill: good ? C.green : C.rose, stroke: on ? C.white : null, width: 2 }); if (on) { var z = r[0] === 1 ? [-4, -19, 'left'] : r[0] < 5 ? [0, -19, 'center'] : r[0] === 5 ? [11, 14, 'left'] : r[0] === 9 ? [6, 21, 'right'] : [-13, 0, 'right']; VZ.text(ctx, s2(r[2]) + ' s', P.X(r[0]) + z[0], P.Y(lg(r[2])) + z[1], { size: 14, weight: 750, align: z[2] }); } });
+        if (hid) VZ.text(ctx, '?', P.X(7), P.Y(1.3), { size: 20, weight: 750, align: 'center' });
+        var x2 = nw ? m : m + W / 2 + 6, y2 = nw ? th + 8 : 0; VZ.text(ctx, 'in each second', x2 + 4, y2 + 12, { size: 12.5, weight: 700 }); VZ.legend(ctx, [{ label: 'finished', color: C.faint }, { label: 'in time', color: C.green }], x2 + 108, y2 + 12);
+        var Q = VZ.plot(ctx, { x: x2 - 4, y: y2 + 18, w: tw + 6, h: th - 18 + (nw ? 18 : 0) }, { xmin: 0.5, xmax: 9.5, ymin: 0, ymax: 7.2, xticks: VZ.range(9).map(function (i) { return i + 1; }), yticks: [0, 2, 4, 6], xlabel: 'requests that come in each second' }), cw = Q.w / 9;
+        D.forEach(function (r) {
+          var g = VZ.clamp(cur - r[0] + 1, 0, 1); if (g <= 0 && !(hid && r[0] === 7)) return; if (hid && r[0] === 7) g = 1; var x = Q.X(r[0]) - cw * 0.36, w = cw * 0.72, on = r[0] === sel, h = hid && r[0] === 7; if (on) VZ.rrect(ctx, Q.X(r[0]) - cw / 2 + 1, Q.y, cw - 2, Q.h, 4, { fill: VZ.alpha(C.white, 0.07) });
+          VZ.rrect(ctx, x, Q.Y(r[3] * g), w, Q.Y(0) - Q.Y(r[3] * g), 3, { fill: C.faint }); if (!h) VZ.rrect(ctx, x, Q.Y(r[4] * g), w, Q.Y(0) - Q.Y(r[4] * g), 3, { fill: C.green }); else VZ.text(ctx, '?', Q.X(r[0]), Q.Y(3), { size: 20, weight: 750, align: 'center' });
+          if (on && g > 0.9 && !h) VZ.label(ctx, n2(r[4]), Q.X(r[0]), Q.Y(Math.max(r[4], 0.2)) - (r[4] > 5.8 ? -14 : 14), { align: 'center', size: 13, color: C.green, fill: C.bg });
         });
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- checkpoint */
+  /* ================================================================ two pictures made from the numbers of the lesson */
+  (function () {
+    var tok = 32 * 2 * 8 * 128 * 2, req = tok * 2048, fit = 16 * Math.pow(1024, 3) / req, sq = '';   /* bytes for one token, for one request, and how many requests fit */
+    for (var i = 0; i < fit; i++) sq += '<rect x="' + (37 + i % 16 * 23) + '" y="' + (122 + Math.floor(i / 16) * 23) + '" width="18" height="18" rx="4" class="fb"/>';
+    var bars = VZ.range(48).map(function (i) { return '<rect x="' + (28 + i * 5) + '" y="73" width="3.4" height="14" class="fb"/>'; }).join('');
+    document.getElementById('sc-mem').insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 440 262" role="img" aria-label="One token needs ' + tok / 1024 + ' KiB. One request with 2,048 tokens needs ' + req / 1048576 + ' MiB. ' + fit + ' such requests fill 16 GiB. Request ' + (fit + 1) + ' waits.">' +
+      '<rect x="28" y="22" width="14" height="14" rx="3" class="fb"/><text x="54" y="35" font-size="16">one token</text><text x="412" y="35" text-anchor="end" font-size="17" font-weight="700">' + tok / 1024 + ' KiB</text><path d="M28 48H412" class="guide"/>' +
+      bars + '<text x="412" y="87" text-anchor="end" font-size="17" font-weight="700">' + req / 1048576 + ' MiB</text><text x="28" y="66" font-size="15">one request: 2,048 tokens</text>' +
+      '<g class="soft"><rect x="28" y="112" width="384" height="106" rx="9" class="card"/></g>' + sq +
+      '<circle cx="37" cy="240" r="7" class="fx dot"/><text x="54" y="246" font-size="16">request ' + (fit + 1) + ' waits</text><text x="412" y="246" text-anchor="end" font-size="16" font-weight="700">16 GiB: ' + fit + ' requests</text></svg>');
+    /* time in the system for the simplest queue: 1 / (1 - rho) */
+    var X = function (r) { return 48 + r * 372; }, Y = function (w) { return 196 - (w - 1) * 9.2; }, d = VZ.range(96).map(function (i) { var r = i / 100; return (i ? 'L' : 'M') + VZ.fmt(X(r), 1) + ' ' + VZ.fmt(Y(1 / (1 - r)), 1); }).join('');
+    var pts = [0.5, 0.75, 0.9].map(function (r, i) { var w = 1 / (1 - r); return '<path d="M' + X(r) + ' ' + VZ.fmt(Y(w), 1) + 'V196" class="guide"/><circle cx="' + X(r) + '" cy="' + VZ.fmt(Y(w), 1) + '" r="7" class="fx dot"/><text x="' + (X(r) - 12) + '" y="' + VZ.fmt(Y(w) - 9, 1) + '" text-anchor="end" font-size="16" font-weight="700">' + VZ.fmt(w, 0) + ' times</text><text x="' + X(r) + '" y="216" text-anchor="middle" font-size="15">' + VZ.fmt(r * 100, 0) + ' %</text>'; }).join('');
+    document.getElementById('sc-rho').insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 440 244" role="img" aria-label="When half of the capacity is used, a request stays twice its service time. At 75 percent it is four times, and at 90 percent ten times."><text x="28" y="28" font-size="15" class="dim">time in the system</text><path d="M48 40V196H424" class="axis"/><path d="' + d + '" class="sx" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>' + pts + '<text x="48" y="216" text-anchor="middle" font-size="15">0 %</text><text x="424" y="237" text-anchor="end" font-size="15" class="dim">share of the capacity that is used</text></svg>');
+  })();
+
+  /* ================================================================ boxes, checks and the quiz */
+  TBT.prereqs('#prereq', ['w34-1', 'w34-2', 'i41-4', 'i41-5', 'w05-1']);
+
+  TBT.turn('#t1', {
+    q: '<p>A bus trip takes <strong>12 minutes</strong>. Each person who gets on adds <strong>1 minute</strong>. With one person, the bus needs 13 minutes for one trip.</p><p>Now 8 people get on. How long is the trip? And how many minutes of the bus does each person cost?</p>',
+    answer: '<ul><li>The trip takes \\(12 + 8 \\times 1 = 20\\) minutes.</li><li>For each person that is \\(20 / 8 = 2.5\\) minutes of the bus.</li></ul><p>Before, it was 13. So the bus moves many more people in an hour, but each of them sits in it longer.</p>'
+  });
+  TBT.turn('#t2', {
+    q: '<p>At a help desk, <strong>4 people</strong> arrive in each minute. The desk can serve <strong>3</strong>. It starts with nobody in line.</p><p>How many people wait after 10 minutes?</p>',
+    answer: '<p>Each minute, one more person stays in the line. After 10 minutes that is \\((4 - 3) \\times 10 = 10\\) people.</p><p>The line never gets shorter by itself. The desk must become faster, or fewer people must come.</p>'
+  });
+  TBT.turn('#t3', {
+    q: '<p>A bucket holds <strong>5 coins</strong> and is full. <strong>2 new coins</strong> fall in each second.</p><p>Eight people come at the same instant. Each takes one coin and is let in. How many must leave without a coin?</p>',
+    answer: '<p>5 people get a coin, and \\(8 - 5 = 3\\) must leave.</p><p>One second later there are 2 coins again. So 2 of them could pass then.</p>'
+  });
+  TBT.turn('#t4', {
+    q: '<p>100 people call a phone line at the same moment, and it is busy. All of them hang up. Each waits <strong>exactly 2 minutes</strong> and calls again.</p><p>What happens after 2 minutes?</p>',
+    answer: '<p>All 100 call at the same moment again, and the line is busy again.</p><p>Longer waits do not help, as long as everybody waits equally long. They only move the crowd to a later moment.</p><p><a class="btn" href="#v-storm" data-run="expo">Watch it in the simulator</a></p>'
+  });
+
+  TBT.check('#c1', { q: 'Each running request needs 512 MiB for its cache, and 16 GiB are free. How many requests fit?', options: ['16', '32', '64', '128'], answer: 1,
+    why: '16 GiB are 16,384 MiB, and \\(16{,}384 / 512 = 32\\). In the lesson a request needed 256 MiB, and 64 fitted. Twice the memory means half as many.' });
+  TBT.check('#c2', { q: 'A step takes 15 milliseconds and 0.5 more for each request. Each customer should get a token at least every 30 milliseconds. What is the largest batch?', options: ['60', '45', '15', '30'], answer: 3,
+    why: 'After the fixed part, \\(30 - 15 = 15\\) milliseconds are left. Each request needs 0.5 of them, so \\(15 / 0.5 = 30\\) requests fit. The answer 60 forgets the fixed part.' });
+  TBT.check('#c3', { q: 'An answer has 100 tokens. The phone is slow, and the buffer has room for 8. The customer leaves after 20 tokens, and the stop works. How many tokens were made?', options: ['About 29', 'Exactly 20', 'All 100', 'About 80'], answer: 0,
+    why: '20 were sent, 8 stood in the buffer, and the engine had one more in its hand. So 9 tokens were made for nobody. Without the limit it could be many more.' });
+  TBT.check('#c4', { q: 'A simple queue uses 80 % of its capacity. How long does a request stay, compared with its own service time?', options: ['1.25 times as long', 'Twice as long', '5 times as long', '8 times as long'], answer: 2,
+    why: '\\(1 / (1 - 0.8) = 1 / 0.2 = 5\\). At 50 % it was twice as long. The last part of the capacity costs the most waiting.' });
+  TBT.check('#c5', { q: 'A bucket holds 6 coins and gets 2 new ones each second. It is full. 10 requests come at once, and 5 more come 2 seconds later. How many pass in all?', options: ['15', '10', '6', '11'], answer: 1,
+    why: 'First 6 pass and 4 are refused. In 2 seconds, 4 new coins fall in, so 4 of the next 5 pass. That is \\(6 + 4 = 10\\).' });
+  TBT.check('#c6', { q: 'Three layers of a system each try a failed call two times. One question comes in at the top, and everything below is down. How many calls arrive at the bottom?', options: ['2', '4', '6', '8'], answer: 3,
+    why: '\\(2 \\times 2 \\times 2 = 8\\). The tries of the layers multiply, they do not add up. So let only one layer try again.' });
+  TBT.check('#c7', { q: 'A prompt has 3,000 tokens. The first line holds the current time, and the rest never changes. How much of the prompt can a prefix cache use again?', options: ['Almost nothing', 'About half', 'All but the first line', 'All 3,000 tokens'], answer: 0,
+    why: 'The cache compares from the start, token for token. The time is different, so the match ends in the first line. Move the time to the end, and almost all of the prompt can be used again.' });
+  TBT.check('#c8', { q: 'A page needs two calls. Each is slow 5 % of the time, and they do not depend on each other. How often is at least one of them slow?', options: ['5 %', '2.5 %', 'About 10 %', '0.25 %'], answer: 2,
+    why: 'Both are quick with \\(0.95 \\times 0.95 = 0.9025\\). So at least one is slow with \\(1 - 0.9025 = 0.0975\\), about 10 %. The answer 0.25 % is the chance that both are slow.' });
+
   TBT.quiz('#quiz', [
-    { q: 'A decode step takes \\(a + bB\\) with \\(a = 20\\) ms and \\(b = 0.5\\) ms. Each user must receive a token at least every 40 ms. What is the largest batch size, ignoring memory?',
+    { q: 'A decode step takes \\(a + bB\\), with \\(a = 20\\) ms and \\(b = 0.5\\) ms. Each customer must get a token at least every 40 ms. What is the largest batch, if memory is no problem?',
       options: ['20', '40', '60', '80'],
-      answer: 1, why: 'Solve \\(20 + 0.5B \\le 40\\), which gives \\(B \\le 40\\). Choosing 80 forgets the fixed 20 ms. See “Throughput against latency”.' },
-    { q: 'After an outage, clients retry with exponential backoff but no jitter. What does the recovering server see?',
-      options: ['A smooth flow at about its capacity', 'No retries at all', 'Clusters of requests at the same moments, with idle gaps between them', 'A steady overload that never ends'],
-      answer: 2, why: 'All clients failed together and compute the same waits, so they return together. Backoff spaces the waves apart, and only randomness spreads the clients within a wave. See “The gateway”.' },
-    { q: 'A token bucket holds 10 permits and refills at 2 per second. It is full. A client sends 15 requests at the same instant, then 3 more exactly one second later. How many are allowed in total?',
+      answer: 1, why: 'Solve \\(20 + 0.5B \\le 40\\). That gives \\(B \\le 40\\). The answer 80 forgets the fixed 20 ms. See “How many should share it?”.' },
+    { q: 'A server was down. The customers ask again after 1, 2, 4 and 8 seconds, and there is no random part. What does the server see when it is back?',
+      options: ['A smooth flow that it can serve', 'No retries at all', 'Groups of requests at the same moments, with quiet gaps between them', 'Too many requests at every moment, without an end'],
+      answer: 2, why: 'All customers failed together and wait equally long, so they also come back together. Longer waits move the groups apart. Only a random wait spreads out the customers in a group. See “When the server falls over”.' },
+    { q: 'A token bucket holds 10 coins and gets 2 new ones each second. It is full. A customer sends 15 requests at the same instant, and 3 more exactly one second later. How many pass in all?',
       options: ['12', '13', '15', '18'],
-      answer: 0, why: 'The first 10 pass and 5 are refused. One second later the bucket holds 2 permits, so 2 of the 3 pass: 12 in all. See “Many tenants, and the token bucket”.' },
-    { q: 'Which signal should drive the autoscaler of an LLM server?',
-      options: ['Processor utilization', 'The number of requests waiting or in progress per replica', 'The average length of prompts', 'The time of day only'],
-      answer: 1, why: 'A GPU looks busy with a small batch and with a full one, so its utilization saturates early and says little. Waiting and running requests grow directly with unmet demand. See “Queues, capacity and autoscaling”.' },
-    { q: 'A load tester has 10 workers. Each sends a request, waits for the full answer, then sends the next. The server becomes 5 times slower during the test. What goes wrong with the measurement?',
-      options: ['Nothing: this is how users behave', 'The tester sends 5 times more requests', 'It measures only throughput', 'The tester also slows down, so the queue that real users would have formed never appears'],
-      answer: 3, why: 'With 10 workers there are never more than 10 requests in progress. Real arrivals keep coming whether or not the server is slow. Sending at a fixed rate reveals the queue. See “Objectives, percentiles and load tests”.' }
+      answer: 0, why: 'The first 10 pass, and 5 are refused. One second later there are 2 coins, so 2 of the 3 pass. That is 12 in all. See “Fair shares”.' },
+    { q: 'Which signal should tell the autoscaler of a language model to add a copy?',
+      options: ['How busy the processor is', 'How many requests wait or run for each copy', 'The average length of the prompts', 'Only the time of day'],
+      answer: 1, why: 'A GPU looks busy with a small batch and with a full one, so its load says little. The number of waiting and running requests grows directly with the demand. See “More people than places”.' },
+    { q: 'A load tester has 10 workers. Each sends a request, waits for the whole answer and then sends the next. During the test the server becomes 5 times slower. What goes wrong with the measurement?',
+      options: ['Nothing, because real customers do the same', 'The tester sends 5 times more requests', 'It measures only the throughput', 'The tester gets slower too, so the queue of real customers never appears'],
+      answer: 3, why: 'With 10 workers there are never more than 10 requests at once. Real customers keep coming, also when the server is slow. A fixed rate shows the queue. See “Promise and test”.' }
   ]);
 })();
 </script>

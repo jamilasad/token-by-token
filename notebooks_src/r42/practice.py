@@ -291,7 +291,7 @@ print("rows:", POINTS, "\n", grid.round(2))
 assert grid.shape == (5, 9)
 assert abs(grid[4, 8] - 1) < 0.01, "patching the last state at the last position should restore the clean answer completely"
 assert abs(grid[0, 0]) < 0.01, "the first letter is the same in both inputs, so patching it should do nothing"
-assert grid[0, 2] > 0.3 and grid[1, 2] < 0.1 and grid[1, 3] > 0.3, "the letter information should move from position 2 to position 3 in block 1"
+assert grid[0, 2] > 0.3 and grid[1, 2] < 0.1 and grid[1, 3] > 0.3, "the letter information should move from index 2 to index 3 in block 1"
 print("✓ Exercise 6")
 
 # %% [markdown]
@@ -303,6 +303,8 @@ print("✓ Exercise 6")
 # - **Plan B**: after block 1, it sits at the **last** position.
 #
 # Write `which_plan(grid)`. Look at the row for `attn 1` of a letter-swap grid. Return `"A"` if the digit positions 3 and 7 together recover more than the last position, `"B"` if the last position recovers more, and `"unclear"` if neither exceeds 0.3.
+#
+# Here 3 and 7 are indexes in the code, counted from 0. The last position is index 8.
 #
 # The check trains two more models and applies your function.
 

@@ -23,17 +23,41 @@
 </head>
 <body data-page="lesson" data-id="w15">
 <main id="main">
-<article class="lesson">
+<article class="lesson v2">
 
 <header class="lesson-head">
   <h1>A neural language model</h1>
-  <p class="lede">Counting works until the context gets longer than one or two tokens, and then almost everything you look up has never been seen. This week you replace the count table by a small network that can generalize, and you learn to train and judge it properly.</p>
+  <p class="lede">Counting works for one or two letters of context. With more, almost everything you look up was never seen. This week a small network takes the place of the table, and you learn to judge it fairly.</p>
 </header>
 
+<section id="before">
+  <h2>Before you start</h2>
+  <p>This lesson uses five ideas from earlier weeks. <mark>Click one for a one-minute recap.</mark> It opens beside the lesson, so you keep your place.</p>
+  <ol id="prereq"></ol>
+</section>
+
 <section id="where">
-  <h2>Where we are</h2>
-  <p>In week 12 you predicted the next character by counting pairs, and scored the result with the average negative log-likelihood. In week 14 you gave every token a vector. You also know how to build and train a network in PyTorch (week 10) and how to keep it healthy (week 11). This week puts all of it together. The task and the loss stay exactly as they were. Only the thing that produces the probabilities changes.</p>
-  <p>Our running example is a list of invented town names, such as <em>wrenton</em>, <em>hazelden</em> and <em>brightmere</em>. The model reads letters and learns to make up new names. By the end of the week you will be able to:</p>
+  <h2>The plan for this week</h2>
+  <p>In <a data-recap="w12-2" href="w12-language-models.html#counting">week 12</a> you predicted the next letter by counting pairs. In <a data-recap="w14-2" href="w14-embeddings.html#lookup">week 14</a> you gave every token a vector. You can also build and train a network.</p>
+  <p>This week puts these parts together. The task and the loss stay as they were. <mark>Only the thing that makes the probabilities changes.</mark></p>
+  <p>Our example is a list of 260 invented town names, such as “wrenton”, “hazelden” and “brightmere”. The model reads letters and learns to make up new names.</p>
+  <p>This week is one story with four stops:</p>
+  <ol class="storymap scene">
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><g><rect x="8" y="6" width="104" height="12" rx="3" class="card"/><rect x="8" y="20" width="104" height="12" rx="3" class="card"/><rect x="8" y="34" width="104" height="12" rx="3" class="card"/><rect x="8" y="48" width="104" height="12" rx="3" class="card"/></g><rect x="30" y="8" width="10" height="8" rx="2" class="fx"/><rect x="82" y="22" width="10" height="8" rx="2" class="fx"/><rect x="56" y="50" width="10" height="8" rx="2" class="fx"/></svg><strong>The table runs out</strong><span>Too many rows, and rows share nothing.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M74 32h12M81 27l5 5-5 5" class="axis"/><rect x="6" y="22" width="20" height="20" rx="5" class="fx"/><rect x="28" y="22" width="20" height="20" rx="5" class="fx"/><rect x="50" y="22" width="20" height="20" rx="5" class="fx"/><rect x="92" y="22" width="20" height="20" rx="5" class="fo"/></svg><strong>A network in its place</strong><span>Look up, join, bend, score.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M12 6v50h100" class="axis"/><path d="M14 10C30 40 60 48 108 50" class="sx" stroke-width="3" fill="none"/><path d="M14 8C30 32 48 34 60 32S90 24 108 18" class="st" stroke-width="3" fill="none"/></svg><strong>Train it honestly</strong><span>Splits, the learning rate, the size.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><rect x="4" y="24" width="14" height="18" rx="4" class="card"/><rect x="20" y="24" width="14" height="18" rx="4" class="card"/><rect x="36" y="24" width="14" height="18" rx="4" class="card"/><rect x="52" y="24" width="14" height="18" rx="4" class="card"/><rect x="68" y="24" width="14" height="18" rx="4" class="fx"/><rect x="84" y="24" width="14" height="18" rx="4" class="fx"/><rect x="100" y="24" width="14" height="18" rx="4" class="fx"/></svg><strong>The edge of the window</strong><span>Writing names, and what the model cannot see.</span></li>
+  </ol>
+  <h3>Colors in this lesson</h3>
+  <ul class="points">
+    <li class="x">The <span class="k k-x">letters the model reads</span>. Also the loss on the names it trains on.</li>
+    <li class="w">A <span class="k k-w">number that training changes</span>: the embedding table and the two weight matrices.</li>
+    <li class="b">A <span class="k k-b">bias</span>.</li>
+    <li class="o">A <span class="k k-o">probability</span> the model gives, or a letter it writes.</li>
+    <li class="t">The <span class="k k-t">target</span>: the letter that really comes next. Also the loss on names kept apart.</li>
+    <li class="e">The loss as a <span class="k k-e">penalty</span>, or a mistake.</li>
+  </ul>
+  <p>By the end of the week you will be able to:</p>
   <ul class="objectives">
     <li>Explain why a count table breaks down as the context grows.</li>
     <li>Turn a list of words into training examples with a sliding window.</li>
@@ -44,9 +68,12 @@
   </ul>
 </section>
 
-<section id="counting">
+<section id="counting" class="step" data-min="8">
   <h2>Why counting runs out</h2>
-  <p>A bigram model sees one letter of context. That is very little: after “e” it cannot know whether it is in “fern” or in “dale”. The obvious improvement is to look at more letters. But a count table needs one row for every possible context. With 27 symbols (26 letters, and a dot that marks the start and end of a name) the number of rows grows like this:</p>
+  <p class="why"><b>Why start here</b> The table of <a data-recap="w12-2" href="w12-language-models.html#counting">week 12</a> worked for one letter of context. More context is the obvious wish.</p>
+  <p>A bigram model sees one letter. That is very little. After “e” it cannot know whether it is in “fern” or in “dale”.</p>
+  <p>So let us look at more letters. We have 27 symbols: 26 letters, and a dot for the start and the end of a name. How large does the table get?</p>
+  <div id="t1"></div>
   <table>
     <thead><tr><th>Letters of context</th><th>Possible contexts (rows)</th><th>Numbers in the table</th></tr></thead>
     <tbody>
@@ -56,57 +83,123 @@
       <tr><td>5</td><td>14,348,907</td><td>387,420,489</td></tr>
     </tbody>
   </table>
-  <p>A few hundred names contain a few thousand letters. Spread those over 19,683 rows and nearly all rows stay empty. For an empty row, the table has no opinion at all. It is worse than that: the rows know nothing about each other. If the table has seen “<code>fer</code>” followed by n many times, that tells it nothing about “<code>ver</code>”. Smoothing (week 12) prevents zeros, and it does not add knowledge.</p>
-  <p>The way out is to stop storing one answer per context, and to compute the answer from parts that many contexts share. This is the idea of a 2003 paper by Bengio and colleagues, and the model you build this week follows its plan.</p>
+  <p>Each row holds 27 counts, one for each possible next symbol. So the last column is 27 times the middle one.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 178" role="img" aria-label="A piece of the count table for three letters of context, drawn as 480 small rows. Only 13 of them are filled.">
+      <path d="M20 10h8v8h-8zM30 10h8v8h-8zM40 10h8v8h-8zM50 10h8v8h-8zM60 10h8v8h-8zM70 10h8v8h-8zM80 10h8v8h-8zM90 10h8v8h-8zM100 10h8v8h-8zM110 10h8v8h-8zM130 10h8v8h-8zM140 10h8v8h-8zM150 10h8v8h-8zM160 10h8v8h-8zM170 10h8v8h-8zM180 10h8v8h-8zM190 10h8v8h-8zM200 10h8v8h-8zM210 10h8v8h-8zM220 10h8v8h-8zM230 10h8v8h-8zM240 10h8v8h-8zM250 10h8v8h-8zM260 10h8v8h-8zM270 10h8v8h-8zM280 10h8v8h-8zM290 10h8v8h-8zM300 10h8v8h-8zM310 10h8v8h-8zM320 10h8v8h-8zM330 10h8v8h-8zM340 10h8v8h-8zM350 10h8v8h-8zM370 10h8v8h-8zM380 10h8v8h-8zM390 10h8v8h-8zM400 10h8v8h-8zM410 10h8v8h-8zM20 21.5h8v8h-8zM30 21.5h8v8h-8zM40 21.5h8v8h-8zM50 21.5h8v8h-8zM60 21.5h8v8h-8zM70 21.5h8v8h-8zM90 21.5h8v8h-8zM100 21.5h8v8h-8zM110 21.5h8v8h-8zM120 21.5h8v8h-8zM130 21.5h8v8h-8zM150 21.5h8v8h-8zM160 21.5h8v8h-8zM170 21.5h8v8h-8zM180 21.5h8v8h-8zM190 21.5h8v8h-8zM200 21.5h8v8h-8zM210 21.5h8v8h-8zM220 21.5h8v8h-8zM230 21.5h8v8h-8zM240 21.5h8v8h-8zM250 21.5h8v8h-8zM260 21.5h8v8h-8zM270 21.5h8v8h-8zM280 21.5h8v8h-8zM290 21.5h8v8h-8zM300 21.5h8v8h-8zM310 21.5h8v8h-8zM320 21.5h8v8h-8zM330 21.5h8v8h-8zM340 21.5h8v8h-8zM350 21.5h8v8h-8zM360 21.5h8v8h-8zM370 21.5h8v8h-8zM380 21.5h8v8h-8zM390 21.5h8v8h-8zM400 21.5h8v8h-8zM20 33h8v8h-8zM30 33h8v8h-8zM40 33h8v8h-8zM50 33h8v8h-8zM60 33h8v8h-8zM70 33h8v8h-8zM80 33h8v8h-8zM90 33h8v8h-8zM100 33h8v8h-8zM110 33h8v8h-8zM120 33h8v8h-8zM130 33h8v8h-8zM140 33h8v8h-8zM150 33h8v8h-8zM160 33h8v8h-8zM170 33h8v8h-8zM180 33h8v8h-8zM190 33h8v8h-8zM200 33h8v8h-8zM210 33h8v8h-8zM220 33h8v8h-8zM230 33h8v8h-8zM240 33h8v8h-8zM250 33h8v8h-8zM260 33h8v8h-8zM270 33h8v8h-8zM280 33h8v8h-8zM290 33h8v8h-8zM300 33h8v8h-8zM310 33h8v8h-8zM320 33h8v8h-8zM330 33h8v8h-8zM340 33h8v8h-8zM350 33h8v8h-8zM360 33h8v8h-8zM370 33h8v8h-8zM380 33h8v8h-8zM390 33h8v8h-8zM400 33h8v8h-8zM410 33h8v8h-8zM30 44.5h8v8h-8zM40 44.5h8v8h-8zM50 44.5h8v8h-8zM60 44.5h8v8h-8zM70 44.5h8v8h-8zM80 44.5h8v8h-8zM90 44.5h8v8h-8zM100 44.5h8v8h-8zM110 44.5h8v8h-8zM120 44.5h8v8h-8zM130 44.5h8v8h-8zM140 44.5h8v8h-8zM150 44.5h8v8h-8zM160 44.5h8v8h-8zM170 44.5h8v8h-8zM180 44.5h8v8h-8zM190 44.5h8v8h-8zM200 44.5h8v8h-8zM210 44.5h8v8h-8zM220 44.5h8v8h-8zM230 44.5h8v8h-8zM240 44.5h8v8h-8zM250 44.5h8v8h-8zM260 44.5h8v8h-8zM270 44.5h8v8h-8zM280 44.5h8v8h-8zM290 44.5h8v8h-8zM300 44.5h8v8h-8zM310 44.5h8v8h-8zM320 44.5h8v8h-8zM330 44.5h8v8h-8zM340 44.5h8v8h-8zM350 44.5h8v8h-8zM360 44.5h8v8h-8zM380 44.5h8v8h-8zM390 44.5h8v8h-8zM400 44.5h8v8h-8zM410 44.5h8v8h-8zM20 56h8v8h-8zM30 56h8v8h-8zM40 56h8v8h-8zM50 56h8v8h-8zM60 56h8v8h-8zM70 56h8v8h-8zM80 56h8v8h-8zM90 56h8v8h-8zM100 56h8v8h-8zM110 56h8v8h-8zM120 56h8v8h-8zM130 56h8v8h-8zM140 56h8v8h-8zM150 56h8v8h-8zM160 56h8v8h-8zM170 56h8v8h-8zM180 56h8v8h-8zM190 56h8v8h-8zM200 56h8v8h-8zM210 56h8v8h-8zM220 56h8v8h-8zM230 56h8v8h-8zM240 56h8v8h-8zM250 56h8v8h-8zM260 56h8v8h-8zM270 56h8v8h-8zM280 56h8v8h-8zM290 56h8v8h-8zM300 56h8v8h-8zM310 56h8v8h-8zM320 56h8v8h-8zM330 56h8v8h-8zM340 56h8v8h-8zM350 56h8v8h-8zM360 56h8v8h-8zM370 56h8v8h-8zM380 56h8v8h-8zM390 56h8v8h-8zM400 56h8v8h-8zM410 56h8v8h-8zM20 67.5h8v8h-8zM30 67.5h8v8h-8zM50 67.5h8v8h-8zM60 67.5h8v8h-8zM80 67.5h8v8h-8zM90 67.5h8v8h-8zM100 67.5h8v8h-8zM110 67.5h8v8h-8zM120 67.5h8v8h-8zM130 67.5h8v8h-8zM140 67.5h8v8h-8zM150 67.5h8v8h-8zM160 67.5h8v8h-8zM170 67.5h8v8h-8zM180 67.5h8v8h-8zM190 67.5h8v8h-8zM200 67.5h8v8h-8zM210 67.5h8v8h-8zM220 67.5h8v8h-8zM230 67.5h8v8h-8zM240 67.5h8v8h-8zM250 67.5h8v8h-8zM260 67.5h8v8h-8zM270 67.5h8v8h-8zM280 67.5h8v8h-8zM290 67.5h8v8h-8zM300 67.5h8v8h-8zM310 67.5h8v8h-8zM320 67.5h8v8h-8zM330 67.5h8v8h-8zM340 67.5h8v8h-8zM350 67.5h8v8h-8zM360 67.5h8v8h-8zM370 67.5h8v8h-8zM380 67.5h8v8h-8zM390 67.5h8v8h-8zM400 67.5h8v8h-8zM410 67.5h8v8h-8zM20 79h8v8h-8zM30 79h8v8h-8zM40 79h8v8h-8zM50 79h8v8h-8zM60 79h8v8h-8zM80 79h8v8h-8zM90 79h8v8h-8zM100 79h8v8h-8zM110 79h8v8h-8zM120 79h8v8h-8zM130 79h8v8h-8zM140 79h8v8h-8zM150 79h8v8h-8zM160 79h8v8h-8zM170 79h8v8h-8zM180 79h8v8h-8zM190 79h8v8h-8zM200 79h8v8h-8zM210 79h8v8h-8zM220 79h8v8h-8zM230 79h8v8h-8zM240 79h8v8h-8zM250 79h8v8h-8zM260 79h8v8h-8zM270 79h8v8h-8zM280 79h8v8h-8zM290 79h8v8h-8zM300 79h8v8h-8zM310 79h8v8h-8zM320 79h8v8h-8zM330 79h8v8h-8zM340 79h8v8h-8zM350 79h8v8h-8zM360 79h8v8h-8zM370 79h8v8h-8zM380 79h8v8h-8zM390 79h8v8h-8zM400 79h8v8h-8zM410 79h8v8h-8zM20 90.5h8v8h-8zM40 90.5h8v8h-8zM50 90.5h8v8h-8zM60 90.5h8v8h-8zM70 90.5h8v8h-8zM80 90.5h8v8h-8zM90 90.5h8v8h-8zM100 90.5h8v8h-8zM110 90.5h8v8h-8zM120 90.5h8v8h-8zM130 90.5h8v8h-8zM140 90.5h8v8h-8zM150 90.5h8v8h-8zM160 90.5h8v8h-8zM170 90.5h8v8h-8zM180 90.5h8v8h-8zM190 90.5h8v8h-8zM200 90.5h8v8h-8zM210 90.5h8v8h-8zM220 90.5h8v8h-8zM230 90.5h8v8h-8zM240 90.5h8v8h-8zM250 90.5h8v8h-8zM260 90.5h8v8h-8zM270 90.5h8v8h-8zM280 90.5h8v8h-8zM290 90.5h8v8h-8zM300 90.5h8v8h-8zM310 90.5h8v8h-8zM320 90.5h8v8h-8zM330 90.5h8v8h-8zM340 90.5h8v8h-8zM350 90.5h8v8h-8zM360 90.5h8v8h-8zM370 90.5h8v8h-8zM380 90.5h8v8h-8zM390 90.5h8v8h-8zM400 90.5h8v8h-8zM410 90.5h8v8h-8zM20 102h8v8h-8zM30 102h8v8h-8zM40 102h8v8h-8zM50 102h8v8h-8zM60 102h8v8h-8zM70 102h8v8h-8zM80 102h8v8h-8zM90 102h8v8h-8zM100 102h8v8h-8zM110 102h8v8h-8zM120 102h8v8h-8zM130 102h8v8h-8zM140 102h8v8h-8zM150 102h8v8h-8zM160 102h8v8h-8zM170 102h8v8h-8zM180 102h8v8h-8zM190 102h8v8h-8zM200 102h8v8h-8zM210 102h8v8h-8zM220 102h8v8h-8zM230 102h8v8h-8zM240 102h8v8h-8zM250 102h8v8h-8zM260 102h8v8h-8zM270 102h8v8h-8zM280 102h8v8h-8zM290 102h8v8h-8zM300 102h8v8h-8zM310 102h8v8h-8zM320 102h8v8h-8zM330 102h8v8h-8zM340 102h8v8h-8zM350 102h8v8h-8zM360 102h8v8h-8zM370 102h8v8h-8zM380 102h8v8h-8zM390 102h8v8h-8zM400 102h8v8h-8zM410 102h8v8h-8zM20 113.5h8v8h-8zM30 113.5h8v8h-8zM40 113.5h8v8h-8zM50 113.5h8v8h-8zM60 113.5h8v8h-8zM70 113.5h8v8h-8zM80 113.5h8v8h-8zM90 113.5h8v8h-8zM100 113.5h8v8h-8zM120 113.5h8v8h-8zM130 113.5h8v8h-8zM140 113.5h8v8h-8zM150 113.5h8v8h-8zM160 113.5h8v8h-8zM170 113.5h8v8h-8zM180 113.5h8v8h-8zM190 113.5h8v8h-8zM200 113.5h8v8h-8zM210 113.5h8v8h-8zM220 113.5h8v8h-8zM230 113.5h8v8h-8zM240 113.5h8v8h-8zM250 113.5h8v8h-8zM260 113.5h8v8h-8zM270 113.5h8v8h-8zM280 113.5h8v8h-8zM290 113.5h8v8h-8zM300 113.5h8v8h-8zM310 113.5h8v8h-8zM320 113.5h8v8h-8zM330 113.5h8v8h-8zM340 113.5h8v8h-8zM350 113.5h8v8h-8zM360 113.5h8v8h-8zM370 113.5h8v8h-8zM380 113.5h8v8h-8zM390 113.5h8v8h-8zM400 113.5h8v8h-8zM410 113.5h8v8h-8zM20 125h8v8h-8zM30 125h8v8h-8zM40 125h8v8h-8zM50 125h8v8h-8zM60 125h8v8h-8zM70 125h8v8h-8zM80 125h8v8h-8zM90 125h8v8h-8zM100 125h8v8h-8zM110 125h8v8h-8zM120 125h8v8h-8zM130 125h8v8h-8zM140 125h8v8h-8zM150 125h8v8h-8zM160 125h8v8h-8zM170 125h8v8h-8zM180 125h8v8h-8zM190 125h8v8h-8zM200 125h8v8h-8zM210 125h8v8h-8zM220 125h8v8h-8zM230 125h8v8h-8zM240 125h8v8h-8zM250 125h8v8h-8zM260 125h8v8h-8zM270 125h8v8h-8zM280 125h8v8h-8zM290 125h8v8h-8zM300 125h8v8h-8zM310 125h8v8h-8zM320 125h8v8h-8zM330 125h8v8h-8zM340 125h8v8h-8zM350 125h8v8h-8zM360 125h8v8h-8zM370 125h8v8h-8zM380 125h8v8h-8zM390 125h8v8h-8zM400 125h8v8h-8zM410 125h8v8h-8zM20 136.5h8v8h-8zM30 136.5h8v8h-8zM40 136.5h8v8h-8zM50 136.5h8v8h-8zM60 136.5h8v8h-8zM70 136.5h8v8h-8zM80 136.5h8v8h-8zM90 136.5h8v8h-8zM100 136.5h8v8h-8zM110 136.5h8v8h-8zM120 136.5h8v8h-8zM130 136.5h8v8h-8zM140 136.5h8v8h-8zM150 136.5h8v8h-8zM160 136.5h8v8h-8zM170 136.5h8v8h-8zM180 136.5h8v8h-8zM190 136.5h8v8h-8zM200 136.5h8v8h-8zM210 136.5h8v8h-8zM220 136.5h8v8h-8zM230 136.5h8v8h-8zM240 136.5h8v8h-8zM250 136.5h8v8h-8zM260 136.5h8v8h-8zM270 136.5h8v8h-8zM280 136.5h8v8h-8zM290 136.5h8v8h-8zM300 136.5h8v8h-8zM320 136.5h8v8h-8zM330 136.5h8v8h-8zM340 136.5h8v8h-8zM350 136.5h8v8h-8zM360 136.5h8v8h-8zM370 136.5h8v8h-8zM380 136.5h8v8h-8zM390 136.5h8v8h-8zM400 136.5h8v8h-8zM410 136.5h8v8h-8z" class="card"/><path d="M120 10.0h8v8h-8zM360 10.0h8v8h-8zM80 21.5h8v8h-8zM140 21.5h8v8h-8zM410 21.5h8v8h-8zM20 44.5h8v8h-8zM370 44.5h8v8h-8zM40 67.5h8v8h-8zM70 67.5h8v8h-8zM70 79.0h8v8h-8zM30 90.5h8v8h-8zM110 113.5h8v8h-8zM310 136.5h8v8h-8z" class="fx"/>
+      <text x="220" y="168" font-size="16" text-anchor="middle" class="dim">blue: a row with at least one count</text>
+    </svg>
+    <figcaption><strong>Almost all rows are empty.</strong> Each small box is one row of the table for three letters. Our 200 training names fill 517 of the 19,683 rows. That is about 3 in 100.</figcaption>
+  </figure>
+  <p>The table has two faults:</p>
+  <ul class="points">
+    <li class="e"><strong>Empty rows.</strong> For a context it never saw, the table has no opinion at all.</li>
+    <li class="e"><strong>Rows know nothing of each other.</strong> Suppose “fer” was followed by n many times. That tells the table nothing about “ver”.</li>
+  </ul>
+  <p><a data-recap="w12-5" href="w12-language-models.html#smoothing">Smoothing</a> prevents zeros, but it adds no knowledge.</p>
+  <p>The way out is to stop storing one answer for each context. <mark>Compute the answer from parts that many contexts share.</mark></p>
+  <p>Bengio and colleagues did this in a paper of 2003. The model of this week follows their plan.</p>
+  <p class="keep"><b>Keep this</b> A count table needs a row for every context, and the number of contexts explodes with their length. Its rows share nothing with each other.</p>
+  <div id="c1"></div>
 </section>
 
-<section id="window">
+<section id="window" class="step" data-min="12">
   <h2>From names to training examples</h2>
-  <p>First we need examples. Choose a <span class="term">context size</span> \(n\), also called the context window: the number of previous tokens the model may see. Slide a window of that size over each name. The letters inside are the input, and the next letter is the <span class="term">target</span>, the answer the model should give. At the start of a name there are no previous letters, so we pad with dots. A final dot is a target too: the model has to learn where names end.</p>
+  <p class="why"><b>Why now</b> A network learns from examples. So first the names must become examples.</p>
+  <ul class="points">
+    <li class="x">The <span class="term">context window</span> is what the model may read: the last n letters. The number n is the <span class="term">context size</span>.</li>
+    <li class="t">The <span class="term">target</span> is the letter that comes next. It is the answer the model should give.</li>
+  </ul>
+  <p>Slide the window over a name, one letter at a time. Each place of the window gives one example.</p>
+  <p>At the start of a name there are no letters before, so dots fill the empty places. A last dot is a target too. The model must learn where names end.</p>
+  <div id="t2"></div>
 
   <figure class="viz" id="v-window">
     <div class="viz-stage"></div>
-    <figcaption><strong>A sliding window makes the dataset.</strong> The blue bracket marks the context and the green box marks the target. Every position gives one training example, listed below the word. Change the context size and the position, or type a word of your own, and watch what the model would be shown.</figcaption>
+    <figcaption><strong>A sliding window makes the examples.</strong> The blue frame is the context, and the teal box is the target. Every place of the window adds one line to the list. Once the simulator stops and asks you a question. In the last step, change the context size, move the window, or type a word of your own.</figcaption>
   </figure>
 
-  <p>Two things to notice. The number of examples depends on the word and not on the context size: a word of 7 letters gives 8 examples, whether \(n\) is 1 or 6. And with a small window, two different positions can show the same context with different targets. Type “banana” with \(n = 2\): the context <code>an</code> appears twice and both times leads to a. With \(n = 1\), the context a leads to n, n and then the end. No model can be right every time there. The best it can do is to give each answer its fair probability.</p>
+  <p>Two things to notice:</p>
+  <ul class="points">
+    <li class="t"><strong>The word sets the number of examples.</strong> A word of 7 letters gives 8 examples, whether n is 1 or 6.</li>
+    <li class="x"><strong>A small window can show the same context with different targets.</strong> In “banana” with n = 2, “an” leads to a both times. But “na” leads once to n and once to the end.</li>
+  </ul>
+  <p>No model can be right every time there. The best it can do is to give each answer its fair probability.</p>
+  <h3>The same as code</h3>
+  <p><mark>Read the table first.</mark> It follows the name “wrenton” with n = 3. The dictionary <code>stoi</code> turns a symbol into its number: the dot is 0, a is 1, z is 26.</p>
+  <table>
+    <thead><tr><th>Code</th><th>What it does with “wrenton”</th></tr></thead>
+    <tbody>
+      <tr><td><code>context = <wbr>[0] * n</code></td><td>Starts with three dots: [0, 0, 0].</td></tr>
+      <tr><td><code>for ch in <wbr>name + ".":</code></td><td>Goes through w, r, e, n, t, o, n and the last dot: 8 turns.</td></tr>
+      <tr><td><code>X.append(<wbr>context)</code></td><td>Stores the <span class="k k-x">context</span>. In the first turn it is “...”.</td></tr>
+      <tr><td><code>Y.append(<wbr>stoi[ch])</code></td><td>Stores the <span class="k k-t">target</span>. In the first turn it is w, which is 23.</td></tr>
+      <tr><td><code>context = <wbr>context[1:] + <wbr>[stoi[ch]]</code></td><td>Drops the oldest letter and adds the newest: “...” becomes “..w”.</td></tr>
+      <tr><td><code>return <wbr>torch.tensor(X), <wbr>torch.tensor(Y)</code></td><td>For N examples the shapes are (N,&nbsp;n) and (N). Here (8,&nbsp;3) and (8).</td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">def build_dataset(names, n):
     X, Y = [], []
     for name in names:
-        context = [0] * n                      # 0 is the dot: padding at the start
+        # 0 is the dot: it fills the start
+        context = [0] * n
         for ch in name + ".":
             X.append(context)
             Y.append(stoi[ch])
-            context = context[1:] + [stoi[ch]]  # drop the oldest, append the newest
-    return torch.tensor(X), torch.tensor(Y)     # shapes (N, n) and (N,)</code></pre>
+            # drop the oldest, add the newest
+            context = context[1:] + [stoi[ch]]
+    # shapes (N, n) and (N,)
+    return torch.tensor(X), torch.tensor(Y)</code></pre>
+  <p class="keep"><b>Keep this</b> A sliding window turns each name into examples. The letters inside the window are the input, and the next letter is the target.</p>
+  <div id="c2"></div>
 </section>
 
-<section id="model">
+<section id="model" class="step" data-min="24">
   <h2>The model, one layer at a time</h2>
-  <p>The network has four parts, and you have built each of them before:</p>
-  <ol>
-    <li><strong>Look up.</strong> Replace each of the \(n\) token numbers by its embedding of size \(d\) (week 14). All positions share one table.</li>
-    <li><strong>Concatenate.</strong> Lay the \(n\) vectors end to end, which gives one long vector of size \(n \cdot d\). The first \(d\) numbers belong to the oldest letter, the last \(d\) to the newest, so the order of the letters is preserved.</li>
-    <li><strong>Hidden layer.</strong> Multiply by a weight matrix, add a bias and apply tanh. This is where letters are combined.</li>
-    <li><strong>Output layer.</strong> A second matrix gives one score per symbol in the vocabulary. The scores are called <span class="term">logits</span>, and softmax (week 5) turns them into probabilities.</li>
+  <p class="why"><b>Why now</b> The examples are ready. You built every part of this network in an earlier week. Now the parts go in one row.</p>
+  <p>Write d for how many numbers each letter gets. The network has four parts:</p>
+  <ol class="walk">
+    <li><strong>Look up.</strong> Take the row of each of the n letters from the <a data-recap="w14-2" href="w14-embeddings.html#lookup">embedding table</a>. All positions share one table.</li>
+    <li><strong>Concatenate.</strong> Lay the n rows end to end. That gives one long vector of n · d numbers, with the oldest letter first. The order of the letters is kept.</li>
+    <li><strong>Hidden layer.</strong> Multiply by a weight matrix, add a bias and apply <a data-recap="w09-2" href="w09-mlp.html#nonlinear">tanh</a>. Here the letters are combined.</li>
+    <li><strong>Output layer.</strong> A second matrix gives one score for each symbol. The scores are called <span class="term">logits</span>. <a data-recap="w05-3" href="w05-probability.html#softmax">Softmax</a> turns them into probabilities.</li>
   </ol>
-  <div class="math-block">\[ x = [\,E_{c_1};\, E_{c_2};\, \dots;\, E_{c_n}], \qquad h = \tanh(W x + b), \qquad p = \operatorname{softmax}(U h + a) \]</div>
-  <p>The figure runs a deliberately tiny version, with \(n = 3\), two numbers per letter and six hidden units. It was trained in your browser on 200 town names when this page opened, so its probabilities are real, if modest.</p>
+  <p>The simulator runs a very small version: n = 3, two numbers for each letter, and six hidden units. Your browser trained it on 200 town names when this page opened. So its probabilities are real, but modest.</p>
+  <p>Before you play the second run, decide this:</p>
+  <div id="t4"></div>
 
   <figure class="viz" id="v-flow">
     <div class="viz-stage"></div>
-    <figcaption><strong>From three letters to the next one.</strong> Press Next to follow the numbers through the network. Blue cells are positive, rose cells negative. Type a different context (the last three letters are used), or press “Sample a letter” to draw the next letter from the final probabilities, add it to the text and slide the window along. A dot ends the name.</figcaption>
+    <figcaption><strong>From three letters to the next one.</strong> Press Next to follow the numbers through the network. A stronger tint means a number further from 0. All numbers are rounded for the board, so a sum can be 0.01 off. Once the simulator stops and asks you a question. In the last step, type a context or let the model write. The second run holds one mistake.</figcaption>
   </figure>
 
-  <p>Go to the last step and press “Sample a letter” several times. You are watching a language model write. Each new letter becomes part of the next context, and the oldest letter falls out of the window. Most of the names will look odd. This model has only 285 parameters, and the one you train in the notebook does far better. Try the contexts <code>for</code> and <code>dal</code>, which are common in our names, and then <code>qqq</code>, which never occurs. The model answers all three. A count table would have nothing to say about the last one.</p>
+  <p>Now the same as a formula. Write <span class="k k-w">E</span> for the table and <span class="k k-x">c</span> for a letter of the context.</p>
+  <p>The hidden layer has the weights <span class="k k-w">W</span> and the bias <span class="k k-b">b</span>. The output layer has <span class="k k-w">U</span> and <span class="k k-b">a</span>.</p>
+  <div class="math-block">\[ {x = [\,\kw{E}_{\kx{c_1}};\, \kw{E}_{\kx{c_2}};\, \dots;\, \kw{E}_{\kx{c_n}}]} \qquad\allowbreak {h = \tanh(\kw{W} x + \kb{b})} \qquad\allowbreak {\ko{p} = \operatorname{softmax}(\kw{U} h + \kb{a})} \]</div>
+  <p>At the last step, press “Sample a letter” several times. Then you watch a language model write. Each new letter joins the context, and the oldest letter falls out of the window.</p>
+  <p>Most of the names look odd. This model has only 285 numbers to train. The one you train in the notebook does far better.</p>
+  <p>Try the contexts “for” and “dal”, which occur in our names, and then “qqq”, which never occurs. The model answers all three. A count table has nothing to say about the last one.</p>
   <h3>Why this beats counting</h3>
-  <p>Every name that contains an “r” changes the embedding of “r” and the shared weights. So what is learned in one context is reused in all the others. If the vowels end up with similar embeddings, because they behave similarly, then a rule learned for “<code>den</code>” partly applies to “<code>don</code>” without having been seen. People say that the model <span class="term">shares statistical strength</span> between contexts. It is also far smaller than a table. With \(n = 3\), \(d = 6\) and 64 hidden units the count is:</p>
-  <ul>
-    <li>embeddings: \(27 \times 6 = 162\)</li>
-    <li>hidden layer: \(18 \times 64 + 64 = 1{,}216\)</li>
-    <li>output layer: \(64 \times 27 + 27 = 1{,}755\)</li>
+  <p>Every name with an “r” changes the row of “r” and the shared weights. So what is learned in one context is used again in all others.</p>
+  <p>Suppose the vowels end up with similar rows, because they behave alike. Then a rule learned for “den” partly holds for “don”, which was never seen. People say that the model <span class="term">shares statistical strength</span> between contexts.</p>
+  <p>The network is also far smaller than a table. Take n = 3, d = 6 and 64 hidden units:</p>
+  <ul class="points">
+    <li class="w"><strong>Embedding table:</strong> 27 × 6 = 162 numbers.</li>
+    <li class="w"><strong>Hidden layer:</strong> 18 × 64 weights and 64 biases, 1,216 numbers.</li>
+    <li class="w"><strong>Output layer:</strong> 64 × 27 weights and 27 biases, 1,755 numbers.</li>
   </ul>
-  <p>That is 3,133 numbers in total, against 531,441 for the table.</p>
+  <p><mark>That is 3,133 numbers in total, against 531,441 for the table.</mark></p>
+  <h3>The model as code</h3>
+  <p>Read the table first. It gives the shapes for n = 3, d = 6 and 64 hidden units, with 32 examples at once.</p>
+  <table>
+    <thead><tr><th>Code, and what it does</th><th>Shape</th></tr></thead>
+    <tbody>
+      <tr><td><code>e = <wbr>self.emb(ids)</code><br>Looks up one row for each letter.</td><td>(32,&nbsp;3) becomes (32,&nbsp;3,&nbsp;6)</td></tr>
+      <tr><td><code>x = <wbr>e.flatten(1)</code><br>Joins the three rows end to end.</td><td>(32,&nbsp;18)</td></tr>
+      <tr><td><code>h = torch.tanh(<wbr>self.hidden(x))</code><br>The hidden layer: weights, bias, tanh.</td><td>(32,&nbsp;64)</td></tr>
+      <tr><td><code>return <wbr>self.out(h)</code><br>One score for each symbol. Softmax comes later, inside the loss.</td><td>(32,&nbsp;27)</td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">class NeuralLM(nn.Module):
     def __init__(self, vocab, n, d, hidden):
         super().__init__()
@@ -114,75 +207,170 @@
         self.hidden = nn.Linear(n * d, hidden)
         self.out = nn.Linear(hidden, vocab)
 
-    def forward(self, ids):              # ids: (batch, n)
-        e = self.emb(ids)                # (batch, n, d)
-        x = e.flatten(1)                 # (batch, n * d)
-        h = torch.tanh(self.hidden(x))   # (batch, hidden)
-        return self.out(h)               # logits: (batch, vocab)</code></pre>
+    def forward(self, ids):
+        # ids: (batch, n)
+        e = self.emb(ids)
+        # e: (batch, n, d)
+        x = e.flatten(1)
+        # x: (batch, n * d)
+        h = torch.tanh(self.hidden(x))
+        # h: (batch, hidden); result: (batch, vocab)
+        return self.out(h)</code></pre>
+  <p class="keep"><b>Keep this</b> The neural model looks up one vector for each letter of the context and joins them end to end. A hidden layer then leads to one score for each symbol.</p>
+  <div id="c3"></div>
 </section>
 
-<section id="training">
+<section id="training" class="step" data-min="12">
   <h2>Batches and splits</h2>
-  <p>The loss is the one from week 12, the average of \(-\log p(\text{target})\). Before training, check its value. A model that knows nothing gives each of the 27 symbols the same probability, so the loss should be close to \(\log 27 \approx 3.30\). If your first loss is much higher, the initial weights make the model confidently wrong, and week 11 tells you what to do.</p>
-  <p>Computing the gradient on all examples for every step is wasteful. Instead, draw a small random set of examples, a <span class="term">mini-batch</span>, and step along its gradient. The direction is noisy, but you can take many steps in the time one exact step would need, and for this kind of training that is a very good trade.</p>
-  <p>Then there is the question of honesty. A large enough network can memorize its training names, and its training loss will look wonderful. What we want to know is how it does on names it has not seen. So we divide the names into three parts:</p>
-  <ul>
-    <li>the <span class="term">training set</span>, about 80%: gradients are computed on this, and on nothing else;</li>
-    <li>the <span class="term">validation set</span>, about 10%: used to choose settings, such as the hidden size and the learning rate;</li>
-    <li>the <span class="term">test set</span>, about 10%: used once, at the very end, for the number you report.</li>
+  <p class="why"><b>Why now</b> A network can learn the training names by heart. So we must measure it on other names.</p>
+  <h3>Check the first loss</h3>
+  <p>The loss is the <a data-recap="w12-4" href="w12-language-models.html#nll">average negative log-likelihood</a>: the average of \(\ke{-\ln p(\text{target})}\). Look at its value before any training.</p>
+  <p>A model that knows nothing gives each of the 27 symbols the same probability. Then the loss is \(\ln 27 = 3.30\). Our small network started at 3.30 too.</p>
+  <p>Is your first loss much higher? Then the first weights make the model sure and wrong. <a data-recap="w11-1" href="w11-training-deep-nets.html#signal">Week 11</a> says what to do.</p>
+  <h3>Mini-batches</h3>
+  <p>It is wasteful to use all examples for every step. Draw a small random set instead, a <span class="term">mini-batch</span>, and step along its gradient. The simulators here use 32 examples.</p>
+  <p>The direction is noisy. But you can take many such steps in the time of one exact step. For this kind of training that is a very good trade.</p>
+  <h3>Three sets of names</h3>
+  <p>A large network can memorize its training names, and then its training loss looks wonderful. We want to know how it does on names it has not seen. So we cut the list into three parts:</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 236" role="img" aria-label="The list of names as one column, cut into three parts. The training set, about 80 percent, for gradients. The validation set, about 10 percent, for choosing settings. The test set, about 10 percent, used once at the end.">
+      <g class="soft"><rect x="20" y="8" width="110" height="124" rx="10" class="bx"/><rect x="20" y="140" width="110" height="40" rx="8" class="bt"/><rect x="20" y="188" width="110" height="40" rx="8" class="card"/></g>
+      <g font-size="16" text-anchor="middle"><text x="75" y="36">hazelden</text><text x="75" y="62">alderstow</text><text x="75" y="88">wrenton</text><text x="75" y="112">…</text><text x="75" y="165">silverby</text><text x="75" y="213">kingsham</text></g>
+      <path d="M136 70h20M136 160h20M136 208h20" class="axis"/>
+      <g font-size="17" font-weight="700"><text x="166" y="65">training, about 80%</text><text x="166" y="156">validation, about 10%</text><text x="166" y="204">test, about 10%</text></g>
+      <g font-size="16" class="dim"><text x="166" y="86">gradients, and nothing else</text><text x="166" y="175">to choose settings</text><text x="166" y="224">once, at the end</text></g>
+    </svg>
+    <figcaption><strong>One list, three jobs.</strong> Every name stands in one part only.</figcaption>
+  </figure>
+  <ul class="points">
+    <li class="x"><strong>The <span class="term">training set</span>.</strong> Gradients are computed on these names, and on no others.</li>
+    <li class="t"><strong>The <span class="term">validation set</span>.</strong> Use it to choose settings, such as the number of hidden units and the learning rate.</li>
+    <li><strong>The <span class="term">test set</span>.</strong> Use it once, at the very end, for the number you report.</li>
   </ul>
-  <p>Why keep validation and test apart? Because choosing the best of twenty settings on the validation set is itself a mild form of fitting to it. The winner is partly lucky. The test set has not been used for any choice, so its number is not flattered. One more rule: split by <em>name</em>, not by example. Otherwise neighboring windows of one name land on both sides, and the model is tested on something it has nearly seen.</p>
+  <p>On this page, 200 names are for training and 60 are for validation. We report no final number, so there is no test set here.</p>
+  <div id="t3"></div>
+  <p>One more rule: <mark>split by name, not by example.</mark> Otherwise neighboring windows of one name land in two parts. Then the model is tested on something it has nearly seen.</p>
+  <p class="keep"><b>Keep this</b> Gradients are computed on the training set only. Settings are chosen on the validation set. The test set is used once, at the end.</p>
+  <div id="c4"></div>
 </section>
 
-<section id="lr">
+<section id="lr" class="step" data-min="14">
   <h2>Finding a learning rate</h2>
-  <p>The learning rate matters more than any other setting, and you cannot guess it. You can measure it. Train many short runs from the same starting point, each with a different learning rate, and plot the loss each one reaches. Space the learning rates evenly on a <span class="term">logarithmic scale</span> (0.001, 0.01, 0.1, …), because what matters is the ratio between two values and not their difference.</p>
+  <p class="why"><b>Why now</b> The loss can be trusted now, so we can compare settings. One setting matters more than all others: the learning rate. You cannot guess it.</p>
+  <p>But you can measure it. Train many short runs from the same start, each with another learning rate. Then compare the losses they reach.</p>
+  <p>Space the rates evenly on a <span class="term">logarithmic scale</span>: 0.001, 0.01, 0.1, 1. What matters is the ratio between two rates, not their difference.</p>
 
   <figure class="viz" id="v-lr">
     <div class="viz-stage"></div>
-    <figcaption><strong>A learning-rate search, run live.</strong> Each dot is one complete short training run of the same small network from the same start, on the 200 town names. On the left is the training loss reached at each learning rate. On the right is how the loss moved during the run you select with the slider. The green band marks the rates whose result is close to the best without being larger than it.</figcaption>
+    <figcaption><strong>A learning-rate search.</strong> Your browser trains fourteen small networks from the same start, on the 200 training names. Each has 24 hidden units. The first chart has one dot for each run: its rate, and the loss it reached. The second chart shows the loss of each mini-batch during one run. Once the simulator stops and asks you a question. In the last step, choose the length of the runs and look at any run.</figcaption>
   </figure>
 
-  <p>Read the plot from left to right. On the far left the steps are so small that nothing happens: the loss is still near 3.3. In the middle the loss falls quickly. Then it turns, and on the far right the steps are so large that each one overshoots, and the loss is worse than that of a model that knows nothing. Select a run on the right and look at its jagged curve.</p>
-  <p>Choose a value from the band, a little to the <em>left</em> of the lowest point. The lowest point is close to the cliff, and a long run is less forgiving than a short one. Now switch to longer runs. The whole left side moves down, because slow rates catch up when they have more time. That is the reason why a schedule (week 11) works: use a large rate to get close quickly, then a smaller one to settle.</p>
+  <p>Read the first chart from left to right:</p>
+  <ul class="points">
+    <li class="x"><strong>Far left.</strong> The steps are so small that nothing happens. The loss stays near 3.3.</li>
+    <li class="x"><strong>The middle.</strong> The loss falls quickly.</li>
+    <li class="x"><strong>The turn.</strong> Near 1.19 the loss is lowest. Then it climbs.</li>
+    <li class="e"><strong>Far right.</strong> Each step overshoots. The loss is worse than that of a model that knows nothing.</li>
+  </ul>
+  <p>Choose a value a little to the left of the lowest point. The lowest point is close to the steep side, and a long run forgives less than a short one.</p>
+  <p>With longer runs the whole left side moves down. Slow rates catch up when they have more time. That is why a <a data-recap="w11-5" href="w11-training-deep-nets.html#schedule">schedule</a> works: a large rate first, to get close quickly, then a smaller one to settle.</p>
+  <p class="keep"><b>Keep this</b> Find the learning rate by many short runs on a logarithmic scale. Choose a value a little under the one with the lowest loss.</p>
+  <div id="c5"></div>
 </section>
 
-<section id="capacity">
+<section id="capacity" class="step" data-min="14">
   <h2>How big should the network be?</h2>
-  <p>The number of hidden units sets the model’s <span class="term">capacity</span>: how complicated a pattern it can store. Too few and it cannot fit even the training names, which is called <span class="term">underfitting</span>. Too many for the amount of data, and it starts to memorize names, which is <span class="term">overfitting</span>. The two loss curves show you which one you have.</p>
+  <p class="why"><b>Why now</b> The learning rate is set. The second setting is the number of hidden units.</p>
+  <p>The number of hidden units sets the model’s <span class="term">capacity</span>: how complicated a pattern it can store. It can be wrong in two ways:</p>
+  <ul class="points">
+    <li><strong><span class="term">Underfitting</span>.</strong> Too few units. The network cannot fit even the training names.</li>
+    <li class="e"><strong><span class="term">Overfitting</span>.</strong> Too many units for the amount of data. The network starts to <a data-recap="w09-5" href="w09-mlp.html#overfit">learn the names by heart</a>.</li>
+  </ul>
+  <p>The two loss curves show which one you have.</p>
 
   <figure class="viz" id="v-cap">
     <div class="viz-stage"></div>
-    <figcaption><strong>Four sizes, two loss curves each.</strong> Networks with 2, 8, 32 and 64 hidden units train one after another in your browser. The curves on the left belong to the size you choose: blue is the loss on the training names, amber the loss on 60 validation names. The ring marks the lowest validation loss. The panel on the right compares the sizes. Switch from 60 to 200 training names to see what more data does.</figcaption>
+    <figcaption><strong>Four sizes, two loss curves.</strong> Your browser trains eight networks: four sizes, each with 60 and with 200 training names. The first chart shows one of them. Blue is the loss on the training names, teal the loss on 60 validation names. The ring marks the lowest validation loss. The second chart puts the four sizes side by side after the last step. Once the simulator stops and asks you a question.</figcaption>
   </figure>
 
-  <p>Start with 60 names. With 2 hidden units, both curves stop high and close together: underfitting. With 32 or 64, the training loss keeps falling while the validation loss turns and climbs. From that point on, the network is learning those 60 names by heart. You could stop at the ring, which is known as <span class="term">early stopping</span>. Now switch to 200 names. The same large networks improve on both curves, and the gap shrinks. More data is the most reliable cure for overfitting, and it is what lets a larger model pay off. In week 25 this observation becomes a quantitative law.</p>
+  <p>All eight results as numbers. Each cell gives the loss after 1,200 steps, and the lowest validation loss on the way in brackets:</p>
+  <table>
+    <thead><tr><th>Hidden units</th><th>60 names: training, validation (lowest)</th><th>200 names: training, validation (lowest)</th></tr></thead>
+    <tbody>
+      <tr><td>2</td><td>2.20, 2.56 (2.52)</td><td>2.37, 2.42 (2.39)</td></tr>
+      <tr><td>8</td><td>1.43, 2.24 (2.21)</td><td>1.72, 1.99 (1.97)</td></tr>
+      <tr><td>32</td><td>0.67, 2.50 (2.15)</td><td>1.15, 1.57 (1.56)</td></tr>
+      <tr><td>64</td><td>0.63, 2.49 (2.15)</td><td>0.97, 1.43 (1.43)</td></tr>
+    </tbody>
+  </table>
+  <ul class="points">
+    <li><strong>2 units:</strong> both losses stop high. This is underfitting.</li>
+    <li class="e"><strong>32 and 64 units, 60 names:</strong> the training loss keeps falling, and the validation loss turns and climbs. From there on the network learns those 60 names by heart.</li>
+    <li class="t"><strong><span class="term">Early stopping</span>:</strong> stop at the ring, and keep the weights of that moment.</li>
+    <li class="x"><strong>More data:</strong> with 200 names the same large networks reach a lower validation loss, and the gap shrinks.</li>
+  </ul>
+  <p><mark>More data is the most reliable cure for overfitting.</mark> It is also what makes a larger model worth its size. <a href="w25-compute-scaling.html#power">Week 25</a> turns this into a law with numbers.</p>
+  <p class="keep"><b>Keep this</b> Too few hidden units cannot fit even the training names. Too many for the data learn those names by heart: the training loss falls while the validation loss rises.</p>
+  <div id="c6"></div>
 </section>
 
-<section id="limits">
+<section id="limits" class="step" data-min="10">
   <h2>Sampling, and the edge of the window</h2>
-  <p>To generate a name, start with a context of dots, compute the probabilities, draw one letter from them, slide the window, and repeat until a dot is drawn. Always drawing the most likely letter would produce the same name every time. Sampling in proportion to the probabilities gives variety, and it is what the loss trained the model for.</p>
+  <p class="why"><b>Why now</b> The model is trained and measured. Now it writes, and its design shows one hard limit.</p>
+  <p>To make a name, start with a context of dots. Compute the probabilities, draw one letter from them, and slide the window. Repeat until a dot is drawn.</p>
+  <p>The most likely letter every time would give the same name every time. <a data-recap="w12-3" href="w12-language-models.html#sampling">Sampling</a> in proportion to the probabilities gives variety. The loss trained the model for exactly this use.</p>
+  <p>Read the table first. The list <code>itos</code> turns a number back into its symbol.</p>
+  <table>
+    <thead><tr><th>Code</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>context, name = <wbr>[0] * n, ""</code></td><td>Starts with <span class="k k-x">dots</span> and an empty name.</td></tr>
+      <tr><td><code>logits = model(<wbr>torch.tensor(<wbr>[context]))</code></td><td>Gives the 27 scores for this context.</td></tr>
+      <tr><td><code>p = torch.softmax(<wbr>logits, dim=-1)</code></td><td>Turns the scores into <span class="k k-o">probabilities</span>.</td></tr>
+      <tr><td><code>i = <wbr>torch.multinomial(<wbr>p, 1).item()</code></td><td>Draws one symbol. Likely symbols are drawn more often.</td></tr>
+      <tr><td><code>if i == 0: <wbr>break</code></td><td>The dot ends the name.</td></tr>
+      <tr><td><code>name += <wbr>itos[i]</code></td><td>Adds the <span class="k k-o">new letter</span> to the name.</td></tr>
+      <tr><td><code>context = <wbr>context[1:] + [i]</code></td><td>Slides the window: the oldest letter leaves, the new one joins.</td></tr>
+    </tbody>
+  </table>
 <pre><code class="language-python">context, name = [0] * n, ""
 while True:
     logits = model(torch.tensor([context]))
     p = torch.softmax(logits, dim=-1)
-    i = torch.multinomial(p, 1).item()     # draw one symbol
-    if i == 0: break                       # the dot ends the name
+    # draw one symbol
+    i = torch.multinomial(p, 1).item()
+    # the dot ends the name
+    if i == 0: break
     name += itos[i]
     context = context[1:] + [i]</code></pre>
-  <p>The weakness of this design is in its first line: \(n\) is fixed. What lies outside the window does not exist for the model. With \(n = 3\), at the end of “<code>brightmer</code>” it sees only “<code>mer</code>”. In text, the word that settles the next one may be a hundred tokens back.</p>
-  <p>Can we make \(n\) very large? The hidden layer has \(n \cdot d\) inputs, so its weight matrix grows with every token of context. Each position also has its own weights: what the model learns about “r” in the newest position must be learned again for “r” one position earlier. What we want is a network that applies the <em>same</em> weights at every position, and can therefore read text of any length. That is next week.</p>
+  <h3>What the model cannot see</h3>
+  <figure class="scene">
+    <svg viewBox="0 0 440 150" role="img" aria-label="The word brightmer in nine boxes. Only the last three, m, e and r, are blue. They are inside the window. The first six are outside.">
+      <g class="soft"><rect x="20" y="36" width="40" height="46" rx="8" class="card"/><rect x="65" y="36" width="40" height="46" rx="8" class="card"/><rect x="110" y="36" width="40" height="46" rx="8" class="card"/><rect x="155" y="36" width="40" height="46" rx="8" class="card"/><rect x="200" y="36" width="40" height="46" rx="8" class="card"/><rect x="245" y="36" width="40" height="46" rx="8" class="card"/><rect x="290" y="36" width="40" height="46" rx="8" class="bx"/><rect x="335" y="36" width="40" height="46" rx="8" class="bx"/><rect x="380" y="36" width="40" height="46" rx="8" class="bx"/></g>
+      <g font-size="22" text-anchor="middle"><g class="dim"><text x="40" y="67">b</text><text x="85" y="67">r</text><text x="130" y="67">i</text><text x="175" y="67">g</text><text x="220" y="67">h</text><text x="265" y="67">t</text></g><g font-weight="700"><text x="310" y="67">m</text><text x="355" y="67">e</text><text x="400" y="67">r</text></g></g>
+      <rect x="287" y="31" width="137" height="56" rx="10" class="sx" stroke-width="3" fill="none"/>
+      <text x="152" y="116" font-size="17" text-anchor="middle" class="dim">does not exist for the model</text><text x="355" y="116" font-size="17" text-anchor="middle" font-weight="700">the window</text>
+    </svg>
+    <figcaption><strong>With n = 3,</strong> the model reads “mer” and nothing else. “brightmer” and “ambermer” look the same to it.</figcaption>
+  </figure>
+  <ul class="points">
+    <li class="x"><strong>The context size n is fixed.</strong> What stands before the window does not exist for the model. In a long text, the word that settles the next one may be a hundred tokens back.</li>
+    <li class="w"><strong>A larger n makes the first weight matrix grow.</strong> The hidden layer has n · d inputs. Every token of context adds more weights.</li>
+    <li class="w"><strong>Each position has its own weights.</strong> What the model learns about “r” in the newest place, it must learn again for “r” one place earlier.</li>
+  </ul>
+  <p>We want a network that uses <em>the same</em> weights at every position. Such a network can read text of any length. <a href="w16-rnn-seq2seq.html#rnn">Next week</a> builds one.</p>
+  <p class="keep"><b>Keep this</b> The model sees only the last n tokens. Whatever stands before the window does not exist for it.</p>
+  <div id="c7"></div>
 </section>
 
 <section id="confusions">
   <h2>Common confusions</h2>
   <ul>
-    <li><strong>“The embeddings are trained first, then the network.”</strong> They are trained together, by the same backward pass. The embedding table is the first layer of the network.</li>
-    <li><strong>“Concatenating and adding the embeddings are the same.”</strong> Adding them would lose the order: “ab” and “ba” would give the same vector. Concatenation gives each position its own place in the input.</li>
-    <li><strong>“Each name is one training example.”</strong> Each <em>position</em> is. A name with 7 letters gives 8 examples.</li>
-    <li><strong>“The best learning rate is the one with the lowest point in the search.”</strong> For a short run, perhaps. For a longer run, step back a little from the cliff.</li>
-    <li><strong>“Validation loss above training loss means that something is wrong.”</strong> A gap is normal. What should worry you is a validation loss that <em>rises</em> while the training loss falls.</li>
-    <li><strong>“Loss should go to zero.”</strong> It cannot. After “<code>...</code>” many first letters are possible, and even a perfect model is uncertain.</li>
+    <li><strong>“The embeddings are trained first, then the network.”</strong> They are trained together, by the same backward pass. The embedding table is the first layer of the network. In our small model it holds 54 of the 285 numbers.</li>
+    <li><strong>“Joining and adding the embeddings are the same.”</strong> Adding loses the order. “for” and “rof” both gave (−0.16, 0.93). Joining gives each position its own place in the input.</li>
+    <li><strong>“Each name is one training example.”</strong> Each <em>position</em> is. “wrenton” has 7 letters and gives 8 examples. Our 200 names give 1,870.</li>
+    <li><strong>“The best learning rate is the lowest point of the search.”</strong> For a short run, perhaps. In our search the lowest point was 1.19 after 100 steps, but 2.42 after 50. For a long run, step back a little.</li>
+    <li><strong>“Validation loss over training loss means that something is wrong.”</strong> A gap is normal: 1.43 against 0.97 in our best run. Worry when the validation loss <em>rises</em> while the training loss falls.</li>
+    <li><strong>“The loss should go to zero.”</strong> It cannot. After “...” many first letters are possible, and even a perfect model is uncertain.</li>
   </ul>
 </section>
 
@@ -191,21 +379,34 @@ while True:
   <div class="lenses">
     <div class="callout research">
       <span class="callout-title">Research lens</span>
-      <p>The research skill of this week is the fair comparison. A new idea that wins with its own tuned learning rate against a baseline that was never tuned has shown nothing. Give both the same search budget, repeat over several seeds, and choose on validation data. A surprising number of published improvements have shrunk when later work did exactly that.</p>
+      <p>The research skill of this week is the fair comparison. Suppose a new idea has a tuned learning rate, and the old method was never tuned. If the new idea wins, that shows nothing.</p>
+      <p>Give both the same search budget. Repeat over several seeds, and choose on validation data. A surprising number of published improvements shrank when later work did exactly that.</p>
     </div>
     <div class="callout industry">
       <span class="callout-title">Industry lens</span>
-      <p>Split your data the way it will be used. If the model will serve new customers, put whole customers in the test set. If it will predict next month, test on the latest month. Duplicates across splits are the most common reason why a model looks excellent in the report and disappoints in production. Look for them before you train anything.</p>
+      <p>Split your data the way it will be used. If the model will serve new customers, put whole customers in the test set. If it will predict next month, test on the latest month.</p>
+      <p>Look for duplicates across the splits before you train anything. They are the most common reason why a model looks excellent in the report and disappoints in production.</p>
     </div>
   </div>
 </section>
 
 <section id="recap" class="recap">
-  <h2>Recap</h2>
+  <h2>Recap: the page to keep</h2>
+  <p>The whole model on one page, for a batch of 32 with n = 3, d = 6 and 64 hidden units:</p>
+  <table>
+    <thead><tr><th>Step</th><th>Shape</th></tr></thead>
+    <tbody>
+      <tr><td>The <span class="k k-x">token numbers</span> of the context</td><td>(32,&nbsp;3)</td></tr>
+      <tr><td>Look up one <span class="k k-w">row</span> for each letter</td><td>(32,&nbsp;3,&nbsp;6)</td></tr>
+      <tr><td>Join the rows end to end</td><td>(32,&nbsp;18)</td></tr>
+      <tr><td>Hidden layer: <span class="k k-w">weights</span>, <span class="k k-b">bias</span>, tanh</td><td>(32,&nbsp;64)</td></tr>
+      <tr><td>One score for each symbol; softmax makes them <span class="k k-o">probabilities</span></td><td>(32,&nbsp;27)</td></tr>
+    </tbody>
+  </table>
   <ul>
     <li>A count table needs a row for every context, and the number of contexts explodes with their length.</li>
-    <li>A sliding window turns text into (context, target) examples.</li>
-    <li>The neural model looks up embeddings, concatenates them, and passes them through a hidden layer to logits and softmax.</li>
+    <li>A sliding window turns text into pairs of a context and a target.</li>
+    <li>The neural model looks up embeddings, joins them, and passes them through a hidden layer to logits and softmax.</li>
     <li>It beats counting because all contexts share the same embeddings and weights.</li>
     <li>Search the learning rate on a logarithmic scale, and choose settings on validation data only.</li>
     <li>The window is fixed: whatever lies before it is invisible to the model.</li>
@@ -223,10 +424,70 @@ while True:
 <script src="../assets/js/curriculum.js"></script>
 <script src="../assets/js/viz.js"></script>
 <script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
+<script src="../assets/js/recaps/w05.js"></script>
+<script src="../assets/js/recaps/w09.js"></script>
+<script src="../assets/js/recaps/w10.js"></script>
+<script src="../assets/js/recaps/w11.js"></script>
+<script src="../assets/js/recaps/w12.js"></script>
+<script src="../assets/js/recaps/w14.js"></script>
+<script src="../assets/js/recaps/w16.js"></script>
+<script src="../assets/js/recaps/w25.js"></script>
 <script>
 (function () {
   'use strict';
   var C = VZ.colors;
+  var SELF = /[?&]selftest/.test(location.search);
+
+  /* ---- Colours of this lesson: the six roles ----
+     letters the model reads, and the loss on the training names: blue.  numbers that training changes: amber.
+     bias: violet.  probability, letter written: green.  target, and the loss on the validation names: teal.
+     mistake: rose. A negative number has a real minus sign, never a colour. */
+  var IN = C.blue, WT = C.amber, BI = C.violet, OUT = C.green, YES = C.teal, BAD = C.rose;
+
+  /* numbers with a real minus sign */
+  function nd(v, d) { var t = VZ.fmt(Math.abs(v), d); return (v < 0 && +t !== 0 ? '−' : '') + t; }
+  function n1(v) { return nd(v, 1); } function n2(v) { return nd(v, 2); }
+  function q2(v) { return v == null || !isFinite(v) ? '…' : n2(v); }   /* a number that may still be on its way */
+  function br(t) { return t.charAt(0) === '−' ? '(' + t + ')' : t; }   /* a factor: a negative one stands in brackets */
+  function big(n) { return Math.round(n).toLocaleString('en-US'); }
+  function eX(t) { return '<em class="m-x">' + t + '</em>'; } function eW(t) { return '<em class="m-w">' + t + '</em>'; }
+  function eO(t) { return '<em class="m-o">' + t + '</em>'; } function eT(t) { return '<em class="m-t">' + t + '</em>'; }
+  function eE(t) { return '<em class="m-e">' + t + '</em>'; } function eB(t) { return '<em class="m-b">' + t + '</em>'; }
+
+  /* A clock for a movement that a button starts (not a step): seconds since `at`.
+     With reduced motion it is over at once. In the page test every paint gets another moment, the end included. */
+  var PHASE = [99, 0.15, 0.5, 0.8, 99, 1.2], phaseN = 0;
+  function clock(s, at) { if (s.reduced || !at) return 99; if (SELF) return PHASE[phaseN++ % PHASE.length]; return (performance.now() - at) / 1000; }
+
+  /* A line of arithmetic made of coloured pieces: [[text, colour, weight], ...]. It breaks before a piece
+     that does not fit. Returns the y of its last line. */
+  function flow(ctx, parts, x, y, maxW, size, alpha) {
+    var cx = x, cy = y, sz = size || 12.5, lh = Math.round(sz * 1.5);
+    function put(str, o) {
+      var w = VZ.measure(ctx, str, o);
+      if (cx > x + 1 && cx + w > x + maxW) { cx = x; cy += lh; str = str.replace(/^\s+/, ''); w = VZ.measure(ctx, str, o); }
+      if (w > maxW && /\S\s+\S/.test(str)) { (str.match(/\s*\S+/g) || []).forEach(function (word) { put(word, o); }); return; }
+      VZ.text(ctx, str, cx, cy, o); cx += w;
+    }
+    parts.forEach(function (p) { if (p[0] !== '' && p[0] != null) put(p[0], { size: sz, mono: true, color: p[1] || C.ink, weight: p[2] || 500, alpha: alpha }); });
+    return cy;
+  }
+  /* one symbol on a tile in a role colour (col null: a plain tile) */
+  function tile(ctx, ch, x, y, w, h, col, a) {
+    var fill = col ? VZ.mix(C.panel, col, 0.55) : C.panel; if (a <= 0) return;
+    VZ.rrect(ctx, x + 1.5, y, w - 3, h, Math.min(7, w / 4), { fill: fill, alpha: a });
+    VZ.text(ctx, ch, x + w / 2, y + h / 2 + 0.5, { size: Math.min(18, w * 0.58, h * 0.6), mono: true, weight: 700, align: 'center', color: col ? VZ.on(fill) : C.dim, alpha: a });
+  }
+  /* a row of numbers in one colour; the tint follows the size, the number is always written. show(i) -> 0..1 */
+  function cells(ctx, V, x, y, cw, ch, col, max, show) {
+    V.forEach(function (v, i) {
+      var a = show ? show(i) : 1, on = a > 0 && v != null, fill = on ? VZ.mix(C.panel, col, 0.1 + 0.42 * Math.min(1, Math.abs(v) / max)) : C.panel;
+      VZ.rrect(ctx, x + i * cw + 1.5, y, cw - 3, ch, 5, { fill: fill, alpha: on ? VZ.lerp(0.4, 1, a) : 0.55 });
+      VZ.text(ctx, on ? n2(v) : '', x + (i + 0.5) * cw, y + ch / 2 + 0.5, { size: Math.min(13, cw * 0.26), mono: true, align: 'center', weight: 600, color: VZ.on(fill), alpha: a });
+    });
+  }
+  function head(ctx, str, x, y, a, col) { VZ.text(ctx, str, x, y, { size: 12, weight: 700, color: col || C.dim, alpha: a == null ? 1 : a }); }
 
   /* ---------------------------------------------------------------- data and model shared by the figures */
   var NAMES = ('hazelden alderstow wrenton whitdale dunwell brightmere linford hazelwell ambershaw selden saltward otterwell ambermere goldton raventhorpe brookton greenshaw sandburn ' +
@@ -258,7 +519,7 @@ while True:
       for (i = 0; i < V; i++) { p[i] = Math.exp(z[i] - m); t += p[i]; } for (i = 0; i < V; i++) p[i] /= t;
     }
     return {
-      n: n, e: e, h: h, E: E, x: x, hid: hid, z: z, p: p, forward: forward, params: E.length + A.length + h + B.length + V,
+      n: n, e: e, h: h, E: E, A: A, a0: a0, B: B, b0: b0, x: x, hid: hid, z: z, p: p, forward: forward, params: E.length + A.length + h + B.length + V,
       step: function (D, size, lr, rnd) {
         var L = 0, i, j, q, k = lr / size;
         gE.fill(0); gA.fill(0); ga.fill(0); gB.fill(0); gb.fill(0);
@@ -284,199 +545,583 @@ while True:
   function sym(i) { return i === 0 ? '.' : String.fromCharCode(96 + i); }
   function ids(t) { return t.split('').map(function (c) { return c === '.' ? 0 : c.charCodeAt(0) - 96; }); }
 
-  /* ---------------------------------------------------------------- figure 1: sliding window */
+  /* ---- Long trainings run in small pieces, so that the page never stops. A job is { tick, done }: tick does a
+     little work and returns true when the job is over. The trainings of a figure start when the figure comes near
+     the window, or at the first press of a button. The steps only play what was stored. ---- */
+  var queue = [], pumping = false;
+  function pump() {
+    var t0 = performance.now();
+    while (queue.length && (SELF || performance.now() - t0 < 14)) if (queue[0].tick()) queue.shift().done();
+    pumping = queue.length > 0; if (pumping) setTimeout(pump, 0);
+  }
+  function whenNear(id, start) {   /* returns a function that starts the work at once */
+    var begun = false, go = function () { if (begun) return; begun = true; start(); if (!pumping) { pumping = true; if (SELF) pump(); else setTimeout(pump, 0); } };
+    if (SELF) { go(); return go; }
+    if (window.IntersectionObserver) { var io = new IntersectionObserver(function (e) { if (e[0].isIntersecting) { io.disconnect(); go(); } }, { rootMargin: '900px' }); io.observe(document.querySelector(id)); }
+    setTimeout(go, 6000);
+    return go;
+  }
+  /* The page test draws every step but reads no numbers, so there the trainings use tiny batches and few examples. */
+  var BATCH = SELF ? 2 : 32;
+  function sample(D, n) { return SELF ? { X: D.X.slice(0, 20 * n), y: D.y.slice(0, 20) } : D; }
+
+  /* ================================================================ 1. a sliding window makes the examples */
   (function () {
     function clean(t) { return t.toLowerCase().replace(/[^a-z]/g, ''); }
+    function examples(text, n) {
+      var full = VZ.range(n).map(function () { return '.'; }).concat(text.split(''), ['.']), N = text.length + 1, L = [], by = {}, order = [];
+      for (var i = 0; i < N; i++) { var c = full.slice(i, i + n).join(''), y = full[i + n]; L.push([c, y]); if (!by[c]) { by[c] = []; order.push(c); } by[c].push(y); }
+      var twice = order.filter(function (c) { return by[c].length > 1; }).map(function (c) { return { c: c, y: by[c], two: by[c].some(function (v) { return v !== by[c][0]; }) }; });
+      return { full: full, N: N, L: L, twice: twice, clash: twice.some(function (g) { return g.two; }) };
+    }
+    /* which window is on the board now (a fraction while it slides), and how many lines the list has */
+    function place(st, t, N) {
+      var k = st.step, i;
+      if (k === 0) return { k: 0, rows: 0, a: 0 };
+      if (k === 1) return { k: 0, rows: t >= 2.1 ? 1 : 0, a: VZ.prog(t, 0.5, 0.1), target: VZ.prog(t, 0.5, 0.7), fly: VZ.lin(t, 0.8, 1.3) };
+      if (k === 2) {
+        if (t < 2.4) return { k: VZ.prog(t, 0.8, 0.3), rows: t >= 1.9 ? 2 : 1, a: 1, target: 1, fly: VZ.lin(t, 0.7, 1.2) };
+        i = Math.min(N - 2, (t - 2.4) / 0.4); return { k: 1 + Math.floor(i) + VZ.prog(i - Math.floor(i), 0.6, 0), rows: Math.min(N, 2 + Math.floor(i + 0.4)), a: 1, target: 1 };
+      }
+      if (k === 6) return { k: Math.min(st.pos, N) - 1, rows: N, a: 1, target: 1 };
+      if (k === 3 && st.pick == null) return { k: N - 1, rows: N, a: 1, target: 1 };
+      i = VZ.lin(t, k === 3 ? 2.2 : 1.6, 0.3) * (N - 1); return { k: Math.floor(i), rows: Math.floor(i) + 1, a: 1, target: 1 };
+    }
+    var WR = { text: 'wrenton', n: 3, pos: 1 };
     VZ.stage('#v-window', {
-      height: function (w) { return w < 620 ? 520 : 420; },
-      state: { text: 'wrenton', n: 3, pos: 4 },
+      title: 'A sliding window makes the examples', settle: 0.3, height: function (w) { return w < 330 ? 424 : w < 620 ? 372 : 392; },
+      state: { text: 'wrenton', n: 3, pos: 1 },
       controls: [
-        { type: 'text', key: 'text', label: 'Word', maxLength: 10 },
-        { type: 'slider', key: 'n', label: 'Context size n', min: 1, max: 6, step: 1, value: 3 },
-        { type: 'slider', key: 'pos', label: 'Position', min: 1, max: 11, step: 1, value: 4 }
+        { type: 'steps', steps: [
+          { set: WR, dur: 1.6, say: 'The name is <b>“wrenton”</b>, and the model may read ' + eX('three letters') + ' at a time. At the start there is nothing to read. So three dots stand in front. One more dot marks the end.' },
+          { set: WR, dur: 2.8, say: '<b>The first example.</b> The blue window is the ' + eX('context') + ': three dots. The teal box is the ' + eT('target') + ', the letter that comes next. The line “...” → w goes into the list.' },
+          { set: WR, dur: 5.2, say: '<b>Slide by one.</b> The oldest dot leaves and w joins: “..w” → r. Then the same again and again, until “ton” leads to the last dot. The list has 8 examples.' },
+          { set: WR, dur: 0.4, say: '“wrenton” has 7 letters and gave 8 examples with a context of 3. Now we make the context 6. <b>How many examples does the name give then?</b>',
+            ask: { options: ['5', '8', '11'], answer: 1, dur: 2.8, set: { n: 6 },
+              why: '<b>8 examples.</b> There is one for each of the 7 letters, and one for the end. The context size changes what the model sees. It does not change the number of examples.' } },
+          { set: { text: 'banana', n: 2, pos: 1 }, dur: 3, say: '“banana” with a context of 2. The context “na” comes twice: once before ' + eT('n') + ', once before ' + eT('the end') + '. No model can be right both times. It can only give each answer its fair chance.' },
+          { set: { text: 'banana', n: 1, pos: 1 }, dur: 3, say: 'With a context of 1 it is worse. After “a” comes ' + eT('n') + ', then ' + eT('n') + ', then ' + eT('the end') + '. A short window hides what would settle the question.' },
+          { set: { text: 'banana', n: 1, pos: 1 }, say: function (st) {
+            var w = clean(st.text), q = examples(w, st.n), low = 1; while (low < 6 && examples(w, low).clash) low++;
+            if (!w) return 'The box is empty. <b>Type a word,</b> or type “banana” again for the task.';
+            if (w !== 'banana') return 'Your own word: “' + w + '”. It gives ' + q.N + ' examples. ' + (q.clash ? 'With n = ' + st.n + ' a context has two different answers.' : 'With n = ' + st.n + ' no context has two different answers.') + ' <b>Type “banana” again for the task.</b>';
+            if (!q.clash && st.n === low) return '<b>Found it.</b> With a context of ' + eX(st.n) + ', “bana” leads to n and “nana” leads to the end. No context has two answers now. But a count table for it needs 531,441 rows.';
+            if (!q.clash) return 'With n = ' + st.n + ' no context has two answers. But a smaller window does it too. <b>Find the smallest one.</b>';
+            return '<b>Your turn.</b> With n = ' + st.n + ', one context still has two different answers. <b>Which is the smallest context size at which no context in “banana” has two answers?</b>';
+          } }
+        ] },
+        { type: 'text', key: 'text', label: 'Word', maxLength: 10, from: 6 },
+        { type: 'slider', key: 'n', label: 'Context size', min: 1, max: 6, step: 1, value: 3, from: 6, fmt: function (v) { return String(v); } },
+        { type: 'slider', key: 'pos', label: 'Position', min: 1, max: 11, step: 1, value: 1, from: 6, fmt: function (v) { return String(v); } }
       ],
-      onPointer: function (type, p, s, st) { if (type === 'down' && st._rows) st._rows.forEach(function (r, i) { if (VZ.inRect(p, r)) st.pos = i + 1; }); },
+      watch: function (st, s) {
+        var q = examples(clean(st.text), st.n), p = place(st, s ? s.stepT : 99, q.N), i = Math.round(p.k), on = st.step > 0;
+        return [['context size', String(st.n), 'x'], ['example', on ? q.L[i][0] + ' → ' + q.L[i][1] : '…'], ['examples', st.step === 3 && st.pick == null ? '?' : String(p.rows)]];
+      },
+      onPointer: function (type, p, s, st) { if (type === 'down' && st.step === 6 && st._rows) st._rows.forEach(function (r, i) { if (VZ.inRect(p, r)) st.pos = i + 1; }); },
       draw: function (ctx, s, st) {
-        var w = clean(st.text), n = st.n, full = VZ.range(n).map(function () { return '.'; }).concat(w.split(''), ['.']), N = w.length + 1, k = Math.min(st.pos, N) - 1;
-        var narrow = s.w < 620, cw = Math.min(42, (s.w - 28) / full.length), x0 = (s.w - cw * full.length) / 2, y = 40;
+        var nw = s.w < 620, tiny = s.w < 330, k = st.step, t = s.stepT, w = clean(st.text), n = st.n, q = examples(w, n), N = q.N, full = q.full, p = place(st, t, N);
+        var cw = Math.min(nw ? 40 : 46, (s.w - 28) / full.length), x0 = (s.w - cw * full.length) / 2, y = 32, th = 38;
         full.forEach(function (c, i) {
-          var inC = i >= k && i < k + n, isT = i === k + n, fill = isT ? C.green : inC ? VZ.mix(C.panel, C.blue, 0.6) : C.panel;
-          VZ.rrect(ctx, x0 + i * cw + 2, y, cw - 4, 38, 6, { fill: fill, alpha: inC || isT ? 1 : 0.7 });
-          VZ.text(ctx, c, x0 + (i + 0.5) * cw, y + 19, { size: 17, mono: true, weight: 700, align: 'center', color: isT ? '#0E1320' : inC ? C.ink : C.faint });
+          var pad = i < n || i === full.length - 1, a = k === 0 ? (pad ? VZ.prog(t, 0.35, 0.9 + (i < n ? (n - 1 - i) * 0.12 : 0.4)) : VZ.prog(t, 0.3, (i - n) * 0.08)) : 1;
+          var inC = p.a && i > p.k - 0.5 && i < p.k + n - 0.5, isT = p.a && !inC && Math.abs(i - p.k - n) < 0.5 && p.target > 0;
+          tile(ctx, c, x0 + i * cw, y, cw, th, isT ? YES : inC ? IN : null, a * (inC || isT || !p.a ? 1 : 0.75));
         });
-        VZ.rrect(ctx, x0 + k * cw - 1, y - 4, cw * n + 2, 46, 8, { stroke: C.blue, width: 2 });
-        VZ.text(ctx, 'context', VZ.clamp(x0 + (k + n / 2) * cw, 34, s.w - 34), 20, { size: 12.5, color: C.blue, align: 'center', weight: 600 });
-        VZ.text(ctx, 'target', VZ.clamp(x0 + (k + n + 0.5) * cw, 30, s.w - 26), 98, { size: 12.5, color: C.green, align: 'center', weight: 600 });
-        var top = 132, rh = narrow ? 23 : 24, col = narrow ? 14 : Math.max(14, s.w / 2 - 300), a = narrow ? 11 : 13;
-        VZ.text(ctx, 'Training examples from this word: ' + N, col, top - 12, { size: 13, weight: 700 });
-        st._rows = [];
+        if (p.a) {
+          VZ.rrect(ctx, x0 + p.k * cw - 1, y - 4, cw * n + 2, th + 8, 9, { stroke: IN, width: 2.5, alpha: p.a });
+          VZ.rrect(ctx, x0 + (p.k + n) * cw, y - 4, cw, th + 8, 9, { stroke: YES, width: 2.5, alpha: p.target });
+          VZ.text(ctx, 'context', VZ.clamp(x0 + (p.k + n / 2) * cw, 34, s.w - 34), 14, { size: 12.5, color: IN, align: 'center', weight: 700, alpha: p.a });
+          VZ.text(ctx, 'target', VZ.clamp(x0 + (p.k + n + 0.5) * cw, 30, s.w - 30), y + th + 17, { size: 12.5, color: YES, align: 'center', weight: 700, alpha: p.target });
+        } else { head(ctx, 'three dots', x0, 14, VZ.prog(t, 0.4, 1)); VZ.text(ctx, 'the end', x0 + cw * full.length, 14, { size: 12, weight: 700, color: C.dim, align: 'right', alpha: VZ.prog(t, 0.4, 1.3) }); }
+
+        /* the list of examples */
+        var top = 122, rh = Math.min(28, (s.h - top - 8) / N), col = nw ? 14 : Math.max(20, s.w / 2 - 250), lw = nw ? 158 : 210, cx = nw ? 11.5 : 15, ty = col + n * cx + 26;
+        head(ctx, 'training examples', col, top - 14); st._rows = [];
+        VZ.line(ctx, col, top - 3, col + lw - 10, top - 3, { color: C.axis, width: 1 });
         for (var i = 0; i < N; i++) {
-          var ry = top + 6 + i * rh, c = full.slice(i, i + n), on = i === k;
-          if (on) VZ.rrect(ctx, col - 6, ry, 226, rh - 2, 5, { fill: C.panel, stroke: C.amber, width: 1.5 });
-          VZ.text(ctx, c.join(' '), col, ry + rh / 2 - 1, { size: 13, mono: true, color: on ? C.ink : C.dim });
-          VZ.text(ctx, '→', col + 126, ry + rh / 2 - 1, { size: 13, color: C.faint });
-          VZ.text(ctx, full[i + n], col + 156, ry + rh / 2 - 1, { size: 14, mono: true, weight: 700, color: C.green });
-          st._rows.push({ x: col - 6, y: ry, w: 226, h: rh });
+          var ry = top + i * rh, on = p.a && i === Math.round(p.k), cy = ry + rh / 2;
+          st._rows.push({ x: col - 6, y: ry, w: lw, h: rh });
+          if (i >= p.rows) { VZ.line(ctx, col, cy, col + 30, cy, { color: C.grid, width: 2 }); continue; }
+          if (on) VZ.rrect(ctx, col - 6, ry + 1, lw, rh - 2, 5, { fill: VZ.alpha(IN, 0.16) });
+          q.L[i][0].split('').forEach(function (c, j) { VZ.text(ctx, c, col + (j + 0.5) * cx, cy, { size: 13.5, mono: true, weight: 600, align: 'center', color: IN }); });
+          VZ.text(ctx, '→', ty - 20, cy, { size: 13, color: C.dim });
+          VZ.text(ctx, q.L[i][1], ty + 4, cy, { size: 14, mono: true, weight: 700, color: YES });
+          if (q.L[i][1] === '.') VZ.text(ctx, nw && n > 4 ? 'end' : 'the end', ty + 18, cy, { size: 11.5, color: C.dim });
         }
-        var rx = narrow ? 14 : col + 280, ry2 = narrow ? s.h - 98 : top + 14, wmax = s.w - rx - 14, big = Math.pow(27, n).toLocaleString('en-US');
-        var h = VZ.wrap(ctx, 'A count table for n = ' + n + ' needs ' + big + ' rows.', rx, ry2, wmax, { size: 13, color: C.rose, weight: 600 });
-        VZ.wrap(ctx, 'The network of this week needs ' + n + ' × d inputs: with d = 6, that is ' + n * 6 + ' numbers per example.', rx, ry2 + h + 10, Math.min(wmax, 320), { size: 13, color: C.dim });
+        if (p.fly > 0 && p.fly < 1) { var r = k === 1 ? 0 : 1; VZ.token(ctx, x0 + (p.k + n / 2) * cw, y + th, col + 40, top + (r + 0.5) * rh, p.fly, q.L[r][0] + ' → ' + q.L[r][1], C.ink); }
+
+        /* the right side: the count, then the contexts that come more than once */
+        var rx = nw ? 184 : s.w / 2 + 20, rw = s.w - rx - 12, yy = top - 14;
+        if (k < 4) {
+          var hide = k === 3 && st.pick == null;
+          head(ctx, k === 3 ? (tiny ? 'context of 6' : 'with a context of 6') : 'so far', rx, yy);
+          VZ.text(ctx, hide ? '?' : String(p.rows), rx, yy + 40, { size: 34, weight: 700, color: C.ink });
+          VZ.text(ctx, p.rows === 1 && !hide ? 'example' : 'examples', rx + (hide || p.rows < 10 ? 28 : 48), yy + 45, { size: 13, color: C.dim });
+          if (k === 0) VZ.wrap(ctx, '“wrenton” has 7 letters. The last dot is a target too.', rx, yy + 82, rw, { size: 12.5, color: C.dim });
+          if (k === 1 || k === 2) VZ.wrap(ctx, 'One line for each place of the window.', rx, yy + 82, rw, { size: 12.5, color: C.dim });
+          if (k === 3) flow(ctx, hide ? [['7 letters', C.ink], [' + the end', YES]] : [['7 letters', C.ink], [' + the end', YES], [' = 8', C.ink, 700]], rx, yy + 82, rw, 12.5);
+        } else {
+          head(ctx, tiny ? 'twice or more' : nw ? 'comes twice or more' : 'contexts that come twice or more', rx, yy); yy += 16;
+          var G = q.twice.slice(0, k === 6 ? 3 : 4), done = p.rows >= N, ga = k === 6 ? 1 : VZ.prog(t, 0.5, 2);
+          if (!G.length) VZ.wrap(ctx, 'None. Every context comes once.', rx, yy + 12, rw, { size: 12.5, color: C.dim });
+          if (done) G.forEach(function (g) {
+            var cs = Math.min(22, (rw - 22) / (g.c.length + g.y.length)), gx = rx;
+            g.c.split('').forEach(function (c) { tile(ctx, c, gx, yy, cs, 24, IN, ga); gx += cs; });
+            VZ.text(ctx, '→', gx + 4, yy + 12, { size: 13, color: C.dim, alpha: ga }); gx += 22;
+            g.y.forEach(function (c) { tile(ctx, c, gx, yy, cs, 24, YES, ga); gx += cs; });
+            VZ.text(ctx, g.two ? (tiny ? 'two answers' : 'two different answers') : 'one answer', rx, yy + 36, { size: 12, weight: g.two ? 700 : 500, color: g.two ? C.ink : C.dim, alpha: ga }); yy += 54;
+          });
+          if (k === 6) {
+            var by = s.h - (tiny ? 126 : nw ? 74 : 50);
+            var h2 = VZ.wrap(ctx, 'Count table: ' + big(Math.pow(27, n)) + ' rows.', rx, by, rw, { size: 12, color: C.dim });
+            VZ.wrap(ctx, 'Network with d = 6: reads ' + n * 6 + ' numbers.', rx, by + h2 + 4, rw, { size: 12, color: C.dim });
+          }
+        }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 2: data flow */
+  /* ================================================================ 2. from three letters to the next one */
   (function () {
-    var net = Net(3, 2, 6, 2), D = build(TRAIN, 3), r = VZ.rng(5), rs = VZ.rng(11), cur;
-    for (var i = 0; i < 2000; i++) net.step(D, 32, i < 1500 ? 0.4 : 0.1, r);
-    function run(st) {
-      var t = ('...' + st.text.toLowerCase().replace(/[^a-z.]/g, '')).slice(-3), id = ids(t); net.forward(id, 0);
-      cur = { t: t, id: id, x: Array.from(net.x), h: Array.from(net.hid), z: Array.from(net.z), p: Array.from(net.p) };
-      cur.top = VZ.range(27).sort(function (a, b) { return cur.p[b] - cur.p[a]; }).slice(0, 8);
+    var net = Net(3, 2, 6, 2), D = build(TRAIN, 3), DV = build(VAL, 3), r = VZ.rng(5), rs = VZ.rng(11), i;
+    var L0 = net.loss(D); for (i = 0; i < 2000; i++) net.step(D, 32, i < 1500 ? 0.4 : 0.1, r);
+    var L1 = net.loss(D), LV = net.loss(DV), TABLE = VZ.range(27).map(function (q) { return [net.E[q * 2], net.E[q * 2 + 1]]; });
+    function r2(v) { return Math.round(v * 100) / 100; }
+    /* the input of the hidden layer, for both runs: the rows joined end to end, or (the mistake) added */
+    function inputOf(rows, add) {
+      if (add) return [0, 1].map(function (c) { return rows.reduce(function (a, q) { return a + r2(q[c]); }, 0); });
+      return [].concat.apply([], rows);
     }
+    var cache = {};
+    function run(text) {
+      var t = ('...' + text.toLowerCase().replace(/[^a-z.]/g, '')).slice(-3); if (cache[t]) return cache[t];
+      var id = ids(t), rows = id.map(function (q) { return TABLE[q]; }), x = inputOf(rows, false); net.forward(id, 0);
+      var o = { t: t, id: id, rows: rows, x: x, sum: inputOf(rows, true), h: Array.from(net.hid), z: Array.from(net.z), p: Array.from(net.p) };
+      o.top = VZ.range(27).sort(function (a, b) { return o.p[b] - o.p[a]; }); o.exp = VZ.sum(o.z.map(Math.exp));
+      return (cache[t] = o);
+    }
+    function name(i) { return i === 0 ? 'the end' : sym(i); }
+    var FOR = run('for'), ROF = run('rof'), QQQ = run('qqq'), UN = 1, BEST = FOR.top[0];
+    /* one weighted sum, written out: [input, weight, product] and the bias */
+    function unitParts(cur, u) { return { rows: cur.x.map(function (v, j) { var w = net.A[u * 6 + j]; return [v, w, v * w]; }), b: net.a0[u] }; }
+    function scoreParts(cur, c) { return { rows: cur.h.map(function (v, j) { var w = net.B[c * 6 + j]; return [v, w, v * w]; }), b: net.b0[c] }; }
+    function total(q) { return VZ.sum(q.rows.map(function (a) { return a[2]; })) + q.b; }
+    function three(cur) { return cur.top.slice(0, 3).map(function (i) { return name(i) + ' ' + eO(n2(cur.p[i])); }); }
+    function shown(st, t) { return st.from && t < 0.9 ? st.from : st.text; }   /* while a sampled letter flies, the board keeps the old context */
+
+    var B8 = { text: 'for' };
     VZ.stage('#v-flow', {
-      height: function (w) { return w < 640 ? 640 : 410; },
-      state: { step: 0, text: 'hazelfor', made: '' },
+      title: 'From three letters to the next one', settle: 0.3, height: function (w) { return w < 620 ? 512 : 412; },
+      state: { text: 'for', from: '', at: 0, done: false, made: '' },
+      runs: [['ok', 'Joined end to end'], ['add', 'Add, do not concatenate', 'broken']],
+      reset: function (st) { st.from = ''; st.at = 0; st.done = false; st.made = ''; },
+      onChange: function (key, v, st) { if (key === 'text') { st.done = false; st.from = ''; } },
       controls: [
-        { type: 'steps', key: 'step', captions: [
-          'The context: the last three letters, each replaced by its number (the dot is 0, a is 1, z is 26).',
-          'Look up the embedding of each letter. The table has 27 rows, and each row has two numbers.',
-          'Concatenate: three vectors of size 2 become one vector of size 6. The top of the list is the oldest letter.',
-          'Hidden layer: each unit takes a weighted sum of all six inputs, adds a bias and applies tanh, so it lies between −1 and 1.',
-          'Output layer: one score, or logit, for each of the 27 symbols. The eight highest are shown.',
-          'Softmax turns the 27 logits into probabilities that sum to 1. This is the model’s prediction for the next letter.'] },
-        { type: 'text', key: 'text', label: 'Text so far', maxLength: 14 },
-        { type: 'button', label: 'Sample a letter', onClick: function (st, stage) {
-          stage.goStep(5); if (st.done) { st.text = ''; st.done = false; run(st); }
-          var i = VZ.sample(cur.p, rs()); if (i === 0) { st.done = true; st.made = st.text; } else st.text = (st.text + sym(i)).slice(-14); if (!st.done) run(st);
+        { type: 'steps', steps: {
+          ok: [
+            { set: B8, dur: 1.4, say: 'The model reads ' + eX('three letters') + ', here “for”. This small network was trained on 200 names when the page opened. Its loss fell from ' + n2(L0) + ' to ' + n2(L1) + '. The table holds two ' + eW('numbers') + ' for each symbol.' },
+            { set: B8, dur: 4, say: '<b>Look up.</b> Each letter takes its row of the table. The row of f is ' + eW('(' + FOR.rows[0].map(n2).join(', ') + ')') + '. Then o and r take theirs.' },
+            { set: B8, dur: 2.4, say: '<b>Join them end to end.</b> Three rows of two numbers become six numbers. The oldest letter comes first, the newest last. So the order of the letters is kept.' },
+            { set: B8, dur: 6.4, say: '<b>The hidden layer.</b> Look at unit 2. It multiplies the six numbers by its ' + eW('six weights') + ', adds its ' + eB('bias') + ' and applies tanh. It gives ' + n2(FOR.h[UN]) + '. The other five units do the same.' },
+            { set: B8, dur: 6, say: '<b>The output layer.</b> Each symbol gets one score, called a logit. The score of d is a weighted sum of the six units: ' + n2(FOR.z[BEST]) + '. The other 26 scores are made in the same way.' },
+            { set: B8, dur: 3, say: '<b>Softmax</b> turns the 27 scores into ' + eO('probabilities') + ' that add up to 1. The letter d gets ' + eO(n2(FOR.p[BEST])) + ' and l gets ' + eO(n2(FOR.p[FOR.top[1]])) + '. After “for” the model expects “ford”.' },
+            { set: { text: 'qqq' }, dur: 0.8, say: 'No name on the list holds a q. So a count table has no counts at all for “qqq”. <b>What does this model do?</b>',
+              ask: { options: ['It gives no answer', 'It gives a probability for every symbol', 'It stops with an error'], answer: 1, dur: 3,
+                why: '<b>It gives a probability for every symbol:</b> ' + three(QQQ).join(', ') + '. It computes them from shared weights. But the row of q was never trained, so do not trust this answer much.' } },
+            { set: { text: 'hazelfor' }, say: function (st) {
+              var c = run(st.text), b = name(c.top[0]) + ' with ' + eO(n2(c.p[c.top[0]]));
+              if (st.done) return '<b>A dot was drawn.</b> The name “' + st.made + '” is finished. Press the button again to start a new name.';
+              if (c.t === 'mer') return '<b>Found it.</b> After “mer” the most likely symbol is ' + b + '. In the 200 names, e follows “mer” more often. This tiny model has not learned that.';
+              return '<b>Your turn.</b> The model reads “' + c.t + '” and finds ' + b + ' most likely. <b>Which letter does it find most likely after “mer”?</b> Type a text that ends with “mer”. Or let the model write.';
+            } }
+          ],
+          add: [
+            { set: B8, dur: 1.2, say: '<b>This run has one mistake:</b> the three rows will be ' + eE('added') + ', not joined. We feed it two contexts made of the same letters: “for” and “rof”.' },
+            { set: B8, dur: 3.4, say: '<b>Add the rows of “for”,</b> column by column. The first numbers give ' + n2(FOR.sum[0]) + ', the second numbers give ' + n2(FOR.sum[1]) + '. The hidden layer would now read two numbers in place of six.' },
+            { set: B8, dur: 3.4, say: '<b>Now “rof”.</b> The same three rows, in another order. A sum does not care about order, so it gives ' + eE('(' + ROF.sum.map(n2).join(', ') + ')') + ' again. The network cannot tell the two apart.' },
+            { set: B8, dur: 3, say: '<b>What went wrong:</b> adding threw the order away. <b>The fix is on the board:</b> join the rows. Now the inputs differ. After “for” the model expects ' + name(FOR.top[0]) + ', after “rof” it expects ' + name(ROF.top[0]) + '.' }
+          ] } },
+        { type: 'text', key: 'text', label: 'Text so far', maxLength: 14, from: 7, when: function (st) { return st.run === 'ok'; } },
+        { type: 'button', label: 'Sample a letter', primary: false, from: 7, when: function (st) { return st.run === 'ok'; }, onClick: function (st, stage) {
+          if (st.done) { st.text = ''; st.done = false; }
+          var c = run(st.text), i = VZ.sample(c.p, rs()); st.from = st.text || '...'; st.drawn = i; st.at = performance.now();
+          if (i === 0) { st.done = true; st.made = st.text; } else st.text = (st.text + sym(i)).slice(-14);
+          stage.set({}); stage.kick(1.6);
         } }
       ],
-      init: run,
-      onChange: function (k, v, st) { if (k === 'text') st.done = false; run(st); },
+      watch: function (st, s) {
+        var k = st.step;
+        if (st.run === 'add') return [['input for “for”', k < 1 ? '?' : k < 3 ? '(' + FOR.sum.map(n2).join(', ') + ')' : 'six numbers', k < 3 ? 'e' : 'w'], ['for “rof”', k < 2 ? '?' : k < 3 ? '(' + ROF.sum.map(n2).join(', ') + ')' : 'six others', k < 3 ? 'e' : 'w']];
+        var c = run(st.text), known = k === 5 || k === 7 || (k === 6 && st.pick != null);
+        return [['reads', c.t, 'x'], ['most likely', known ? name(c.top[0]) + ' ' + n2(c.p[c.top[0]]) : '?', 'o']].concat(k === 7 ? [['text', st.done ? st.made + '.' : st.text || '…']] : []);
+      },
       draw: function (ctx, s, st) {
-        var narrow = s.w < 640, a = function (q) { return st.step > q ? 1 : st.step === q ? VZ.prog(s.stepT, 0.5, 0) : 0; }, cell = 36, i, y;
-        var X = narrow ? { id: 14, em: 120, bar: 14 } : { id: 18, em: 128, co: Math.max(262, s.w * 0.31), hi: Math.max(362, s.w * 0.45), bar: Math.max(450, s.w * 0.58) }, y0 = narrow ? 44 : 100, tk = { size: 12.5, weight: 700 };
-        VZ.text(ctx, 'context', X.id, 18, tk); VZ.text(ctx, 'embeddings', X.em, 18, Object.assign({ alpha: a(1) }, tk));
+        var nw = s.w < 620, k = st.step, t = s.stepT, P = VZ.prog;
+        if (st.run === 'add') { drawAdd(ctx, s, st, nw, k, t, P); return; }
+        var fly = k === 7 && st.from ? clock(s, st.at) : 99, cur = run(k === 7 ? shown(st, fly) : st.text), i;
+        /* how far each stage is drawn */
+        var wait = k === 6 && st.pick == null, d6 = k === 6 && !wait;
+        var A = { x: 14, w: nw ? s.w - 28 : Math.min(420, s.w * 0.5 - 28) }, cw = A.w / 6;
+        var yT = nw ? 22 : 34, hT = nw ? 30 : 38, yR = nw ? 74 : 112, yJ = nw ? 124 : 196, yH = nw ? 174 : 290, hc = nw ? 26 : 32;
+        var B = nw ? { x: 14, y: 212, w: s.w - 28, h: s.h - 216 } : { x: A.x + A.w + 34, y: 14, w: s.w - A.x - A.w - 48, h: s.h - 24 };
+        var aR = k === 0 ? 0 : 1, aJ = k > 2 && !wait ? 1 : 0, aH = k > 3 && !wait ? 1 : 0;
+
+        head(ctx, 'the context', A.x, yT - 12);
+        cur.t.split('').forEach(function (c, i) {
+          var a = k === 0 ? P(t, 0.4, i * 0.2) : 1, x = A.x + i * 2 * cw + cw - hT / 2;
+          tile(ctx, c, x, yT, hT, hT, IN, a); VZ.text(ctx, String(cur.id[i]), x + hT + 6, yT + hT / 2, { size: 11.5, mono: true, color: C.dim, alpha: a });
+          if (aR) VZ.arrow(ctx, x + hT / 2, yT + hT + 2, x + hT / 2, yR - 2, { color: C.faint, width: 1.5, head: 6, alpha: k === 1 ? P(t, 0.3, [0.2, 1.9, 2.8][i]) : 1 });
+        });
+        /* the table, in three blocks of nine rows; the rows in use are marked */
+        var rowAt = function (q) { var slim = s.w < 330, bw = slim ? 90 : B.w / 3, rh = (B.h - 26) / 9; return { x: (slim ? 8 : B.x) + Math.floor(q / 9) * bw, y: B.y + 26 + (q % 9) * rh, w: bw, h: rh }; };
+        var TD = [0.4, 2, 2.9], TL = [1.2, 0.7, 0.7];
+        if (k < 3 || wait) {
+          head(ctx, (s.w < 330 ? '' : 'the ') + 'embedding table: 27 rows, 2 numbers each', B.x, B.y + 9, 1, WT);
+          TABLE.forEach(function (v, q) {
+            var R = rowAt(q), at = cur.id.indexOf(q), on = at >= 0 && k > 0, fs = nw ? 11 : 12.5;
+            if (on) VZ.rrect(ctx, R.x - (s.w < 330 ? 2 : 3), R.y + 1, R.w - (s.w < 330 ? 0 : 5), R.h - 2, 4, { fill: VZ.alpha(WT, 0.24), alpha: k === 1 ? P(t, 0.3, TD[at] - 0.3) : 1 });
+            VZ.text(ctx, sym(q), R.x + 2, R.y + R.h / 2, { size: fs + 0.5, mono: true, weight: 700, color: on ? C.ink : C.dim });
+            [0, 1].forEach(function (c) { VZ.text(ctx, n2(v[c]), R.x + (s.w < 330 ? (c ? 87 : 47) : (R.w - 14) * (c ? 1 : 0.58)), R.y + R.h / 2, { size: fs, mono: true, align: 'right', color: on ? C.ink : C.dim }); });
+          });
+        }
+        /* the places that are still empty */
+        var later = function (y, str) { head(ctx, str, A.x, y - 11, 0.6); cells(ctx, [null, null, null, null, null, null], A.x, y, cw, hc, WT, 2); };
+        if (!aR) later(yR, ''); if (k < 2 || wait) later(yJ, 'joined: ?'); if (k < 3 || wait) later(yH, 'hidden layer: ?');
+        if (aR) {
+          if (!nw) head(ctx, 'one row each', A.x + cw + 10, yR - 13);
+          for (i = 0; i < 3; i++) {
+            var pr = k === 1 ? VZ.lin(t, TL[i], TD[i]) : d6 || wait ? P(t, 0.4, i * 0.1) : 1, gx = A.x + i * 2 * cw;
+            cells(ctx, cur.rows[i], gx, yR, cw, hc, WT, 2, function () { return pr >= 1 || k !== 1 ? pr : 0; });
+            if (k === 1) { var R = rowAt(cur.id[i]); VZ.token(ctx, R.x + R.w / 2, R.y + R.h / 2, gx + cw, yR + hc / 2, pr, cur.rows[i].map(n2).join(' '), WT); }
+          }
+        }
+        if (k >= 2 && !wait) {
+          head(ctx, 'joined: six numbers, the oldest letter first', A.x, yJ - 11, k === 2 ? P(t, 0.4, 0.2) : 1);
+          for (i = 0; i < 3; i++) {
+            var pj = k === 2 ? P(t, 0.7, 0.4 + i * 0.55) : d6 ? P(t, 0.4, 0.5) : 1;
+            if (pj > 0) cells(ctx, cur.rows[i], A.x + i * 2 * cw, VZ.lerp(yR, yJ, pj), cw, hc, WT, 2, function () { return aJ && k !== 6 ? 1 : Math.max(0.3, pj); });
+          }
+        }
+        var hs = function (u) { return k === 3 ? (u === UN ? P(t, 0.4, 3.8) : P(t, 0.3, 4.6 + (u > UN ? u - 1 : u) * 0.25)) : d6 ? P(t, 0.4, 0.9) : 1; };
+        if (k >= 3 && !wait) {
+          head(ctx, 'hidden layer: six units', A.x, yH - 11, k === 3 ? P(t, 0.4, 0.1) : 1);
+          if (!nw) for (i = 0; i < 6; i++) for (var j = 0; j < 6; j++) { var la = k === 3 ? (j === UN ? P(t, 0.4, 0.3) : hs(j)) : 1; VZ.line(ctx, A.x + (i + 0.5) * cw, yJ + hc + 2, A.x + (j + 0.5) * cw, yH - 22, { color: k === 3 && j === UN ? WT : C.axis, width: k === 3 && j === UN ? 1.6 : 1, alpha: 0.65 * la }); }
+          cells(ctx, cur.h, A.x, yH, cw, hc, C.ink, 1.6, hs);
+          if (k === 3) VZ.rrect(ctx, A.x + UN * cw, yH - 1.5, cw, hc + 3, 6, { stroke: WT, width: 2 });
+        }
+        /* a weighted sum written out line by line */
+        function sumList(q, what, t0, dt, end) {
+          var rh = Math.min(26, (B.h - 30) / (end ? 9 : 8)), fs = nw ? 12.5 : 13.5, c = [0.24, 0.5, 0.8].map(function (f) { return B.x + Math.min(B.w, 330) * f; });
+          head(ctx, what, B.x, B.y + 9, 1, C.ink);
+          function line(i, a) { return { y: B.y + 30 + (i + 0.5) * rh - 4, a: a }; }
+          q.rows.forEach(function (v, i) {
+            var g = line(i, P(t, 0.3, t0 + i * dt)); if (g.a <= 0) return; var o = function (col, wt) { return { size: fs, mono: true, align: 'right', color: col, weight: wt || 500, alpha: g.a }; };
+            VZ.text(ctx, br(n2(v[0])), c[0], g.y, o(C.ink)); VZ.text(ctx, '×', c[0] + 16, g.y, o(C.dim)); VZ.text(ctx, br(n2(v[1])), c[1], g.y, o(WT, 700)); VZ.text(ctx, '=', c[1] + 18, g.y, o(C.dim)); VZ.text(ctx, n2(v[2]), c[2], g.y, o(C.ink));
+          });
+          var a = P(t, 0.3, t0 + 6 * dt), g = line(6, a), m = { size: fs, mono: true, align: 'right', alpha: a };
+          VZ.text(ctx, 'bias', c[1], g.y, Object.assign({}, m, { color: BI, weight: 700 })); VZ.text(ctx, n2(q.b), c[2], g.y, Object.assign({}, m, { color: BI, weight: 700 }));
+          a = P(t, 0.3, t0 + 7 * dt + 0.1); g = line(7, a); m = { size: fs, mono: true, align: 'right', alpha: a, weight: 700, color: C.ink };
+          VZ.line(ctx, B.x, g.y - rh / 2, c[2], g.y - rh / 2, { color: C.axis, width: 1.5, alpha: a }); VZ.text(ctx, 'sum', c[1], g.y, m); VZ.text(ctx, n2(total(q)), c[2], g.y, m);
+          if (end) { a = P(t, 0.3, t0 + 7 * dt + 0.7); g = line(8, a); m = Object.assign({}, m, { alpha: a }); VZ.text(ctx, end[0], c[1], g.y, m); VZ.text(ctx, end[1], c[2], g.y, m); }
+        }
+        if (k === 3) sumList(unitParts(cur, UN), 'unit 2, written out', 0.4, 0.34, ['tanh', n2(cur.h[UN])]);
+        var T4 = 3.3;
+        if (k === 4 && t < T4) sumList(scoreParts(cur, BEST), 'the score of d, written out', 0.2, 0.3);
+        if ((k === 4 && t >= T4) || k === 5 || k === 7 || d6) {
+          var m = k === 4 ? 0 : k === 5 ? P(t, 1.2, 0.8) : 1, zmax = VZ.max(cur.z), zmin = Math.min(0, VZ.min(cur.z)), pm = Math.max(0.3, VZ.max(cur.p));
+          var bt = B.y + 52, bb = B.y + B.h - 62, bw = B.w / 27, isP = m > 0.5, hot = cur.top.slice(0, 4);
+          head(ctx, isP ? 'probability of each next symbol' : 'score of each symbol (logits)', B.x, B.y + 9, 1, isP ? OUT : C.ink);
+          if (k === 4) flow(ctx, [['score of d = ', C.dim], [n2(cur.z[BEST]), C.ink, 700]], B.x, B.y + 30, B.w, 12.5);
+          if (k === 5) flow(ctx, [['d: ', C.dim], ['e^' + n2(cur.z[BEST]) + ' = ' + n1(Math.exp(cur.z[BEST])), C.ink], [' of ' + n1(cur.exp) + ' in all = ', C.dim], [n2(cur.p[BEST]), OUT, 700]], B.x, B.y + 30, B.w, nw ? 11.5 : 12.5, P(t, 0.4, 0.2));
+          if (k > 5) flow(ctx, [['after “' + cur.t + '”; they add up to 1', C.dim]], B.x, B.y + 30, B.w, 12.5);
+          var hy0 = bb + zmin / (zmax - zmin) * (bb - bt), hy = VZ.lerp(hy0, bb, m), hp = Math.max(1, hy0 - bt);
+          for (i = 0; i < 27; i++) {
+            var up = VZ.lerp(cur.z[i] / zmax * hp, cur.p[i] / pm * (bb - bt), m) * (k === 4 ? P(t, 0.4, T4 + i * 0.07) : d6 ? P(t, 0.6, 1.4) : 1), bx = B.x + i * bw, isH = hot.indexOf(i) >= 0;
+            VZ.rrect(ctx, bx + 1.2, up >= 0 ? hy - up : hy, bw - 2.4, Math.max(1.5, Math.abs(up)), 2, { fill: VZ.mix(C.dim, OUT, m), alpha: isH || m < 0.5 ? 1 : 0.7 });
+            VZ.text(ctx, sym(i), bx + bw / 2, bb + 14, { size: 11.5, mono: true, align: 'center', weight: isH && isP ? 700 : 500, color: isH && isP ? C.ink : C.dim });
+          }
+          VZ.line(ctx, B.x, hy, B.x + B.w, hy, { color: C.axis, width: 1 });
+          hot.forEach(function (q, n) {
+            var x = B.x + n * B.w / 4, a = k === 4 ? P(t, 0.3, T4 + 2) : d6 ? P(t, 0.4, 2) : 1, lab = q === 0 ? 'end' : sym(q), tiny = s.w < 330;
+            VZ.rrect(ctx, x + 1, bb + 30, B.w / 4 - 4, 26, 6, { fill: isP ? VZ.alpha(OUT, 0.2) : C.panel, alpha: a });
+            VZ.text(ctx, lab, x + (tiny ? 5 : 8), bb + 43.5, { size: tiny ? 12 : 13, mono: true, weight: 700, alpha: a }); VZ.text(ctx, n2(isP ? cur.p[q] : cur.z[q]), x + B.w / 4 - (tiny ? 7 : 10), bb + 43.5, { size: tiny ? 12 : 12.5, mono: true, weight: 700, align: 'right', color: isP ? OUT : C.ink, alpha: a });
+          });
+          if (fly < 0.9) { var fx = B.x + (st.drawn + 0.5) * bw; VZ.token(ctx, fx, bb, A.x + 5 * cw, yT + hT / 2, VZ.lin(fly, 0.8, 0.05), st.drawn ? sym(st.drawn) : 'the end', OUT); }
+        }
+        if (!nw && k === 7) VZ.wrap(ctx, st.done && fly >= 0.9 ? 'finished: “' + st.made + '”' : 'text so far: “' + shown(st, fly).replace(/^\.\.\.$/, '') + '”', A.x, yH + hc + 34, A.w, { size: 14, color: C.ink, weight: 600 });
+      }
+    });
+
+    /* the run with the mistake: “for” and “rof”, added and then joined */
+    function drawAdd(ctx, s, st, nw, k, t, P) {
+      var pw = nw ? s.w - 28 : Math.min(460, s.w / 2 - 34), ph = nw ? 250 : 0;
+      [FOR, ROF].forEach(function (c, n) {
+        var x = nw ? 14 : n ? s.w - 14 - pw : 14, y = nw ? 6 + n * ph : 16, cw = pw / 6, hT = nw ? 28 : 38, yR = y + (nw ? 48 : 92), hc = nw ? 26 : 32, i;
+        if (nw && n) VZ.line(ctx, 14, y - 2, s.w - 14, y - 2, { color: C.axis, width: 1 });
         for (i = 0; i < 3; i++) {
-          y = y0 + i * (narrow ? 44 : 78);
-          VZ.rrect(ctx, X.id, y, cell, cell, 7, { fill: VZ.mix(C.panel, C.blue, 0.55) }); VZ.text(ctx, cur.t[i], X.id + cell / 2, y + cell / 2, { size: 17, mono: true, weight: 700, align: 'center' });
-          VZ.text(ctx, '#' + cur.id[i], X.id + 44, y + cell / 2, { size: 12.5, mono: true, color: C.dim });
-          if (a(1)) { VZ.arrow(ctx, X.id + 76, y + cell / 2, X.em - 6, y + cell / 2, { color: C.faint, alpha: a(1), head: 7 }); VZ.vec(ctx, cur.x.slice(i * 2, i * 2 + 2), X.em, y, { cell: cell, values: true, scale: 2, alpha: a(1) }); }
+          var a = k === 0 ? P(t, 0.4, i * 0.12 + n * 0.3) : 1, tx = x + i * 2 * cw + cw - hT / 2;
+          tile(ctx, c.t[i], tx, y + 6, hT, hT, IN, a); if (!nw) VZ.arrow(ctx, tx + hT / 2, y + hT + 9, tx + hT / 2, yR - 3, { color: C.faint, width: 1.5, head: 6, alpha: a });
+          cells(ctx, c.rows[i], x + i * 2 * cw, yR, cw, hc, WT, 2, function () { return a; });
         }
-        var inA = { color: C.axis, width: 1, alpha: 0.6 }, bx = { x: X.bar, y: narrow ? 370 : 40, w: s.w - X.bar - 14, h: narrow ? 226 : 300 };
-        if (narrow) {
-          if (a(2)) { VZ.text(ctx, 'concatenated (6 inputs)', 14, 192, Object.assign({ alpha: a(2) }, tk)); VZ.vec(ctx, cur.x, 14, 206, { cell: cell, values: true, scale: 2, alpha: a(2) }); }
-          if (a(3)) { VZ.text(ctx, 'hidden layer (6 units)', 14, 268, Object.assign({ alpha: a(3) }, tk)); VZ.vec(ctx, cur.h, 14, 282, { cell: cell, values: true, scale: 1, alpha: a(3) }); }
+        var on = k === 0 ? 0 : k === 1 ? (n ? 0 : 1) : 1, live = k === n + 1, y1 = yR + hc + (nw ? 20 : 34), col = [0, 1], sz = nw ? 11.5 : 13;
+        head(ctx, 'added', x, y1, 1, BAD); VZ.text(ctx, 'mistake', x + pw, y1, { size: 12, weight: 700, color: BAD, align: 'right' });
+        var yy = y1 + (nw ? 19 : 26);
+        col.forEach(function (cc) {
+          var pa = !on ? 0 : live ? P(t, 0.4, 0.3 + cc * 1.1) : 1, parts = [[cc ? 'second: ' : 'first:  ', C.dim]];
+          if (on) c.rows.forEach(function (q, j) { var v = r2(q[cc]); parts.push([(j ? (v < 0 ? ' − ' : ' + ') : (v < 0 ? '−' : '')) + n2(Math.abs(v)), WT, 700]); }); else parts.push(['?', C.dim]);
+          flow(ctx, parts, x, yy + cc * (nw ? 19 : 26), pw - (s.w < 330 ? 56 : nw ? 74 : 90), sz, on ? pa : 1);
+          if (on) { var pb = live ? P(t, 0.3, 0.9 + cc * 1.1) : 1; VZ.text(ctx, '= ' + n2(c.sum[cc]), x + pw, yy + cc * (nw ? 19 : 26), { size: sz + 1, mono: true, weight: 700, align: 'right', color: BAD, alpha: pb }); }
+        });
+        var yJ = yy + (nw ? 48 : 74), pj = k === 3 ? P(t, 0.6, 0.3 + n * 0.6) : 0;
+        if (k === 3) {
+          head(ctx, 'joined end to end', x, yJ, pj, OUT); VZ.text(ctx, 'fixed', x + pw, yJ, { size: 12, weight: 700, color: OUT, align: 'right', alpha: pj });
+          cells(ctx, c.x, x, yJ + 12, cw, hc, WT, 2, function () { return pj; }); VZ.rrect(ctx, x - 1, yJ + 9, pw + 2, hc + 6, 7, { stroke: OUT, width: 2, alpha: pj });
+          var pe = P(t, 0.4, 1.8); flow(ctx, [['after “' + c.t + '”: ', C.dim], [name(c.top[0]) + ' ' + n2(c.p[c.top[0]]), OUT, 700], [', ' + name(c.top[1]) + ' ' + n2(c.p[c.top[1]]), OUT]], x, yJ + 12 + hc + 20, pw, sz + 1, pe);
+        } else if (k === 2 && n) {
+          var pq = P(t, 0.5, 2.7); VZ.label(ctx, 'the same two numbers as “for”', x + pw / 2, yJ + 14, { align: 'center', color: BAD, size: 13, alpha: pq });
+        } else flow(ctx, [['the hidden layer reads ', C.dim], [on ? 'only these two numbers' : '?', C.ink, 700]], x, yJ + 6, pw, sz, live ? P(t, 0.4, 2.6) : 1);
+      });
+    }
+  })();
+
+  /* ================================================================ 3. the learning-rate search */
+  (function () {
+    var K = 14, LRS = VZ.range(K).map(function (i) { return Math.pow(10, -3 + 4 * i / (K - 1)); }), LENS = [50, 100, 200], RUN = [], KNOWN = Math.log(27), api;
+    /* A run of 200 steps passes through step 50 and step 100, so one run for each rate gives all three lengths. */
+    function job(i, D, E) {
+      var net = Net(3, 4, 24, 1), r = VZ.rng(5), n = 0, o = { c: [], end: {} };
+      return { tick: function () {
+        for (var q = 0; q < 5; q++) { var L = net.step(D, BATCH, LRS[i], r); if (n % 2 === 0) o.c.push([n, L]); n++; if (LENS.indexOf(n) >= 0) o.end[n] = net.loss(E); }
+        return n >= 200;
+      }, done: function () { RUN[i] = o; api && ready(); } };
+    }
+    var ORDER = [0, 8].concat(VZ.range(K).filter(function (i) { return i !== 0 && i !== 8; })), was = false, st0;
+    function enough(k) { return k === 0 ? !!RUN[0] : k === 1 ? !!(RUN[0] && RUN[8]) : VZ.range(K).every(function (i) { return !!RUN[i]; }); }
+    function ready() { var now = enough(st0.step); if (now && !was) api.goStep(st0.step, true); else if (enough(5)) api.set({}); else api.redraw(); was = now; }
+    var begin = whenNear('#v-lr', function () { var D = build(TRAIN, 3), E = sample(D, 3); ORDER.forEach(function (i) { queue.push(job(i, D, E)); }); });
+    function rate(i) { var v = LRS[i]; return v >= 9.9 ? '10' : v < 0.1 ? v.toFixed(3) : v.toFixed(2); }
+    function end(i, len) { return RUN[i] ? RUN[i].end[len] : null; }
+    function best(len) { var b = 0; for (var i = 1; i < K; i++) if (end(i, len) < end(b, len)) b = i; return b; }
+    function x2(i, len) { return eX(q2(end(i, len))); }
+    var S1 = { len: 100, pick: 10 };
+    /* which run the second chart shows, how much of it, and which dots stand on the first chart */
+    function view(st, t) {
+      var k = st.step, i;
+      if (k === 0) return { i: 0, part: VZ.lin(t, 2, 0.3), dots: t >= 2.4 ? [0] : [] };
+      if (k === 1) return { i: 8, part: VZ.lin(t, 2.6, 0.3), dots: t >= 3 ? [0, 8] : [0] };
+      if (k === 2) { i = Math.floor(VZ.lin(t, 4.2, 0.3) * K); return i >= K ? { i: 10, part: 1, dots: VZ.range(K), all: true } : { i: i, part: 1, dots: VZ.range(K).filter(function (j) { return j <= i || j === 8; }) }; }
+      return { i: st.pick2, part: 1, dots: VZ.range(K), all: true };
+    }
+    api = VZ.stage('#v-lr', {
+      title: 'A learning-rate search', settle: 0.3, height: function (w) { return w < 620 ? 516 : 380; }, state: { len: 100, pick2: 10 },
+      init: function (st) { st0 = st; },
+      onChange: function (key, v, st) { st0 = st; if (key === 'step') { was = enough(st.step); if (v > 0) begin(); } },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { len: 100, pick2: 0 }, dur: 2.8, say: function () { return '<b>One short run</b> of 100 steps with a very small learning rate, 0.001. The loss started at ' + eX('3.29') + ' and is ' + (RUN[0] && !SELF && n2(end(0, 100)) === '3.29' ? 'still ' : 'now ') + x2(0, 100) + '. The steps are so small that nothing happens.'; } },
+          { set: { len: 100, pick2: 8 }, dur: 3.4, say: function () { return '<b>The same start, a larger rate:</b> 0.29. The loss of the mini-batches jumps up and down, but it falls. After 100 steps the loss on the training names is ' + x2(8, 100) + '.'; } },
+          { set: { len: 100, pick2: 10 }, dur: 4.8, say: function () { return '<b>All fourteen rates.</b> The lowest loss is ' + x2(10, 100) + ' at the rate 1.19. Then it climbs: ' + x2(11, 100) + ', ' + x2(12, 100) + ' and ' + x2(13, 100) + '. That is worse than a model that knows nothing, 3.30.'; } },
+          { set: { len: 100, pick2: 10 }, dur: 0.4, say: 'The lowest dot is at 1.19, and close to it the loss climbs steeply. Your real training will be much longer than 100 steps. <b>Which rate do you take?</b>',
+            ask: { options: ['The lowest, 1.19', 'A little less, such as 0.59', 'A little more, 2.42'], answer: 1, dur: 1.2, set: { pick2: 9 },
+              why: function () { return '<b>A little less, such as 0.59.</b> It reached ' + x2(9, 100) + ', close to the best. Two dots to the right of the lowest, the loss is already ' + x2(12, 100) + '. In a long run one bad step can ruin the work.'; } } },
+          { set: { len: 200, pick2: 9 }, dur: 2.4, say: function () { return '<b>Longer runs: 200 steps.</b> The left side moves down. The rate 0.59 now reaches ' + x2(9, 200) + ', and 1.19 reaches ' + x2(10, 200) + '. Slow rates catch up when they have time. This is why a schedule works.'; } },
+          { set: { len: 100, pick2: 10 }, say: function (st) {
+            var b = enough(5) ? best(50) : 11, here = 'The rate ' + rate(st.pick2) + ' reached ' + x2(st.pick2, st.len) + ' after ' + st.len + ' steps.';
+            if (st.len === 50 && st.pick2 === b) return '<b>Found it.</b> After 50 steps the rate ' + rate(b) + ' is lowest, with ' + x2(b, 50) + '. After 200 steps it is only at ' + x2(b, 200) + ', and 1.19 wins. Very short runs make risky rates look good.';
+            return '<b>Your turn.</b> ' + here + ' <b>With runs of only 50 steps, which rate reaches the lowest loss?</b> ' + (st.len === 50 ? 'Move the slider to it. Two dots are close, so read their numbers.' : 'Choose 50 steps first.');
+          } }
+        ] },
+        { type: 'seg', key: 'len', label: 'Steps in a run', options: [[50, '50'], [100, '100'], [200, '200']], value: 100, from: 5 },
+        { type: 'slider', key: 'pick2', label: 'Show the run with rate', min: 0, max: K - 1, step: 1, value: 10, from: 5, fmt: rate }
+      ],
+      watch: function (st, s) {
+        var v = view(st, s ? s.stepT : 99), r = RUN[v.i], done = v.part >= 1;
+        return [['learning rate', rate(v.i)], ['steps', String(Math.round(st.len * v.part))], ['loss reached', r && done ? n2(r.end[st.len]) : '…', 'x']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, v = view(st, t), TOP = 6, LOW = 1.5;
+        var A = nw ? { x: 0, y: 22, w: s.w, h: 262 } : { x: 0, y: 26, w: s.w * 0.54, h: s.h - 32 }, B = nw ? { x: 0, y: 312, w: s.w, h: 202 } : { x: s.w * 0.55, y: 26, w: s.w * 0.45 - 2, h: s.h - 32 };
+        VZ.text(ctx, 'loss reached after ' + st.len + ' steps', 14, 13, { size: 13, weight: 700 });
+        var P = VZ.plot(ctx, A, { xmin: -3.15, xmax: 1.15, ymin: LOW, ymax: TOP, xticks: [-3, -2, -1, 0, 1], yticks: [2, 3, 4, 5, 6], xfmt: function (q) { return String(Math.pow(10, q)); }, xlabel: 'learning rate (logarithmic scale)', ylabel: 'loss on the training names', zero: false });
+        if (k > 3 || (k === 3 && st.pick != null)) {   /* where to choose */
+          var a = k === 3 ? VZ.prog(t, 0.6, 0.2) : k === 5 ? 0 : 1, xa = P.X(Math.log10(LRS[9]) - 0.14), xb = P.X(Math.log10(LRS[10]) - 0.06);
+          VZ.rrect(ctx, xa, P.y, xb - xa, P.h, 0, { fill: VZ.alpha(C.ink, 0.12), alpha: a }); VZ.label(ctx, 'choose here', xa + 4, P.y + 14, { align: 'right', size: 12, alpha: a });
+        }
+        VZ.line(ctx, P.x, P.Y(KNOWN), P.x + P.w, P.Y(KNOWN), { color: C.dim, dash: [5, 4], width: 1.3 }); VZ.text(ctx, 'knows nothing: 3.30', P.x + 6, P.Y(KNOWN) - 11, { size: 11.5, color: C.dim });
+        var ok = v.dots.every(function (i) { return !!RUN[i]; }) && !!RUN[v.i];
+        if (!ok) { var n = VZ.range(K).filter(function (i) { return !!RUN[i]; }).length; VZ.label(ctx, 'training… run ' + Math.min(K, n + 1) + ' of ' + K, P.x + P.w / 2, P.y + P.h * 0.32, { align: 'center', size: 13 }); }
+        else {
+          var mv = k === 4 ? VZ.prog(t, 1.4, 0.4) : 1, val = function (i) { return k === 4 ? VZ.lerp(end(i, 100), end(i, 200), mv) : end(i, st.len); };
+          var X = function (i) { return P.X(Math.log10(LRS[i])); }, Y = function (q) { return P.Y(Math.min(TOP - 0.12, q)); };
+          if (k === 4) v.dots.forEach(function (i) { if (end(i, 100) < TOP) VZ.circle(ctx, X(i), Y(end(i, 100)), 3.5, { stroke: C.dim, width: 1.2 }); });
+          if (v.all) VZ.curve(ctx, P, v.dots.map(function (i) { return Math.log10(LRS[i]); }), v.dots.map(function (i) { return Math.min(TOP - 0.12, val(i)); }), { color: IN, width: 1.6, alpha: 0.7 });
+          v.dots.forEach(function (i) {
+            var q = val(i), off = q > TOP, side = i === 12 || val(12) <= TOP;
+            if (off) { VZ.arrow(ctx, X(i), P.y + (side ? 26 : 42), X(i), P.y + 5, { color: IN, width: 2.5, head: 8 }); VZ.text(ctx, n2(q), side ? X(i) - 7 : X(i) + 6, P.y + (side ? 14 : 54), { size: 12, mono: true, weight: 700, color: IN, align: 'right' }); }
+            else VZ.circle(ctx, X(i), Y(q), 5, { fill: IN, stroke: C.bg, width: 1.2 });
+          });
+          if (v.dots.indexOf(v.i) >= 0 && k !== 3) {
+            var vq = val(v.i), low = vq < 2.9;
+            var lx = VZ.clamp(X(v.i), P.x + 24, P.x + P.w - 24), ly = Y(vq) + (low ? 23 : k < 2 ? 24 : -24);
+            /* a value that would sit on the label of the dashed line goes under its dot */
+            if (lx - 20 < P.x + 6 + VZ.measure(ctx, 'knows nothing: 3.30', { size: 11.5 }) && Math.abs(ly - (P.Y(KNOWN) - 11)) < 15) ly = Y(vq) + 24;
+            if (vq <= TOP) { VZ.circle(ctx, X(v.i), Y(vq), 9, { stroke: C.ink, width: 2 }); VZ.label(ctx, n2(vq), lx, ly, { align: 'center', size: 12.5, color: IN, alpha: k === 4 ? 0 : 1 }); }
+          }
+          if (k === 3) [[9, '0.59', -26, 16], [10, '1.19', 0, 24], [11, '2.42', 26, 16]].forEach(function (m) { VZ.circle(ctx, X(m[0]), Y(val(m[0])), 9, { stroke: C.ink, width: st.pick != null && m[0] === 9 ? 3 : 1.5 }); VZ.label(ctx, m[1], VZ.clamp(X(m[0]) + m[2], P.x + 20, P.x + P.w - 20), Y(val(m[0])) + m[3], { align: 'center', size: 12 }); });
+          if (k === 2 && v.all) VZ.text(ctx, 'lowest', X(10), Y(val(10)) - 18, { size: 12, weight: 700, align: 'center' });
+          if (k === 4 && mv >= 1) { VZ.label(ctx, '0.59: ' + n2(end(9, 200)), X(9) - 14, Y(val(9)) + 12, { align: 'right', size: 12, color: IN }); VZ.label(ctx, '1.19: ' + n2(end(10, 200)), X(10) + 8, Y(val(10)) + 14, { size: 12, color: IN }); }
+        }
+        /* the chosen run */
+        VZ.text(ctx, 'during the run with rate ' + rate(v.i), B.x + 14, B.y - 13, { size: 13, weight: 700 });
+        var r = RUN[v.i], cv = r ? r.c.filter(function (q) { return q[0] <= st.len; }) : [], ym = Math.max(4, VZ.max(cv.map(function (q) { return q[1]; })) * 1.05);
+        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: st.len, ymin: 0, ymax: ym, yticks: ym > 4 ? null : [0, 1, 2, 3, 4], xlabel: 'training step', ylabel: 'loss of each mini-batch' });
+        VZ.line(ctx, Q.x, Q.Y(KNOWN), Q.x + Q.w, Q.Y(KNOWN), { color: C.dim, dash: [5, 4], width: 1.3 });
+        if (r && ok) {
+          VZ.curve(ctx, Q, cv.map(function (q) { return q[0]; }), cv.map(function (q) { return q[1]; }), { color: IN, width: 1.8, upTo: v.part });
+          if (v.part >= 1) VZ.label(ctx, 'loss reached: ' + n2(r.end[st.len]), Q.x + 8, Q.y + Q.h - 16, { size: 12.5, color: IN });
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 4. four sizes, two loss curves */
+  (function () {
+    var SZ = [2, 8, 32, 64], TOT = 1200, EVERY = 60, STORE = {}, NUM = {}, api, st0 = null, was = false;
+    SZ.forEach(function (h) { NUM[h] = Net(3, 6, h, 1).params; });
+    function keep(v) { return SELF ? Math.min(v, 3.3) : v; }   /* the tiny batches of the page test can diverge */
+    function id(d, h) { return d + '|' + h; }
+    function job(d, h, D, E, V) {
+      var net = Net(3, 6, h, 1), r = VZ.rng(5), i = 0, c = [[0, keep(net.loss(E)), keep(net.loss(V))]];
+      return { tick: function () { for (var q = 0; q < 5; q++) { net.step(D, BATCH, 0.5, r); i++; if (i % EVERY === 0) c.push([i, keep(net.loss(E)), keep(net.loss(V))]); } return i >= TOT; },
+        done: function () { var b = c[0]; c.forEach(function (v) { if (v[2] < b[2]) b = v; }); STORE[id(d, h)] = { c: c, best: b, end: c[c.length - 1] }; if (api) ready(); } };
+    }
+    function get(d, h) { return STORE[id(d, h)] || null; }
+    function all(d) { return SZ.every(function (h) { return !!get(d, h); }); }
+    function enough(k) { return k === 0 ? true : k === 1 ? !!get(60, 2) : k === 2 ? !!(get(60, 2) && get(60, 8)) : k < 5 ? all(60) : all(60) && all(200); }
+    function ready() { var now = enough(st0.step); if (now && !was) api.goStep(st0.step, true); else api.set({}); was = now; }
+    var begin = whenNear('#v-cap', function () {
+      var V = sample(build(VAL, 3), 3);
+      [60, 200].forEach(function (d) { var D = build(TRAIN.slice(0, d), 3), E = sample(D, 3); SZ.forEach(function (h) { queue.push(job(d, h, D, E, V)); }); });
+    });
+    function trE(d, h) { var g = get(d, h); return eX(q2(g && g.end[1])); } function vaE(d, h) { var g = get(d, h); return eT(q2(g && g.end[2])); }
+    function vaB(d, h) { var g = get(d, h); return eT(q2(g && g.best[2])); } function at(d, h) { var g = get(d, h); return g ? big(g.best[0]) : '…'; }
+    /* the curve of one column up to training step T, the last piece in part */
+    function upto(c, col, T) { var xs = [], ys = []; c.forEach(function (v, i) { if (v[0] <= T) { xs.push(v[0]); ys.push(v[col]); } else if (i && c[i - 1][0] < T) { var f = (T - c[i - 1][0]) / EVERY; xs.push(T); ys.push(VZ.lerp(c[i - 1][col], v[col], f)); } }); return [xs, ys]; }
+    var seen = {};
+    function stepsAt(st, t) { var k = st.step; return k === 0 ? 0 : TOT * (k === 1 ? VZ.lin(t, 3.2, 0.3) : k === 2 ? VZ.lin(t, 2, 0.3) : k === 3 ? (st.pick == null ? VZ.lin(t, 2, 0.3) : 1) : k === 5 ? VZ.lin(t, 2.2, 0.3) : 1); }
+    api = VZ.stage('#v-cap', {
+      title: 'Four sizes, two loss curves', settle: 0.3, height: function (w) { return w < 620 ? 536 : 396; }, state: { h: 2, data: 60 },
+      init: function (st) { st0 = st; },
+      onChange: function (key, v, st) { st0 = st; if (key === 'step') { was = enough(st.step); if (v > 0) begin(); if (v === 6) seen = {}; } if (st.step === 6) seen[id(st.data, st.h)] = 1; },
+      controls: [
+        { type: 'steps', steps: [
+          { set: { h: 2, data: 60 }, dur: 1.8, say: 'Only <b>60 names</b> to train on, and 60 other names to validate. Four networks learn them. They have 2, 8, 32 and 64 hidden units. A larger network has more ' + eW('numbers to train') + ', from 281 to 3,133.' },
+          { set: { h: 2, data: 60 }, dur: 3.8, say: function () { return '<b>2 hidden units.</b> After 1,200 steps the ' + eX('training loss') + ' is ' + trE(60, 2) + ' and the ' + eT('validation loss') + ' is ' + vaE(60, 2) + '. Both stop high. This network is too small even for the training names: underfitting.'; } },
+          { set: { h: 8, data: 60 }, dur: 2.6, say: function () { return '<b>8 hidden units.</b> Training loss ' + trE(60, 8) + ', validation loss ' + vaE(60, 8) + '. Both are lower than before. So the extra units helped.'; } },
+          { set: { h: 64, data: 60 }, dur: 2.4, say: function () { return '<b>64 hidden units.</b> The training loss falls to ' + trE(60, 64) + '. That is far lower than before. <b>What does the validation loss do?</b>'; },
+            ask: { options: ['It falls as far', 'It falls, then rises', 'It stays at 3.30'], answer: 1, dur: 3,
+              why: function () { return '<b>It falls, then rises.</b> It is lowest at step ' + at(60, 64) + ', with ' + vaB(60, 64) + '. Then it climbs to ' + vaE(60, 64) + '. From there on the network learns the 60 names by heart: overfitting.'; } } },
+          { set: { h: 64, data: 60 }, dur: 1.6, say: function () { return '<b>Stop at the ring.</b> The weights of step ' + at(60, 64) + ' are better on new names than the last ones: ' + vaB(60, 64) + ' against ' + vaE(60, 64) + '. This is early stopping. The curve of 32 units looks much the same.'; } },
+          { set: { h: 64, data: 200 }, dur: 2.8, say: function () { return '<b>Now 200 training names.</b> 64 units reach ' + trE(200, 64) + ' on the training names and ' + vaE(200, 64) + ' on the validation names. The gap shrank, and the validation loss no longer climbs.'; } },
+          { set: { h: 64, data: 200 }, say: function (st) {
+            var g = 'With ' + st.data + ' names, ' + st.h + ' units end at ' + vaE(st.data, st.h) + ' on the validation names.';
+            if (st.data === 60 && st.h === 8) return '<b>Found it.</b> With 60 names, 8 units end lowest, at ' + vaE(60, 8) + '. The larger ones end at ' + vaE(60, 32) + ' and ' + vaE(60, 64) + '. With 200 names the largest wins. The best size depends on the data.';
+            return '<b>Your turn.</b> ' + g + ' You have only 60 names, and you always train for all 1,200 steps. <b>Which size ends with the lowest validation loss?</b>';
+          } }
+        ] },
+        { type: 'seg', key: 'h', label: 'Hidden units', options: SZ.map(function (v) { return [v, String(v)]; }), value: 2, from: 6 },
+        { type: 'seg', key: 'data', label: 'Training names', options: [[60, '60'], [200, '200']], value: 60, from: 6 }
+      ],
+      watch: function (st, s) {
+        var g = get(st.data, st.h), T = stepsAt(st, s ? s.stepT : 99), hide = st.step === 3 && st.pick == null, end = g && T >= TOT;
+        return [['step', big(T)], ['training', st.step && end ? n2(g.end[1]) : '…', 'x'], ['validation', hide ? '?' : st.step && end ? n2(g.end[2]) : '…', 't']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, hide = k === 3 && st.pick == null, g = get(st.data, st.h), T = stepsAt(st, t);
+        var A = nw ? { x: 0, y: 40, w: s.w, h: 256 } : { x: 0, y: 44, w: s.w * 0.56, h: s.h - 50 }, B = nw ? { x: 0, y: 326, w: s.w, h: 208 } : { x: s.w * 0.58, y: 44, w: s.w * 0.42 - 4, h: s.h - 50 };
+        if (k === 0) {   /* how many numbers each network has */
+          VZ.text(ctx, 'four networks', 14, 14, { size: 13, weight: 700 }); VZ.text(ctx, 'numbers that training changes', 14, 34, { size: 12, color: WT, weight: 700 });
+          SZ.forEach(function (h, i) {
+            var rh = (A.h - 10) / 4, y = A.y + 14 + i * rh, x = 14, bw = A.w - 96, p = VZ.prog(t, 0.5, 0.2 + i * 0.3);
+            VZ.text(ctx, h + ' hidden units', x, y + 8, { size: 13, weight: 600 }); VZ.rrect(ctx, x, y + 20, Math.max(3, NUM[h] / NUM[64] * bw * p), 18, 4, { fill: WT }); VZ.text(ctx, big(NUM[h]), x + NUM[h] / NUM[64] * bw * p + 10, y + 29.5, { size: 13, mono: true, weight: 700, color: WT, alpha: p });
+          });
         } else {
-          var cy = 72;
-          if (a(2)) {
-            VZ.text(ctx, 'concat', X.co, 18, Object.assign({ alpha: a(2) }, tk));
-            VZ.vec(ctx, cur.x, X.co, cy, { cell: cell, values: true, scale: 2, vertical: true, alpha: a(2) });
-            for (i = 0; i < 3; i++) VZ.line(ctx, X.em + 78, y0 + i * 78 + 18, X.co - 5, cy + i * 76 + 36, { color: C.faint, alpha: a(2) });
+          VZ.text(ctx, st.h + ' hidden units, ' + st.data + ' training names', 14, 13, { size: 13, weight: 700 });
+          VZ.legend(ctx, [{ label: 'training', color: IN }, { label: 'validation', color: YES }], 14, 33);
+          var P = VZ.plot(ctx, A, { xmin: 0, xmax: TOT, ymin: 0.2, ymax: 3.5, xticks: [0, 300, 600, 900, 1200], yticks: [1, 2, 3], xfmt: big, xlabel: 'training step', ylabel: 'loss' });
+          if (!g || !enough(k)) { var nr = Object.keys(STORE).length; VZ.label(ctx, 'training… network ' + Math.min(8, nr + 1) + ' of 8', P.x + P.w / 2, P.y + P.h * 0.4, { align: 'center', size: 13 }); }
+          else {
+            var u = upto(g.c, 1, T), Tv = k === 3 ? (hide ? 0 : TOT * VZ.lin(t, 2.2, 0.3)) : T, w = upto(g.c, 2, Tv);
+            if (k === 4) { var pa = VZ.prog(t, 0.6, 0.5); VZ.rrect(ctx, P.X(g.best[0]), P.y, P.x + P.w - P.X(g.best[0]), P.h, 0, { fill: VZ.alpha(C.ink, 0.09), alpha: pa }); VZ.line(ctx, P.X(g.best[0]), P.y, P.X(g.best[0]), P.y + P.h, { color: C.ink, width: 1.6, dash: [5, 4], alpha: pa }); VZ.label(ctx, 'stop here: step ' + big(g.best[0]), P.X(g.best[0]) + 8, P.y + 14, { size: 12, alpha: pa }); }
+            VZ.curve(ctx, P, u[0], u[1], { color: IN }); if (!hide) VZ.curve(ctx, P, w[0], w[1], { color: YES });
+            if (hide && T >= TOT) VZ.label(ctx, 'validation: ?', P.x + P.w * 0.62, P.Y(2.6), { align: 'center', size: 13, color: YES });
+            if (T >= TOT) VZ.label(ctx, n2(g.end[1]), P.x + P.w - 4, P.Y(g.end[1]) + (g.end[2] - g.end[1] < 0.5 ? 20 : -21), { align: 'right', size: 12.5, color: IN });
+            if (!hide && Tv >= TOT) {
+              VZ.label(ctx, n2(g.end[2]), P.x + P.w - 4, P.Y(g.end[2]) - 21, { align: 'right', size: 12.5, color: YES });
+              VZ.circle(ctx, P.X(g.best[0]), P.Y(g.best[2]), 8, { stroke: C.ink, width: 2 });
+              var lx = VZ.clamp(P.X(g.best[0]), P.x + 60, P.x + P.w - 50); VZ.label(ctx, 'lowest: ' + n2(g.best[2]), lx, P.Y(g.best[2]) + (g.best[0] > 900 ? -48 : g.end[2] - g.end[1] < 0.5 ? -34 : 24), { align: 'center', size: 12, color: YES });
+            }
           }
-          if (a(3)) {
-            for (i = 0; i < 6; i++) for (var j = 0; j < 6; j++) VZ.line(ctx, X.co + 40, cy + i * 38 + 18, X.hi - 3, cy + j * 38 + 18, { color: C.axis, width: 1, alpha: 0.6 * a(3) });
-            VZ.text(ctx, 'hidden', X.hi, 18, Object.assign({ alpha: a(3) }, tk)); VZ.vec(ctx, cur.h, X.hi, cy, { cell: cell, values: true, scale: 1, vertical: true, alpha: a(3) });
-          }
         }
-        if (st.step >= 4) {
-          var pr = st.step === 5, vals = cur.top.map(function (q) { return pr ? cur.p[q] : cur.z[q]; }), lo = pr ? 0 : Math.min(0, VZ.min(vals));
-          VZ.text(ctx, pr ? 'probabilities (top 8 of 27)' : 'logits (top 8 of 27)', bx.x, bx.y - (narrow ? 16 : 22), Object.assign({ alpha: a(4) }, tk));
-          ctx.save(); ctx.globalAlpha = a(4);
-          VZ.bars(ctx, vals.map(function (v) { return v - lo; }), bx, { labels: cur.top.map(sym), labelW: 26, max: Math.max(pr ? 0.3 : 1, VZ.max(vals) - lo), color: pr ? C.green : C.violet, fmt: function (v) { return VZ.fmt(v + lo, 2); } });
-          ctx.restore();
-        }
-        var msg = '', W = s.w - 28;
-        if (st.step === 3) msg = 'Unit 1 = tanh(' + VZ.fmt(Math.atanh(VZ.clamp(cur.h[0], -0.999999, 0.999999)), 2) + ') = ' + VZ.fmt(cur.h[0], 2);
-        else if (st.done) msg = 'A dot was drawn: the name “' + st.made + '” is finished. The next sample starts a new one.';
-        else if (st.step === 5) msg = 'Text so far: “' + st.text + '”. The model sees only “' + cur.t + '”.';
-        if (msg) VZ.wrap(ctx, msg, 14, s.h - 40, W, { size: 12.5, color: C.amber });
+        /* the four sizes at the end */
+        VZ.text(ctx, 'after step 1,200, ' + st.data + ' names', B.x + 14, nw ? B.y - 13 : 13, { size: 13, weight: 700 });
+        var Q = VZ.plot(ctx, B, { xmin: -0.45, xmax: 3.45, ymin: 0.2, ymax: 3.5, xticks: [0, 1, 2, 3], yticks: [1, 2, 3], xfmt: function (v) { return String(SZ[v]); }, xlabel: 'hidden units', ylabel: 'loss', zero: false });
+        var on = SZ.map(function (h, i) {   /* which sizes stand there now: 0 no, 1 the training loss, 2 both */
+          if (k === 0 || !enough(k)) return 0; if (k === 6) return seen[id(st.data, h)] ? 2 : 0; if (k === 5) return h < 64 || T >= TOT ? 2 : 0;
+          if (k === 4) return 2; if (k === 3) return i < 2 ? 2 : i === 3 ? (hide ? (T >= TOT ? 1 : 0) : (Tv >= TOT ? 2 : 1)) : 0; if (k === 2) return i === 0 ? 2 : i === 1 && T >= TOT ? 2 : 0; return i === 0 && T >= TOT ? 2 : 0;
+        });
+        SZ.forEach(function (h, i) {
+          var e = get(st.data, h); if (!on[i] || !e) { if (k > 0) VZ.text(ctx, '?', Q.X(i), Q.Y(1.8), { size: 15, color: C.dim, align: 'center' }); return; }
+          var y1 = Q.Y(e.end[1]), y2 = Q.Y(e.end[2]); if (h === st.h) VZ.rrect(ctx, Q.X(i) - 22, Q.y, 44, Q.h, 4, { fill: VZ.alpha(C.ink, 0.08) });
+          if (on[i] === 2) { VZ.line(ctx, Q.X(i), y1, Q.X(i), y2, { color: C.dim, width: 2 }); VZ.circle(ctx, Q.X(i), y2, 5.5, { fill: YES }); VZ.text(ctx, n2(e.end[2]), Q.X(i), y2 - 14, { size: 12, mono: true, weight: 700, align: 'center', color: YES }); }
+          VZ.circle(ctx, Q.X(i), y1, 5.5, { fill: IN }); VZ.text(ctx, n2(e.end[1]), Q.X(i), y1 + 15, { size: 12, mono: true, weight: 700, align: 'center', color: IN });
+        });
+        if (k === 0) VZ.wrap(ctx, 'The results will stand here, one column for each size.', Q.x + 14, Q.y + Q.h * 0.4, Q.w - 28, { size: 12.5, color: C.dim });
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 3: learning-rate search */
-  (function () {
-    var D = build(TRAIN, 3), K = 14, lrs = VZ.range(K).map(function (i) { return Math.pow(10, -3 + 4 * i / (K - 1)); }), runs, job;
-    function reset() { runs = []; job = null; }
-    function work(st, n) {
-      while (n > 0 && runs.length < K) {
-        if (!job) job = { net: Net(3, 4, 24, 1), r: VZ.rng(5), i: 0, c: [], sm: null };
-        var L = job.net.step(D, 32, lrs[runs.length], job.r); if (job.i % 2 === 0) job.c.push([job.i, L]); job.i++; n--;
-        if (job.i >= st.len) { runs.push({ c: job.c, end: job.net.loss(D) }); job = null; }
-      }
-    }
-    VZ.stage('#v-lr', {
-      height: function (w) { return w < 640 ? 620 : 390; },
-      animate: true, state: { len: 100, pick: 10 },
-      controls: [
-        { type: 'seg', key: 'len', label: 'Steps per run', options: [[50, '50'], [100, '100'], [200, '200']], value: 100 },
-        { type: 'slider', key: 'pick', label: 'Show the run with rate', min: 0, max: K - 1, step: 1, value: 10, fmt: function (v) { return lrs[v] < 0.1 ? lrs[v].toFixed(3) : lrs[v].toFixed(2); } },
-        { type: 'button', label: 'Finish the search now', testClicks: 1, onClick: function (st) { work(st, 1e9); } }
-      ],
-      init: reset,
-      onChange: function (k, v, st, stage) { if (k === 'len') { reset(); if (!VZ.reduced) stage.play(); } },
-      tick: function (s, st) { work(st, 8); },
-      draw: function (ctx, s, st) {
-        var narrow = s.w < 640, A = narrow ? { x: 0, y: 34, w: s.w, h: 280 } : { x: 0, y: 34, w: s.w * 0.54, h: s.h - 40 }, B = narrow ? { x: 0, y: 350, w: s.w, h: 262 } : { x: s.w * 0.55, y: 34, w: s.w * 0.45 - 4, h: s.h - 40 }, top = 8;
-        VZ.text(ctx, 'Loss after ' + st.len + ' steps' + (runs.length < K ? '  (run ' + (runs.length + 1) + ' of ' + K + ')' : ''), 14, 16, { size: 13, weight: 700 });
-        var P = VZ.plot(ctx, A, { xmin: -3.1, xmax: 1.1, ymin: 1, ymax: top, xticks: [-3, -2, -1, 0, 1], xfmt: function (v) { return String(Math.pow(10, v)); }, xlabel: 'learning rate (logarithmic scale)', ylabel: 'training loss' });
-        var xs = runs.map(function (_, i) { return Math.log10(lrs[i]); }), ys = runs.map(function (q) { return Math.min(top, q.end); });
-        if (runs.length === K) {
-          var b = VZ.argmax(ys.map(function (v) { return -v; })), lo = b; while (lo > 0 && ys[lo - 1] < ys[b] + 0.35) lo--;
-          var x1 = P.X(xs[lo] - 0.12), x2 = P.X(xs[b]); VZ.rrect(ctx, x1, P.y, x2 - x1, P.h, 0, { fill: VZ.alpha(C.green, 0.16) });
-          VZ.label(ctx, 'choose here', (x1 + x2) / 2, P.y + 34, { align: 'center', color: C.green, size: 12 });
-        }
-        VZ.line(ctx, P.x, P.Y(Math.log(27)), P.x + P.w, P.Y(Math.log(27)), { color: C.faint, dash: [4, 4] }); VZ.text(ctx, 'knows nothing: log 27', P.x + 8, P.Y(Math.log(27)) - 9, { size: 11.5, color: C.dim });
-        if (runs.length) { VZ.curve(ctx, P, xs, ys, { color: C.rose }); VZ.dots(ctx, P, xs, ys, { r: 4.5, color: function (i) { return i === st.pick ? C.amber : C.rose; } }); }
-        var q = runs[st.pick]; VZ.text(ctx, 'Run with learning rate ' + (lrs[st.pick] < 0.1 ? lrs[st.pick].toFixed(3) : lrs[st.pick].toFixed(2)), B.x + 14, B.y - 18, { size: 13, weight: 700, color: C.amber });
-        var Q = VZ.plot(ctx, B, { xmin: 0, xmax: st.len, ymin: 0, ymax: top, xlabel: 'training step', ylabel: 'loss of each mini-batch' });
-        if (q) { VZ.curve(ctx, Q, q.c.map(function (v) { return v[0]; }), q.c.map(function (v) { return v[1]; }), { color: C.amber, width: 1.8 }); VZ.label(ctx, 'final loss ' + VZ.fmt(q.end, 2), Q.x + Q.w - 6, Q.y + 16, { align: 'right', size: 12 }); }
-        else VZ.text(ctx, 'waiting for this run', Q.x + Q.w / 2, Q.y + Q.h / 2, { size: 12.5, color: C.dim, align: 'center' });
-      }
-    });
-  })();
+  /* ================================================================ boxes, checks and the checkpoint */
+  TBT.prereqs('#prereq', ['w12-2', 'w12-4', 'w14-2', 'w09-4', 'w10-4']);
+  TBT.turn('#t1', {
+    q: '<p>A count table has one row for every possible context. There are 27 symbols.</p><p><strong>How many rows does it need for a context of 1 letter? And of 2 letters?</strong></p>',
+    answer: '<p><strong>27 and 729.</strong> For 2 letters there are 27 choices for the first and 27 for the second: 27 × 27 = 729.</p><p>Each further letter multiplies by 27 again. A few hundred names cannot fill such a table.</p>'
+  });
+  TBT.turn('#t2', {
+    q: '<p>The name is “fern”, and the context is 2 letters. Dots fill the empty places at the start. The end of the name is a target too.</p><p><strong>Write down all examples,</strong> each as a context and its target.</p>',
+    answer: '<p><strong>Five examples:</strong></p><ul><li>.. → f</li><li>.f → e</li><li>fe → r</li><li>er → n</li><li>rn → the end</li></ul><p>There is one for each of the 4 letters, and one for the end. The simulator does the same with “wrenton”.</p>'
+  });
+  TBT.turn('#t4', {
+    q: '<p>Someone <em>adds</em> the three letter vectors in place of joining them. The rows of the table are:</p><ul><li>f: (1.86, −0.28)</li><li>o: (−1.79, 0.88)</li><li>r: (−0.23, 0.33)</li></ul><p><strong>What is the sum for “for”? And for “rof”?</strong> Add the first numbers, then the second numbers.</p>',
+    answer: '<p><strong>(−0.16, 0.93) both times.</strong> A sum forgets the order. So the network could not tell “for” from “rof”.</p><p>Play the first run of the simulator, then the second, which has this mistake.</p><p><a class="btn" href="#v-flow" data-run="add">Watch it in the simulator</a></p>'
+  });
+  TBT.turn('#t3', {
+    q: '<p>You try 20 settings. You keep the one with the lowest validation loss.</p><p><strong>Is that lowest loss an honest forecast for new names?</strong></p>',
+    answer: '<p><strong>Not quite. It is a little too good.</strong> The winner of 20 is partly lucky: its setting happens to suit these validation names.</p><p>The test set was not used for any choice. So its number is not flattered. That is why there is a third part, used once at the end.</p>'
+  });
 
-  /* ---------------------------------------------------------------- figure 4: capacity */
-  (function () {
-    var SZ = [2, 8, 32, 64], TOT = 1200, dv = build(VAL, 3), sets = { 60: build(TRAIN.slice(0, 60), 3), 200: build(TRAIN, 3) }, store = {};
-    function group(st) { if (!store[st.data]) store[st.data] = SZ.map(function () { return { net: null, r: VZ.rng(5), i: 0, c: [] }; }); return store[st.data]; }
-    function rec(j, D) { j.c.push([j.i, j.net.loss(D), j.net.loss(dv)]); }
-    function work(st, n) {
-      var G = group(st), D = sets[st.data];
-      for (var q = 0; q < SZ.length && n > 0; q++) { var j = G[q]; if (!j.net) { j.net = Net(3, 6, SZ[q], 1); rec(j, D); } while (n > 0 && j.i < TOT) { j.net.step(D, 32, 0.5, j.r); j.i++; n--; if (j.i % 60 === 0) rec(j, D); } }
-    }
-    function best(j) { var b = 0; j.c.forEach(function (v, i) { if (v[2] < j.c[b][2]) b = i; }); return j.c[b]; }
-    VZ.stage('#v-cap', {
-      height: function (w) { return w < 640 ? 640 : 400; },
-      animate: true, state: { data: 60, h: 32 },
-      controls: [
-        { type: 'seg', key: 'h', label: 'Hidden units', options: SZ.map(function (v) { return [v, String(v)]; }), value: 32 },
-        { type: 'seg', key: 'data', label: 'Training names', options: [[60, '60'], [200, '200']] },
-        { type: 'button', label: 'Finish training now', testClicks: 1, onClick: function (st) { work(st, 1e9); } }
-      ],
-      init: function (st) { group(st); },
-      onChange: function (k, v, st, stage) { if (k === 'data') { group(st); if (!VZ.reduced) stage.play(); } },
-      tick: function (s, st) { work(st, 8); },
-      draw: function (ctx, s, st) {
-        var narrow = s.w < 640, A = narrow ? { x: 0, y: 56, w: s.w, h: 290 } : { x: 0, y: 56, w: s.w * 0.56, h: s.h - 62 }, B = narrow ? { x: 0, y: 396, w: s.w, h: 240 } : { x: s.w * 0.58, y: 56, w: s.w * 0.42 - 6, h: s.h - 62 }, G = group(st), j = G[SZ.indexOf(st.h)];
-        VZ.text(ctx, st.h + ' hidden units, ' + st.data + ' training names', 14, 16, { size: 13, weight: 700 });
-        VZ.legend(ctx, [{ label: 'training', color: C.blue }, { label: 'validation', color: C.amber }], 14, 38);
-        var P = VZ.plot(ctx, A, { xmin: 0, xmax: TOT, ymin: 0.2, ymax: 3.4, xlabel: 'training step', ylabel: 'loss' });
-        if (j.c.length) {
-          var xs = j.c.map(function (v) { return v[0]; }); VZ.curve(ctx, P, xs, j.c.map(function (v) { return v[1]; }), { color: C.blue }); VZ.curve(ctx, P, xs, j.c.map(function (v) { return v[2]; }), { color: C.amber });
-          var b = best(j); if (j.i > 0) { VZ.circle(ctx, P.X(b[0]), P.Y(b[2]), 7, { stroke: C.white, width: 2 }); VZ.label(ctx, 'lowest validation loss ' + VZ.fmt(b[2], 2), P.x + P.w - 6, P.y + 16, { align: 'right', size: 12 }); }
-        } else VZ.text(ctx, 'waiting: smaller sizes train first', P.x + P.w / 2, P.y + P.h / 2, { size: 12.5, color: C.dim, align: 'center' });
-        VZ.text(ctx, 'After the last step, by size', B.x + 14, B.y - (narrow ? 34 : 40), { size: 13, weight: 700 });
-        var Q = VZ.plot(ctx, B, { xmin: -0.4, xmax: 3.4, ymin: 0.2, ymax: 3.4, xticks: [0, 1, 2, 3], xfmt: function (v) { return String(SZ[v]); }, xlabel: 'hidden units', zero: false }), dn = VZ.range(4).filter(function (q) { return G[q].i >= TOT; });
-        [[1, C.blue], [2, C.amber]].forEach(function (q) { var yy = dn.map(function (d) { return G[d].c[G[d].c.length - 1][q[0]]; }); if (dn.length) { VZ.curve(ctx, Q, dn, yy, { color: q[1] }); VZ.dots(ctx, Q, dn, yy, { color: q[1], r: 5 }); dn.forEach(function (d, i) { VZ.text(ctx, VZ.fmt(yy[i], 2), Q.X(d), Q.Y(yy[i]) + (q[0] === 1 ? 15 : -14), { size: 11.5, mono: true, align: 'center', color: q[1] }); }); } });
-        if (dn.length < 4) VZ.text(ctx, dn.length + ' of 4 sizes done', B.x + 14, B.y - (narrow ? 14 : 18), { size: 12, color: C.dim });
-        else VZ.wrap(ctx, 'the space between the lines is the overfitting gap', B.x + 14, B.y - (narrow ? 20 : 24), s.w - B.x - 28, { size: 12, color: C.dim });
-      }
-    });
-  })();
+  TBT.check('#c1', { q: 'We have 27 symbols, and we want a context of 4 letters. How many rows does the count table need?',
+    options: ['108', '19,683', '531,441', '14,348,907'], answer: 2,
+    why: 'There are 27 choices for each of the 4 letters: 27 × 27 × 27 × 27 = 531,441. The value 108 would be 27 × 4, but the choices multiply. The value 19,683 belongs to 3 letters, and 14,348,907 to 5.' });
+  TBT.check('#c2', { q: 'You slide a window of 3 letters over the single name “dale”. How many examples do you get, and which context has the target l?',
+    options: ['4 examples, context “dal”', '5 examples, context “.da”', '5 examples, context “dal”', '2 examples, context “.da”'], answer: 1,
+    why: 'The targets are d, a, l, e and the end, so there are 5 examples. Before l stand only d and a, so one dot fills the window: “.da”. The context “dal” already holds the l. Its target is e.' });
+  TBT.check('#c3', { q: 'A model reads 4 letters, with 8 numbers for each letter. It has 100 hidden units and 27 symbols. How many weights does the hidden layer have, without the biases?',
+    options: ['800', '2,700', '32', '3,200'], answer: 3,
+    why: 'Four rows of 8 numbers are joined to 32 inputs. Each of the 100 units has one weight for each input: 32 × 100 = 3,200. The value 800 would forget the other three letters. 2,700 belongs to the output layer.' });
+  TBT.check('#c4', { q: 'Another model works with 1,000 symbols in place of 27. It knows nothing yet. Near which value should its first loss be?',
+    options: ['3.30', '6.91', '0', '1,000'], answer: 1,
+    why: 'Each symbol gets the probability 1/1,000, and −ln(1/1,000) = ln 1,000 = 6.91. The value 3.30 belongs to 27 symbols. A loss of 0 would mean that the model is always sure and always right.' });
+  TBT.check('#c5', { q: 'Four short runs reach these losses: rate 0.01 → 3.2, rate 0.1 → 2.7, rate 1 → 2.3, rate 10 → 9.0. Which rate do you choose for a long run?',
+    options: ['A little under 1', '0.01', '0.1', '10'], answer: 0,
+    why: 'Rate 1 gave the lowest loss, but at 10 the loss is worse than knowing nothing. So step back a little from the lowest point. At 0.1 the loss falls much more slowly, and at 0.01 it hardly moves.' });
+  TBT.check('#c6', { q: 'Two models trained on the same names. Model A ends with training loss 2.37 and validation loss 2.42. Model B ends with 0.63 and 2.49. What is wrong with each?',
+    options: ['A overfits, B underfits', 'Both overfit', 'A underfits, B overfits', 'Nothing is wrong with B, its training loss is low'], answer: 2,
+    why: 'A is poor even on the names it trained on, so it is too small: underfitting. B is very good on its training names and poor on new ones. The gap is 1.86. It learned the names by heart: overfitting.' });
+  TBT.check('#c7', { q: 'The context size is 3. One text ends with “brightmer”, another with “hammer”. The model predicts the next letter for both. How do the two predictions compare?',
+    options: ['The longer text gives a surer prediction', 'They differ, because the words differ', 'They are close, but not equal', 'They are exactly the same'], answer: 3,
+    why: 'In both cases the model reads “mer” and nothing else. The same input gives the same 27 probabilities. The letters before the window take no part in the computation.' });
 
-  /* ---------------------------------------------------------------- checkpoint */
   TBT.quiz('#quiz', [
     { q: 'You build a dataset from the single word “fen” with context size 2. How many examples do you get, and which one has the target n?',
       options: ['3 examples; context “fe”', '4 examples; context “fe”', '4 examples; context “.f”', '1 example; context “fe”'],

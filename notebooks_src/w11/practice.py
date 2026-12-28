@@ -88,7 +88,7 @@ print("✓ Exercise 2")
 #
 # <details><summary>Hint</summary>
 #
-# `torch.rand_like(x) >= p` is a mask that is true with probability `1 - p`.
+# `torch.rand_like(x)` gives a random number between 0 and 1 for each entry of `x`. So `torch.rand_like(x) >= p` is a mask that is true with probability `1 - p`.
 #
 # </details>
 

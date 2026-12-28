@@ -150,7 +150,7 @@ print("✓ Exercise 4")
 #
 # Remember: the columns are the places where $(1, 0)$ and $(0, 1)$ land. Write down three 2 × 2 matrices as NumPy arrays:
 #
-# - `quarter_turn`: rotates every arrow by 90° counterclockwise,
+# - `quarter_turn`: rotates every arrow by 90° counterclockwise (against the clock),
 # - `mirror`: reflects everything in the horizontal axis (up becomes down),
 # - `both`: does the quarter turn **first** and the mirror **second**. Compute it as a product.
 #
@@ -222,7 +222,7 @@ print("✓ Exercise 6")
 #
 # <details><summary>Hint</summary>
 #
-# In a group average the random parts nearly cancel, and what the group shares remains. So look at the mean of the verbs minus the mean of the others, and divide by its length. For the second function, compute the amounts of the known words with `X_known @ direction`, take the mean amount of each group, and use the average of those two means as the threshold.
+# In a group average the random parts nearly cancel, and what the group shares remains. So look at the mean of the verbs minus the mean of the others, and divide by its length. To pick the others, write `X[~is_verb]`: the sign `~` turns every `True` of a mask into `False`, and every `False` into `True`. For the second function, compute the amounts of the known words with `X_known @ direction`, take the mean amount of each group, and use the average of those two means as the threshold.
 #
 # </details>
 

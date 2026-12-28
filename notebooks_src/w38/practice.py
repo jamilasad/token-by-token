@@ -77,7 +77,7 @@ print("✓ Exercise 1")
 #
 # $$\text{idf}(t)=\ln\left(1+\frac{N-n_t+0.5}{n_t+0.5}\right)$$
 #
-# $N$ is the number of documents and $n_t$ is the number of documents that contain the term **at least once**.
+# $N$ is the number of documents and $n_t$ is the number of documents that contain the term **at least once**. The `idf` in the lesson notebook takes other arguments. Here the second argument is a list of tokenized documents.
 
 # %%
 def idf(term, token_lists):
@@ -103,7 +103,7 @@ print("✓ Exercise 2")
 #
 # $$\text{score}(q,d)=\sum_{t\in q}\text{idf}(t)\cdot\frac{f\,(k_1+1)}{f+k_1\left(1-b+b\,|d|/L\right)}$$
 #
-# Count each distinct query word once. $f$ is the number of times $t$ occurs in the document, $|d|$ is the document's length in tokens and $L$ is the average length.
+# Count each distinct query word once. $f$ is the number of times $t$ occurs in the document, $|d|$ is the document's length in tokens and $L$ is the average length. The BM25 functions of the lesson take other arguments. Here `query` is one string, so split it with `tokenize`.
 
 # %%
 def bm25_scores(query, token_lists, k1=1.5, b=0.75):
@@ -135,7 +135,7 @@ print("✓ Exercise 3")
 # %% [markdown]
 # ## Exercise 4 · Reciprocal rank fusion
 #
-# Write `rrf(rankings, k)`. `rankings` is a list of ranked lists of ids, best first. Return a list of `(id, points)` pairs sorted from most to fewest points. An id at position $r$ (starting at **1**) earns $1/(k+r)$ from each list that contains it. Break ties alphabetically.
+# Write `rrf(rankings, k)`. `rankings` is a list of ranked lists of ids, best first. Return a list of `(id, points)` pairs sorted from most to fewest points. An id at position $r$ (starting at **1**) earns $1/(k+r)$ from each list that contains it. Break ties alphabetically. The `rrf` in the lesson notebook returns only the ids. Here, return each id with its points.
 
 # %%
 def rrf(rankings, k=60):
@@ -148,7 +148,7 @@ def rrf(rankings, k=60):
     ### END SOLUTION
 
 # %%
-keyword = ["groups", "weather", "lost", "refunds", "luggage"]          # the two lists from the lesson figure
+keyword = ["groups", "weather", "lost", "refunds", "luggage"]          # two example lists from two searches
 vector = ["refunds", "changes", "weather", "luggage", "leave"]
 fused = rrf([keyword, vector])
 assert [d for d, _ in fused][:3] == ["refunds", "weather", "luggage"], "with k = 60, documents found by both lists should lead"
@@ -165,7 +165,7 @@ print("✓ Exercise 4  ", [(d, round(p, 4)) for d, p in fused])
 # - stop at the first passage that would push the total number of words over `budget`;
 # - otherwise add it.
 #
-# Return `(context, labels)`: `context` is a string in which each passage appears as `[S1] text`, one per line, numbered in order, and `labels` is a dictionary from `"S1"` to the document id. Labels do not count toward the budget.
+# Return `(context, labels)`: `context` is a string in which each passage appears as `[S1] text`, one per line, numbered in order, and `labels` is a dictionary from `"S1"` to the document id. Labels do not count toward the budget. The `assemble` in the lesson notebook has other inputs and another result. Here, skip a text only if it is exactly the same.
 
 # %%
 def assemble(passages, budget):

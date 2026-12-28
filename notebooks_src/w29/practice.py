@@ -275,5 +275,5 @@ print(f"✓ Exercise 6   exact match {right:.2f}, stopped by itself {stopped:.2f
 # **C.** You have budget to write either 2,000 examples of one task or 200 examples each of ten tasks. The assistant will face open-ended requests. Which do you choose?
 #
 # <!-- BEGIN SOLUTION -->
-# **Answer.** The ten tasks, with varied wording. The base model already has many skills, and tuning mostly teaches it the format and the habit of answering. Many near-identical examples teach a narrow pattern, as the one-phrasing experiment in the lesson showed. If the product did only one thing, the answer would be the reverse.
+# **Answer.** The ten tasks, with varied wording. The base model already has many skills, and tuning mostly teaches it the format and the habit of answering. Many near-identical examples teach a narrow pattern, as the one-wording experiment in the lesson showed. If the product did only one thing, the answer would be the reverse.
 # <!-- END SOLUTION -->

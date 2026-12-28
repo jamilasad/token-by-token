@@ -165,7 +165,7 @@ print("✓ Exercise 4   after two rounds %d%% of the weights are left" % (100 * 
 # %% [markdown]
 # ## Exercise 5 · Fit a power law with a floor
 #
-# Real loss curves often follow $L(n) = a\,n^{-b} + c$, where $c$ is an irreducible floor. For a fixed $c$, the values $\log(L - c)$ are a straight line in $\log n$. So try many values of $c$ and keep the best.
+# Real loss curves often follow $L(n) = a\,n^{-b} + c$, where $c$ is a floor: an error that more data cannot remove. For a fixed $c$, the values $\log(L - c)$ are a straight line in $\log n$. So try many values of $c$ and keep the best.
 #
 # Write `fit_with_floor(n, loss)`. For each candidate `c` in `np.linspace(0, 0.999 * loss.min(), 400)`, fit the line with `np.polyfit`, measure the squared error between the fitted curve $a\,n^{-b} + c$ and `loss` **relative to `loss`**, and return the best `(a, b, c)`.
 
@@ -198,6 +198,8 @@ print("✓ Exercise 5   the straight line looked fine on the data and promised f
 
 # %% [markdown]
 # ## Exercise 6 · How uncertain is the extrapolation?
+#
+# An **extrapolation** is a prediction outside the range of your data.
 #
 # Clean data are a luxury. Add 2 percent noise to each measurement and the fitted floor becomes much less certain. Write `extrapolate(n, loss, target, rng, repeats)`: repeat the fit `repeats` times, each time multiplying `loss` by `1 + 0.02 * rng.normal(size=len(n))`, and return an array with the predicted loss at `target` for each repeat.
 

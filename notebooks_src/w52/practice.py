@@ -276,8 +276,8 @@ print("✓ 8  schedule")
 #
 # | Pieces written without hint or solution | What to do |
 # |---|---|
-# | 7 or 8 | Take the harder challenges on the lesson page. |
-# | 4 to 6 | Repeat the missed ones in three days, then in ten. |
+# | 7 or 8 | Build the twelve pieces in the self-examination of the lesson page. |
+# | 4 to 6 | Repeat the missed ones in three days, then after a week. |
 # | 0 to 3 | Normal after a long gap. Do one a day for a week. |
 #
 # ## Think it through

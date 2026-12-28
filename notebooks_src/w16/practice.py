@@ -111,7 +111,7 @@ print("✓ Exercise 3")
 # %% [markdown]
 # ## Exercise 4 · One LSTM step
 #
-# Write a step for row vectors in a batch. The matrix `W` has shape `(d_in + d_h, 4 * d_h)`, and `b` has shape `(4 * d_h,)`. The four blocks of the result are, in this order: **input gate, forget gate, candidate, output gate**. That is the order PyTorch uses.
+# Write a step for row vectors in a batch. The matrix `W` has shape `(d_in + d_h, 4 * d_h)`, and `b` has shape `(4 * d_h,)`. The four blocks of the result are, in this order: **input gate, forget gate, candidate, output gate**. That is the order PyTorch uses. The `lstm_step` of the lesson notebook puts the forget gate first and lays out its matrix the other way round, so do not copy it: follow the order given here.
 #
 # <details><summary>Hint</summary>
 #

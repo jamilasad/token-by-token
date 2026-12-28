@@ -19,6 +19,20 @@
     white: '#FFFFFF'
   };
   VZ.series = [C.blue, C.amber, C.green, C.rose, C.violet, C.teal, C.orange];
+  /* The stylesheet is the source of the palette: the --vz-* variables colour the chrome around the canvas, and
+     the same values are copied in here, so the two cannot drift apart. The objects are filled in place, because
+     lesson scripts keep a reference to them. A page without those variables keeps the values above. */
+  var HUES = ['blue', 'amber', 'green', 'rose', 'violet', 'teal', 'orange'], onFill = '#0E1320';
+  VZ.readPalette = function () {
+    var cs; try { cs = window.getComputedStyle(document.documentElement); } catch (e) { return; }
+    function v(name) { return (cs.getPropertyValue(name) || '').trim(); }
+    Object.keys(C).forEach(function (k) { var x = v('--vz-' + k); if (/^#[0-9a-fA-F]{3,8}$|^rgb/.test(x)) C[k] = x; });
+    HUES.forEach(function (k, i) { VZ.series[i] = C[k]; });
+    var ink = v('--vz-on-fill'); if (/^#[0-9a-fA-F]{3,8}$/.test(ink)) onFill = ink;
+    var fs = v('--vz-font-sans'), fm = v('--vz-font-mono');
+    VZ.SANS = (fs ? fs + ', ' : '') + SANS; VZ.MONO = (fm ? fm + ', ' : '') + MONO;
+  };
+  VZ.readPalette();
 
   function report(msg) {
     (window.__tbtErrors = window.__tbtErrors || []).push(String(msg));
@@ -91,13 +105,14 @@
   /* diverging: -1 = rose, 0 = panel, +1 = blue */
   VZ.div = function (v) { v = VZ.clamp(v, -1, 1); return v >= 0 ? VZ.mix(C.panel, C.blue, v) : VZ.mix(C.panel, C.rose, -v); };
   /* readable text colour on top of a fill produced by seq/div */
-  VZ.on = function (fill) { var A = rgb(fill); return (0.299 * A[0] + 0.587 * A[1] + 0.114 * A[2]) > 150 ? '#0E1320' : C.ink; };
+  VZ.on = function (fill) { var A = rgb(fill); return (0.299 * A[0] + 0.587 * A[1] + 0.114 * A[2]) > 150 ? onFill : C.ink; };
 
   /* --------------------------------------------------------------- drawing */
-  function font(o) { return (o.weight || 500) + ' ' + (o.size || 13) + 'px ' + (o.mono ? MONO : SANS); }
+  function font(o) { return (o.weight || 500) + ' ' + (o.size || 13) + 'px ' + (o.mono ? VZ.MONO : VZ.SANS); }
   VZ.text = function (ctx, str, x, y, o) {
     o = o || {}; ctx.save();
     ctx.font = font(o); ctx.fillStyle = o.color || C.ink; ctx.textAlign = o.align || 'left'; ctx.textBaseline = o.base || 'middle';
+    if (o.mono) ctx.textRendering = 'optimizeSpeed';   /* code: the font must not join == or >= into one sign */
     if (o.alpha != null) ctx.globalAlpha *= VZ.clamp(o.alpha, 0, 1);
     if (o.rotate) { ctx.translate(x, y); ctx.rotate(o.rotate); ctx.fillText(String(str), 0, 0); }
     else ctx.fillText(String(str), x, y);
@@ -117,7 +132,7 @@
     ctx.restore(); return w;
   };
   VZ.audit = false; VZ.auditLog = []; VZ._audSeen = {}; VZ._aud = null;
-  VZ.measure = function (ctx, str, o) { o = o || {}; ctx.save(); ctx.font = font(o); var w = ctx.measureText(String(str)).width; ctx.restore(); return w; };
+  VZ.measure = function (ctx, str, o) { o = o || {}; ctx.save(); ctx.font = font(o); if (o.mono) ctx.textRendering = 'optimizeSpeed'; var w = ctx.measureText(String(str)).width; ctx.restore(); return w; };
   /* wrapped paragraph; returns the height used */
   VZ.wrap = function (ctx, str, x, y, maxW, o) {
     o = o || {}; var lh = o.lh || Math.round((o.size || 13) * 1.45), words = String(str).split(/\s+/), line = '', yy = y, lines = [];
@@ -162,6 +177,8 @@
     if (o.stroke) { ctx.strokeStyle = o.stroke; ctx.lineWidth = o.width || 1.5; ctx.stroke(); }
     ctx.restore();
   };
+  /* a plain rectangle: the same options as rrect, no corner radius */
+  VZ.rect = function (ctx, x, y, w, h, o) { VZ.rrect(ctx, x, y, w, h, 0, o); };
   VZ.rrect = function (ctx, x, y, w, h, r, o) {
     o = o || {}; r = Math.max(0, Math.min(r || 0, Math.abs(w) / 2, Math.abs(h) / 2));
     ctx.save(); if (o.alpha != null) ctx.globalAlpha *= VZ.clamp(o.alpha, 0, 1);
@@ -255,7 +272,8 @@
     strokeSet(ctx, { color: o.color || C.blue, width: o.width || 2.25, dash: o.dash, alpha: o.alpha });
     ctx.beginPath(); for (var i = 0; i < n; i++) { var px = P.X(xs[i]), py = P.Y(ys[i]); if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); } ctx.stroke(); ctx.restore();
   };
-  VZ.fn = function (ctx, P, f, o) { o = o || {}; var xs = VZ.linspace(P.xmin, P.xmax, o.n || 160); VZ.curve(ctx, P, xs, xs.map(f), o); };
+  /* a function over the plot; o.from and o.to draw only a part of it */
+  VZ.fn = function (ctx, P, f, o) { o = o || {}; var xs = VZ.linspace(o.from == null ? P.xmin : Math.max(P.xmin, o.from), o.to == null ? P.xmax : Math.min(P.xmax, o.to), o.n || 160); VZ.curve(ctx, P, xs, xs.map(f), o); };
   VZ.dots = function (ctx, P, xs, ys, o) {
     o = o || {}; ctx.save(); clipTo(ctx, { x: P.x - 6, y: P.y - 6, w: P.w + 12, h: P.h + 12 });
     for (var i = 0; i < xs.length; i++) { var col = typeof o.color === 'function' ? o.color(i) : (o.color || C.blue); VZ.circle(ctx, P.X(xs[i]), P.Y(ys[i]), o.r || 3.5, { fill: col, stroke: o.stroke, alpha: o.alpha }); }
@@ -380,6 +398,35 @@
 
   /* ----------------------------------------------------------------- stage */
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  /* Build-up helpers: nothing just appears. All of them read the seconds since the step began (s.stepT).
+     lin: a straight 0..1 progress (VZ.prog is the eased one). token: a value travels on a small plate from one
+     place to another while p goes from 0 to 1. pulse: a dot runs along a link. drawIn: whatever fn draws inside
+     the plot or box P appears from left to right. */
+  VZ.lin = function (t, dur, delay) { return VZ.clamp(((t || 0) - (delay || 0)) / (dur || 0.5), 0, 1); };
+  VZ.token = function (ctx, x1, y1, x2, y2, p, text, color) { if (p <= 0 || p >= 1) return; var K = VZ.colors, q = VZ.ease(p); VZ.label(ctx, text, VZ.lerp(x1, x2, q), VZ.lerp(y1, y2, q), { color: color || K.ink, size: 12, align: 'center', mono: true, fill: K.bg, stroke: color || K.ink }); };
+  VZ.pulse = function (ctx, x1, y1, x2, y2, p, color) { if (p > 0 && p < 1) VZ.circle(ctx, VZ.lerp(x1, x2, p), VZ.lerp(y1, y2, p), 4.5, { fill: color || VZ.colors.amber }); };
+  VZ.drawIn = function (ctx, P, p, fn) { ctx.save(); ctx.beginPath(); ctx.rect(P.x - 2, P.y - 4, (P.w + 4) * p, P.h + 8); ctx.clip(); fn(); ctx.restore(); };
+  /* A code listing on a board, for a simulator that runs code one line at a time (week 7, "The training loop,
+     line by line"). lines: array of strings. o = { head: a line above the numbered ones ('for step in range(2000):'),
+     pc: index of the line that runs next (amber frame), last: index of the line that just ran (green),
+     marks: { index: word } paints a line and writes the word at its right end: rose, or green for 'fixed',
+     size, rowH }. Returns { h: height used, rowY: function (i) }, so that an arrow can start at a line. */
+  VZ.listing = function (ctx, box, lines, o) {
+    o = o || {}; var K = VZ.colors, rh = o.rowH || 25, size = o.size || (box.w < 300 ? 12 : 12.5), off = o.head ? 1 : 0, n = lines.length + off, y0 = box.y + 14, x = box.x;
+    function rowY(i) { return y0 + (i + off) * rh; }
+    VZ.rrect(ctx, x - 4, box.y - 4, box.w + 8, n * rh + 14, 8, { fill: K.panel });
+    if (o.head) VZ.text(ctx, o.head, x + 6, y0, { size: size, mono: true, color: K.dim });
+    lines.forEach(function (str, i) {
+      var y = rowY(i), word = o.marks && o.marks[i], mark = word === 'fixed' ? K.green : K.rose;
+      if (word) VZ.rrect(ctx, x, y - 11, box.w, 22, 5, { fill: VZ.alpha(mark, 0.14) });
+      if (i === o.pc) VZ.rrect(ctx, x, y - 11, box.w, 22, 5, { fill: VZ.alpha(K.amber, 0.2), stroke: K.amber, width: 1.5 });
+      VZ.text(ctx, String(i + 1), x + 8, y, { size: 11, color: K.faint, mono: true });
+      VZ.text(ctx, str, x + 30, y + 0.5, { size: size, mono: true, color: word ? mark : i === o.last ? K.green : K.ink, weight: word || i === o.pc ? 700 : 500 });
+      if (word) VZ.text(ctx, word, x + box.w - 8, y + 0.5, { size: 11, color: mark, weight: 700, align: 'right' });
+    });
+    return { h: n * rh + 14, rowY: rowY };
+  };
+
   VZ.stages = [];
 
   VZ.stage = function (target, opts) {
@@ -396,6 +443,75 @@
     var head = el('div', 'viz-head'), top = el('div', 'viz-top'), rail = el('div', 'viz-rail'), say = el('div', 'viz-say'), watchEl = el('div', 'viz-watch');
     head.hidden = top.hidden = watchEl.hidden = true; say.setAttribute('aria-live', 'polite'); top.appendChild(rail); top.appendChild(say);
     wrap.appendChild(canvas); mount.appendChild(head); mount.appendChild(top); mount.appendChild(wrap); mount.appendChild(watchEl); mount.appendChild(stepCap); mount.appendChild(bar);
+    /* Two more parts, both empty unless the lesson asks for them: the row of runs under the header (opts.runs),
+       and the choice of a step that waits, under the narration (a step with ask). */
+    var runsEl = el('div', 'viz-runs'), askEl = el('div', 'viz-ask'); runsEl.hidden = askEl.hidden = true;
+    mount.insertBefore(runsEl, top); top.appendChild(askEl);
+    /* On a narrow board (under 620 px, where lessons stack their panels) the order is: picture, values, the step
+       buttons, then the rail and the narration: the stylesheet does this for .is-narrow. The buttons stand above
+       the words, so Next keeps its place whatever the length of the narration, and no room is kept empty.
+       On a wide board the words are above the picture. A step that waits needs more room there, for its options:
+       the box of the words has that room from the moment the question is asked, and then keeps it, so that Next
+       does not jump at the choice or after it. askHeight is set by the steps control. */
+    var narrow = false, wordsW = 0, baseH = 0, heldH = 0, measureWords = null, askHeight = null, holdWords = false;
+    function fitWords() {
+      var w = wrap.clientWidth; if (!w || top.hidden) return;
+      var nw = w < 620;
+      if (nw !== narrow) { narrow = nw; mount.classList.toggle('is-narrow', nw); wordsW = 0; lastFit = ''; tidy(); }
+      if (narrow || !holdWords) { if (top.style.minHeight) top.style.minHeight = ''; return; }
+      if (w !== wordsW) { wordsW = w; heldH = 0; baseH = narrow && measureWords ? measureWords() : 0; }
+      var ask = askHeight ? askHeight() : 0;   /* 0 unless the step on the board asks a question */
+      if (narrow && !ask) { top.style.minHeight = ''; baseH = Math.max(baseH, Math.ceil(top.getBoundingClientRect().height)); }   /* a narration that depends on the state may be longer than it was when measured */
+      if (!narrow) heldH = Math.max(heldH, ask);
+      var need = Math.max(narrow ? baseH : heldH, ask);
+      top.style.minHeight = need ? need + 'px' : '';
+    }
+    /* The bar always has the same three groups, in this order: the step buttons, then everything else that is clicked
+       (choices, switches, action buttons), then everything that is dragged or typed, laid out as an even grid.
+       A group with nothing to show is hidden. The grid gets as many columns as fit the bar with a comfortable
+       track, chosen so that no knob is left alone on a line: 3 knobs are 3 across or stacked, never 2 + 1. */
+    var navG = el('div', 'vc-group vc-nav'), optG = el('div', 'vc-group vc-opts'), gridG = el('div', 'vc-group vc-grid');
+    bar.appendChild(navG); bar.appendChild(optG); bar.appendChild(gridG);
+    function textW(node, str) {   /* natural width of a text in the node's own font, whatever the layout is now */
+      var cs = getComputedStyle(node), m = VZ._mctx || (VZ._mctx = document.createElement('canvas').getContext('2d'));
+      m.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      return m.measureText(str == null ? node.textContent : str).width;
+    }
+    var lastFit = '';
+    function tidy() {
+      [navG, optG, gridG].forEach(function (g) {
+        var n = 0; for (var i = 0; i < g.children.length; i++) if (!g.children[i].hidden) n++;
+        g.hidden = !n; if (g === gridG) g.setAttribute('data-n', n);
+      });
+      /* a knob marked row: true takes a line of its own; the others share the columns */
+      var cells = [], n = 0; for (var i = 0; i < gridG.children.length; i++) { var ch = gridG.children[i]; if (!ch.hidden) { cells.push(ch); if (!ch._row) n++; } }
+      var box = bar.clientWidth ? bar : gridG, bw = box.clientWidth; if (!cells.length || !bw) return;   /* on a narrow board the bar has no box of its own */
+      n = n || 1;
+      var rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, bcs = getComputedStyle(box);
+      var avail = bw - parseFloat(bcs.paddingLeft) - parseFloat(bcs.paddingRight), og = 1.9 * rem, ig = 0.65 * rem, lab = 0, body = 0;
+      cells.forEach(function (cell) {
+        var l = cell.querySelector('.vc-label'), o = cell.querySelector('output');
+        if (l) lab = Math.max(lab, textW(l));
+        body = Math.max(body, o ? 7 * rem + ig + 4 + Math.max(textW(o, cell._long || o.textContent), parseFloat(o.style.minWidth) * textW(o, '0') || 0) : 10 * rem);
+      });
+      /* Two arrangements. Short labels sit beside their track (label, track, value). Long labels sit above it,
+         so that knobs with long names still stand side by side instead of in a tall stack. */
+      var colsFor = function (need) {
+        var most = Math.max(1, Math.min(opts.knobCols || 4, n, Math.floor((avail + og) / (need + og)))), cols = 1, c;
+        for (c = most; c > 1 && cols === 1; c--) if (n % c === 0) cols = c;                 /* full rows */
+        for (c = most; c > 2 && cols === 1; c--) if (n % c >= 2) cols = c;                  /* or a last row of two or more */
+        if (cols === 1 && n > 4 && most > 1) cols = most;                                  /* many knobs: a short last row beats a tall stack */
+        return cols;
+      };
+      var needSide = Math.ceil(Math.min(lab, avail * 0.45) + ig + body), needTop = Math.ceil(Math.max(Math.min(lab, avail), body));
+      var cS = colsFor(needSide), cT = colsFor(needTop), top = lab > 6.5 * rem || (cS === 1 && cT > 1);
+      var cols = top ? cT : cS, need = top ? needTop : needSide;
+      var fit = cols + '|' + need + '|' + top + '|' + Math.round(avail) + '|' + (box === bar);
+      if (fit === lastFit) return; lastFit = fit;
+      gridG.classList.toggle('is-top', top);
+      gridG.style.setProperty('--cols', cols); gridG.style.setProperty('--need', need + 'px');
+      gridG.style.maxWidth = box === bar ? Math.round(cols * (need + 10 * rem) + (cols - 1) * og) + 'px' : '';   /* on a narrow board the grid is a row of its own, edge to edge */
+    }
     stepCap.hidden = true; stepCap.setAttribute('aria-live', 'polite');
     if (opts.title) { head.hidden = false; head.appendChild(el('span', 'viz-kind', opts.kind || 'Simulator')); head.appendChild(el('span', 'viz-name', opts.title)); }
     var lastSay = null, lastWatch = null;
@@ -405,8 +521,47 @@
     canvas.setAttribute('aria-label', opts.label || (capEl ? capEl.textContent.trim() : 'Interactive figure'));
     var ctx = canvas.getContext('2d'), dpr = 1, st = Object.assign({}, opts.state || {});
     var S = { w: 0, h: 0, t: 0, dt: 0, rdt: 0, stepT: 99, state: st, pointer: { x: -9999, y: -9999, down: false, inside: false }, playing: false, reduced: reduced, colors: C, prevStep: 0 };
-    var api = { id: id, el: fig, canvas: canvas, state: st, S: S, opts: opts };
+    var api = { id: id, el: fig, canvas: canvas, state: st, S: S, opts: opts, mount: mount };
+    mount.addEventListener('pointerenter', function () { hoverStage = api; });
+    mount.addEventListener('pointerleave', function () { if (hoverStage === api) hoverStage = null; });
+    mount.addEventListener('pointerdown', function () { usedStage = api; });
+    mount.addEventListener('focusin', function () { usedStage = api; });
     var stepStart = -1e9, ctrls = [], raf = 0, last = 0, visible = true, kickUntil = 0, dirty = true, failed = false, playBtn = null;
+    var stepHides = null, firstStep = null;   /* set by the steps control */
+
+    /* ---- runs ----
+       runs: [['ok', 'The loop as written'], ['plus', 'Plus in place of minus', 'broken'], ...] puts a row of buttons
+       under the header: several ways to play the same simulator. st.run holds the id of the chosen run; draw, say
+       and reset read it. Choosing a run starts the simulator again from its first step, as Reset does, and Reset
+       keeps the run. A third item marks a run in which something is wrong on purpose. stage.run(id) chooses one. */
+    var curRun = null, runList = null;
+    if (opts.runs && opts.runs.length) {
+      runList = opts.runs.map(function (r) { return Array.isArray(r) ? r : [r, String(r)]; });
+      curRun = st.run == null ? runList[0][0] : st.run; st.run = curRun;
+      runsEl.hidden = false; runsEl.setAttribute('role', 'group'); runsEl.setAttribute('aria-label', 'Run');
+      runsEl.appendChild(el('span', 'viz-runs-label', opts.runsLabel || 'Run'));
+      var runBtns = runList.map(function (r) {
+        var b = el('button', 'viz-run' + (r[2] ? ' is-broken' : ''), r[1]); b.type = 'button';
+        if (r[2]) { b.setAttribute('aria-label', r[1] + ' (a run with a mistake)'); b.title = 'A run with a mistake'; }
+        b.addEventListener('click', function () { pickRun(r[0]); }); runsEl.appendChild(b); return b;
+      });
+      var syncRuns = function () { runBtns.forEach(function (b, i) { b.setAttribute('aria-pressed', runList[i][0] === curRun ? 'true' : 'false'); }); };
+      var pickRun = function (rid) {
+        curRun = rid; st.run = rid; syncRuns();
+        if (api.keys) api.keys('reset');
+        else { try { if (opts.reset) opts.reset(st, api); } catch (e) { report(id + ' reset: ' + e); } }
+        changed('run');
+      };
+      api.run = function (rid) { if (runList.some(function (r) { return r[0] === rid; })) pickRun(rid); };
+      syncRuns();
+      /* self-test: every other run is played with every control, then the first run is put back */
+      var runRec = { key: 'run', sync: syncRuns };
+      runRec.test = function () {
+        runList.forEach(function (r, ri) { if (!ri) return; pickRun(r[0]); paint(); ctrls.forEach(function (c) { if (c !== runRec && c.test) c.test(); }); });
+        pickRun(runList[0][0]); paint();
+      };
+      ctrls.push(runRec);
+    }
 
     function heightFor(w) {
       if (typeof opts.height === 'function') return Math.round(opts.height(w));
@@ -471,6 +626,13 @@
         inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step || 'any'; inp.value = st[c.key];
         var f = c.fmt || function (v) { return String(Math.round(v * 100) / 100); };
         out.textContent = f(st[c.key]); node.appendChild(lab); node.appendChild(inp); node.appendChild(out);
+        /* reserve room for the longest value the knob can show, so the track does not change length while it is dragged */
+        try {
+          var probe = [c.min, c.max, st[c.key]], stp = +c.step, cnt = stp > 0 ? Math.round((c.max - c.min) / stp) : 0;
+          if (cnt > 0 && cnt <= 240) for (var pi = 1; pi < cnt; pi++) probe.push(+(c.min + pi * stp).toFixed(6));
+          var longest = probe.reduce(function (m, v) { var t = String(f(v)); return t.length > m.length ? t : m; }, '00');
+          out.style.minWidth = Math.min(14, longest.length) + 'ch'; node._long = longest;
+        } catch (e) {}
         inp.addEventListener('input', function () { st[c.key] = parseFloat(inp.value); out.textContent = f(st[c.key]); changed(c.key); });
         rec.sync = function () { if (parseFloat(inp.value) !== st[c.key]) inp.value = st[c.key]; out.textContent = f(st[c.key]); };
         rec.test = function () { [c.min, c.max, (c.min + c.max) / 2, c.value == null ? c.min : c.value].forEach(function (v) { inp.value = v; inp.dispatchEvent(new Event('input')); paint(); }); };
@@ -518,52 +680,141 @@
            steps: [{ say: 'html' | function (st), set: {key: value} | function (st, stage) }, ...]  a guided simulator:
            a clickable rail, narration above the picture, Next / Back / Reset (and Play with play: ms), keys n b r.
            Other controls may carry from: n (shown from step n on) or at: [n, m] (shown only at those steps). */
-        var key = c.key || 'step', list = c.steps || null, count = list ? list.length : (c.count || (c.captions ? c.captions.length : 1));
+        /* steps may also be one list for each run: steps: { ok: [...], plus: [...] }, keyed by the ids of opts.runs.
+           A run with a mistake is usually shorter, and a step that waits may ask something else in each run. The
+           rail, the count and Next follow the list of the run on the board. */
+        var key = c.key || 'step', lists = (c.steps && !Array.isArray(c.steps) && typeof c.steps === 'object') ? c.steps : null, list = lists ? null : (c.steps || null), count = 0;
+        var useRun = function () {
+          if (lists) list = lists[st.run] || lists[Object.keys(lists)[0]] || [];
+          count = list ? list.length : (c.count || (c.captions ? c.captions.length : 1));
+        };
+        useRun();
+        var everyStep = lists ? Object.keys(lists).reduce(function (a, k) { return a.concat(lists[k] || []); }, []) : (list || []);
+        var maxCount = lists ? Math.max.apply(null, Object.keys(lists).map(function (k) { return (lists[k] || []).length; }).concat([1])) : count;
         if (st[key] == null) st[key] = 0;
         node = el('div', 'vc vc-steps'); var prev = el('button', 'vc-btn', 'Back'), pos = el('span', 'vc-pos'), next = el('button', 'vc-btn is-primary', list ? 'Next \u25B8' : 'Next');
         prev.type = next.type = 'button';
         if (list) { node.appendChild(next); node.appendChild(prev); } else { node.appendChild(prev); node.appendChild(pos); node.appendChild(next); }
-        var segs = [], timer = 0, playB = null, resetB = null, st0 = null;
+        var segs = [], timer = 0, playB = null, resetB = null, replayB = null, st0 = null;
         var stopPlay = function () { if (timer) { clearInterval(timer); timer = 0; if (playB) playB.textContent = '\u25B6 Play'; } };
-        var applySet = function (i) {
-          var sp = list && list[i]; if (!sp || !sp.set) return;
-          var o = typeof sp.set === 'function' ? sp.set(st, api) : sp.set;
+        /* A step may wait for a choice: ask: { options: ['A', 'B'], answer: 0, why: 'html' | function (st, pick),
+           set: {...}, dur: seconds }. Next stays off until the reader picks once. Then, right or wrong, the right
+           option is marked, the narration gives the reason (why) and Next works. st.pick is the option chosen at
+           the step on the board (null before the choice). The step clock starts again at the pick, so that draw can show the
+           result being made, and ask.set is applied at the pick, as set is applied when the step is entered.
+           A jump forward stops at the first step that has no answer yet. Reset forgets the answers. */
+        var picks = {}, askFor = -1, askMark = '', askUI = null, fitSay = null, askH = {}, askW = 0;
+        var asks = function (i) { return (list && list[i] && list[i].ask) || null; };
+        var waitAt = function (i) { return !!asks(i) && picks[i] == null; };
+        var gate = function (i) { for (var j = 0; j < i; j++) if (waitAt(j)) return j; return i; };
+        var hasAsk = everyStep.some(function (sp) { return !!(sp && sp.ask); });
+        if (hasAsk) { holdWords = true; if (st.pick === undefined) st.pick = null; }
+        var whyOf = function (a, j) { var t = ''; try { t = typeof a.why === 'function' ? a.why(st, j) : (a.why || ''); } catch (e) { report(id + ' ask.why: ' + e); } return t; };
+        var askBuild = function (a, into) {   /* the options, and one short line beside them: what to do, then how it went */
+          var row = el('div', 'viz-ask-opts'), hint = el('span', 'viz-ask-hint', 'Choose one. Then Next works.');
+          row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Choose an answer');
+          var btns = (a.options || []).map(function (o) { var b = el('button', 'viz-ask-opt'); b.type = 'button'; b.innerHTML = o; row.appendChild(b); return b; });
+          into.appendChild(row); into.appendChild(hint);
+          return { btns: btns, hint: hint };
+        };
+        var askMarks = function () {   /* show what was chosen and what is right */
+          var i = st[key], a = asks(i), got = picks[i]; if (!a || !askUI) return;
+          askUI.btns.forEach(function (b, j) {
+            b.classList.toggle('is-right', got != null && j === a.answer); b.classList.toggle('is-wrong', got != null && j === got && j !== a.answer);
+            if (got == null) { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-label'); return; }
+            b.setAttribute('aria-disabled', 'true');
+            if (j === a.answer || j === got) b.setAttribute('aria-label', b.textContent + (j !== a.answer ? ': your answer, not right' : j === got ? ': your answer, right' : ': the right answer'));
+          });
+          askUI.hint.textContent = got == null ? 'Choose one. Then Next works.' : got === a.answer ? 'Right.' : 'Not right. The tick marks the right answer.';   /* said in words too, not by colour alone */
+          askEl.classList.toggle('is-done', got != null);
+        };
+        var askNudge = function () {   /* Next was asked for before the choice: point at the options */
+          if (!askUI || !askUI.btns.length) return; try { askUI.btns[0].focus(); } catch (e) {}
+          askEl.classList.remove('is-nudged'); void askEl.offsetWidth; askEl.classList.add('is-nudged');
+        };
+        var putSet = function (set) {
+          var o = typeof set === 'function' ? set(st, api) : set;
           if (o) Object.keys(o).forEach(function (k) { st[k] = o[k]; if (opts.onChange) { try { opts.onChange(k, st[k], st, api); } catch (e) { report(id + ' onChange(' + k + '): ' + e); } } });
         };
+        var applySet = function (i) {
+          var sp = list && list[i]; if (!sp) return;
+          if (sp.set) putSet(sp.set);
+          if (sp.ask && sp.ask.set && picks[i] != null) putSet(sp.ask.set);
+        };
         var go = function (i, force) {
-          i = VZ.clamp(i, 0, count - 1); if (i === st[key] && !force) return;
+          i = VZ.clamp(i, 0, count - 1); if (hasAsk) i = gate(i);
+          if (i === st[key] && !force) return;
           S.prevStep = st[key]; st[key] = i; stepStart = performance.now(); S.stepT = reduced ? 99 : 0;
+          if (hasAsk) st.pick = picks[i] == null ? null : picks[i];
           applySet(i); ctrls.forEach(function (k) { if (k.sync) k.sync(); }); changed(key);
-          api.kick(opts.stepDuration == null ? 2.2 : opts.stepDuration);
+          var spd = list && list[i] && list[i].dur;   /* dur: seconds this step's animation runs */
+          if (asks(i) && picks[i] != null) spd = asks(i).dur;
+          api.kick(spd ? spd + 0.5 : (opts.stepDuration == null ? 2.2 : opts.stepDuration));
+        };
+        var pick = function (j, again) {   /* one choice for each visit of the step; again: the self-test tries every option */
+          var i = st[key], a = asks(i); if (!a || !(j >= 0 && j < a.options.length) || (picks[i] != null && !again)) return false;
+          picks[i] = j; st.pick = j; stepStart = performance.now(); S.stepT = reduced ? 99 : 0;
+          applySet(i); changed('pick');
+          api.kick(a.dur ? a.dur + 0.5 : (opts.stepDuration == null ? 2.2 : opts.stepDuration)); return true;
+        };
+        /* Heights are measured on copies of the words that are never shown: the rail, the narration and, for a
+           step that waits, its options. A step that waits is measured twice, with its question and with its reason. */
+        var sayOf = function (sp) { var html = ''; try { html = typeof sp.say === 'function' ? sp.say(st, api) : (sp.say || ''); } catch (e) {} return html; };
+        var ghostTop = function (html, a) {
+          var t = el('div', 'viz-top'), s2 = el('div', 'viz-say'); s2.innerHTML = html; t.appendChild(rail.cloneNode(true)); t.appendChild(s2);
+          if (a) { var g = el('div', 'viz-ask'); askBuild(a, g); t.appendChild(g); }
+          return t;
+        };
+        var ghostMax = function (tops) {
+          var box = el('div', 'viz-ghost'), hMax = 0; box.setAttribute('aria-hidden', 'true'); box.style.width = top.offsetWidth + 'px';
+          tops.forEach(function (t) { box.appendChild(t); }); mount.appendChild(box);
+          tops.forEach(function (t) { hMax = Math.max(hMax, t.offsetHeight); }); mount.removeChild(box);
+          return hMax ? hMax + 2 : 0;
         };
         if (list) {
+          measureWords = function () { return ghostMax(list.filter(function (sp) { return !sp.ask; }).map(function (sp) { return ghostTop(sayOf(sp), null); })); };
+          askHeight = function () {
+            var i = st[key], a = asks(i); if (!a) return 0;
+            if (askW !== top.offsetWidth) { askW = top.offsetWidth; askH = {}; }
+            if (askH[i] == null) askH[i] = ghostMax([ghostTop(sayOf(list[i]), a), ghostTop(whyOf(a, a.answer), a)]);
+            return askH[i];
+          };
+        }
+        if (list) {
           top.hidden = false;
-          list.forEach(function (sp, i) { var b = el('button', 'viz-seg'); b.type = 'button'; b.setAttribute('aria-label', 'Go to step ' + (i + 1) + ' of ' + count); b.addEventListener('click', function () { stopPlay(); go(i); }); rail.appendChild(b); segs.push(b); });
+          VZ.range(maxCount).forEach(function (i) { var b = el('button', 'viz-seg'); b.type = 'button'; b.setAttribute('aria-label', 'Go to step ' + (i + 1) + ' of ' + count); b.addEventListener('click', function () { stopPlay(); go(i); }); rail.appendChild(b); segs.push(b); });
           if (c.play) {
             playB = el('button', 'vc-btn', '\u25B6 Play'); playB.type = 'button';
             playB.addEventListener('click', function () {
               if (timer) { stopPlay(); return; }
               if (st[key] >= count - 1) go(0, true);
               playB.textContent = '\u275A\u275A Pause';
-              timer = setInterval(function () { if (st[key] >= count - 1) stopPlay(); else go(st[key] + 1); }, typeof c.play === 'number' ? c.play : 1800);
+              timer = setInterval(function () { if (st[key] >= count - 1 || waitAt(st[key])) stopPlay(); else go(st[key] + 1); }, typeof c.play === 'number' ? c.play : 1800);
             });
             node.appendChild(playB);
           }
+          /* a step that builds something over time (it has dur) can be watched again */
+          replayB = el('button', 'vc-btn vc-replay'); replayB.innerHTML = '\u21BB<span class="vc-word"> Replay</span>'; replayB.setAttribute('aria-label', 'Replay this step'); replayB.type = 'button'; replayB.hidden = true;   /* on a phone only the sign is shown */
+          replayB.addEventListener('click', function () { stopPlay(); go(st[key], true); });
+          node.appendChild(replayB);
           resetB = el('button', 'vc-btn', 'Reset'); resetB.type = 'button';
           resetB.addEventListener('click', function () {
             stopPlay(); if (st0) Object.keys(st0).forEach(function (k) { st[k] = st0[k]; });
+            picks = {}; askFor = -1; if (curRun != null) st.run = curRun;   /* the answers are forgotten; the run stays */
+            if (lists) { useRun(); askH = {}; wordsW = 0; segs.forEach(function (b, i) { b.hidden = i >= count; b.setAttribute('aria-label', 'Go to step ' + (i + 1) + ' of ' + count); }); }
             try { if (opts.reset) opts.reset(st, api); } catch (e) { report(id + ' reset: ' + e); }
             go(0, true);
           });
           node.appendChild(resetB); node.appendChild(pos);
-          var keys = el('span', 'vc-keys'); keys.innerHTML = '<kbd>n</kbd><kbd>b</kbd><kbd>r</kbd>'; keys.title = 'Keyboard, when this simulator has the focus: n next, b back, r reset'; node.appendChild(keys);
-          mount.addEventListener('keydown', function (e) {
-            var tg = e.target && e.target.tagName; if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
-            var kk = (e.key || '').toLowerCase();
-            if (kk === 'n') { stopPlay(); go(st[key] + 1); } else if (kk === 'b') { stopPlay(); go(st[key] - 1); } else if (kk === 'r') resetB.click();
-          });
+          var keys = el('span', 'vc-keys'); keys.innerHTML = '<span>Keys</span><kbd>n</kbd><kbd>b</kbd><kbd>r</kbd>'; keys.title = 'Keyboard: n next, b back, r reset. The keys go to the simulator under the pointer, or to the one you used last.'; node.appendChild(keys);
+          api.keys = function (act) { if (act === 'next') { stopPlay(); if (waitAt(st[key])) askNudge(); go(st[key] + 1); } else if (act === 'back') { stopPlay(); go(st[key] - 1); } else if (act === 'reset') resetB.click(); };
         }
         prev.addEventListener('click', function () { stopPlay(); go(st[key] - 1); }); next.addEventListener('click', function () { stopPlay(); go(st[key] + 1); });
+        stepHides = function (d) { return d.at ? d.at.indexOf(st[key]) < 0 : d.from != null ? st[key] < d.from : false; };
+        firstStep = function () {   /* see "first look" below */
+          if (st[key] !== 0 || Object.keys(picks).length || !(list && list[0] && list[0].dur)) return;
+          stepStart = performance.now(); S.stepT = 0; api.kick(list[0].dur + 0.5);
+        };
         rec.key = key;
         rec.sync = function () {
           pos.textContent = list ? (st[key] + 1) + ' / ' + count : 'Step ' + (st[key] + 1) + ' of ' + count; prev.disabled = st[key] <= 0; next.disabled = st[key] >= count - 1;
@@ -572,28 +823,68 @@
             segs.forEach(function (b, i) { b.className = 'viz-seg' + (i < st[key] ? ' is-done' : i === st[key] ? ' is-on' : ''); });
             var sp = list[st[key]] || {}, html = '';
             try { html = typeof sp.say === 'function' ? sp.say(st, api) : (sp.say || ''); } catch (e) { report(id + ' say: ' + e); }
+            if (asks(st[key]) && picks[st[key]] != null) html = whyOf(asks(st[key]), picks[st[key]]);   /* after the choice the narration gives the reason */
             if (html !== lastSay) { lastSay = html; say.innerHTML = html; if (VZ.onSay) VZ.onSay(say); }
-            ctrls.forEach(function (k) { var d = k.def; if (d && k.node && (d.from != null || d.at)) k.node.hidden = d.at ? d.at.indexOf(st[key]) < 0 : st[key] < d.from; });
+            if (replayB) replayB.hidden = !sp.dur;
+            var a = asks(st[key]), refit = html !== fitSay; fitSay = html;
+            if (waitAt(st[key])) next.disabled = true;
+            next.title = waitAt(st[key]) ? 'Choose an answer first' : '';
+            if (mount.classList.contains('is-asking') !== !!a) mount.classList.toggle('is-asking', !!a);   /* on a phone the question stands under the picture */
+            if (askFor !== st[key]) {   /* a new step: take the old choice away and build this step's, if it has one */
+              askFor = st[key]; askEl.innerHTML = ''; askEl.hidden = !a; askUI = null; askMark = ''; refit = true;
+              if (a) { askUI = askBuild(a, askEl); askUI.btns.forEach(function (b, j) { b.addEventListener('click', function () { pick(j); }); }); if (VZ.onSay) VZ.onSay(askEl); }
+            }
+            var mk = a ? st[key] + ':' + picks[st[key]] : '';
+            if (mk !== askMark) { askMark = mk; askMarks(); refit = true; }
+            if (a && picks[st[key]] != null && replayB) replayB.hidden = !a.dur;
+            if (refit && (narrow || holdWords)) fitWords();
+            var shown = false;   /* refit the bar only when a control appeared or left */
+            ctrls.forEach(function (k) { var d = k.def; if (d && k.node && (d.from != null || d.at)) { var h = stepHides(d); if (!h && d.when) { try { h = !d.when(st, api); } catch (e) {} } if (k.node.hidden !== h) { k.node.hidden = h; shown = true; } } });
+            if (shown) tidy();
           }
         };
+        if (lists) segs.forEach(function (b, i) { b.hidden = i >= count; });
         rec.afterInit = function () { st0 = {}; Object.keys(st).forEach(function (k) { var v = st[k]; if (v === null || typeof v !== 'object') st0[k] = v; }); applySet(st[key]); };
         rec.sync(); api.goStep = go;
-        if (list && count === 1) { next.hidden = prev.hidden = pos.hidden = rail.hidden = true; if (keys) keys.hidden = true; }   /* one step: narration and Reset only */
+        if (list && maxCount === 1) mount.classList.add('one-step');   /* run by its own buttons: on a phone they stand where Next would */
+        if (list && maxCount === 1) { next.hidden = prev.hidden = pos.hidden = rail.hidden = true; if (keys) keys.hidden = true; }   /* one step: narration and Reset only */
         rec.test = function () {
-          for (var i = 0; i < count; i++) { go(i); [0, 0.2, 0.5, 1, 99].forEach(function (t) { S.stepT = t; paint(); }); }
+          for (var i = 0; i < count; i++) {
+            go(i); var end = (list && list[i] && list[i].dur) || 0; [0, 0.2, 0.5, 1, 99].concat(end ? [0.12, 0.3, 0.45, 0.6, 0.72, 0.85, 0.95].map(function (f) { return f * end; }) : []).forEach(function (t) { S.stepT = t; paint(); }); S.stepT = 99;
+            var qa = asks(i);   /* a step that waits is answered with every option in turn, the right one last, so the walk can go on */
+            if (qa) (qa.options || []).map(function (_, j) { return j; }).filter(function (j) { return j !== qa.answer; }).concat([qa.answer]).forEach(function (j) {
+              pick(j, true); [0, 0.2, 0.5, 1, 99].concat(qa.dur ? [0.3, 0.6, 0.85].map(function (f) { return f * qa.dur; }) : []).forEach(function (t) { S.stepT = t; paint(); }); S.stepT = 99;
+            });
+          }
           for (i = count - 1; i >= 0; i--) { go(i); S.stepT = 99; paint(); }
           if (resetB) { resetB.click(); paint(); }
         };
       } else { report(id + ': unknown control type ' + c.type); return; }
       if (c.title) node.title = c.title;
-      rec.node = node; ctrls.push(rec); bar.appendChild(node);
+      /* when: function (st, stage) shows a control only while it returns true (a button that belongs to one run,
+         or to the end of a run). Use it for what the step number cannot say; from and at are for steps. A control
+         with both is shown only when both agree: at its steps, and while when returns true. */
+      if (c.when) {
+        var sync0 = rec.sync;
+        rec.sync = function () {
+          if (sync0) sync0();
+          var hide = false; try { hide = !c.when(st, api); } catch (e) { report(id + ' when: ' + e); }
+          if (!hide && stepHides && (c.from != null || c.at)) hide = stepHides(c);
+          if (node.hidden !== hide) { node.hidden = hide; tidy(); }
+        };
+      }
+      rec.node = node; ctrls.push(rec);
+      if (c.row) { node._row = true; node.style.gridColumn = '1 / -1'; }
+      (c.type === 'steps' ? navG : (c.type === 'slider' || c.type === 'text') ? gridG : optG).appendChild(node);
     }
     if (opts.animate) {
-      playBtn = el('button', 'vc vc-btn vc-play', 'Pause'); playBtn.type = 'button'; playBtn.addEventListener('click', api.toggle); bar.appendChild(playBtn);
+      playBtn = el('button', 'vc vc-btn vc-play', 'Pause'); playBtn.type = 'button'; playBtn.addEventListener('click', api.toggle);
       S.playing = !reduced; syncPlay();
     }
     (opts.controls || []).forEach(addControl);
-    if (!bar.children.length) bar.hidden = true;
+    if (playBtn) optG.insertBefore(playBtn, optG.firstChild);   /* Pause leads the other run buttons (One step, Restart) */
+    if (!navG.children.length && !optG.children.length && !gridG.children.length) bar.hidden = true;
+    if (!navG.children.length) mount.classList.add('no-steps');   /* on a phone its main buttons stand where Next would */
 
     /* ---- pointer ---- */
     if (opts.onPointer) {
@@ -611,12 +902,27 @@
     }
 
     /* ---- lifecycle ---- */
-    if (window.ResizeObserver) new ResizeObserver(function () { if (size()) request(); }).observe(wrap);
+    /* resize on the next frame: changing the canvas inside the observer's own callback makes the browser report a "ResizeObserver loop" */
+    if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(function () { tidy(); if (size()) request(); }); }).observe(wrap);
     else window.addEventListener('resize', function () { if (size()) request(); });
-    if (window.IntersectionObserver) new IntersectionObserver(function (en) { visible = en[0].isIntersecting; if (visible) request(); }, { rootMargin: '120px' }).observe(wrap);
+    if (window.IntersectionObserver) new IntersectionObserver(function (en) { visible = en[en.length - 1].isIntersecting; if (visible) request(); }, { rootMargin: '120px' }).observe(wrap);
+    /* First look: a first step that builds something over time (it has dur) is played once, when most of the board
+       has come into view and nobody has used the simulator yet. Until then the board shows the finished picture. */
+    if (window.IntersectionObserver && !reduced && !/[?&]selftest/.test(location.search)) {
+      var look = new IntersectionObserver(function (en) {
+        if (!en[en.length - 1].isIntersecting) return; look.disconnect();
+        if (firstStep) { try { firstStep(); } catch (e) { report(id + ' first look: ' + e); } }
+      }, { threshold: 0.6 });
+      look.observe(canvas);
+    }
     try { if (opts.init) opts.init(st, api); } catch (e) { report(id + ' init: ' + e); }
     ctrls.forEach(function (c) { if (c.afterInit) c.afterInit(); });
     ctrls.forEach(function (c) { if (c.sync) c.sync(); });
+    tidy(); api.tidy = tidy;
+    /* the words: their place and their height follow the width of the board, and the fonts once they have arrived */
+    if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(fitWords); }).observe(wrap);
+    api.tidy = function () { tidy(); wordsW = 0; fitWords(); };
+    fitWords();
     size(); request();
 
     /* Exercises every control, pointer path and a few seconds of animation so that a broken
@@ -649,11 +955,34 @@
     return api;
   };
 
-  /* Drives every figure at seven widths from phone to desktop (including the common layout breakpoints), with the text audit on.
+  /* Keys n, b and r drive one simulator: the one that holds the focus, else the one under the pointer, else the
+     one the reader used last while part of it is still on screen. A key typed into a field is never taken. */
+  var hoverStage = null, usedStage = null;
+  function onScreen(s) { var r = s.mount.getBoundingClientRect(); return r.bottom > 0 && r.top < (window.innerHeight || 0) && r.width > 0; }
+  document.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    var t = e.target, tg = t && t.tagName; if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA' || (t && t.isContentEditable)) return;
+    /* the letter typed; on a keyboard layout without Latin letters, the position of the key */
+    var kk = /^[a-z]$/i.test(e.key || '') ? e.key.toLowerCase() : (e.code || '').replace(/^Key/, '').toLowerCase();
+    var act = kk === 'n' ? 'next' : kk === 'b' ? 'back' : kk === 'r' ? 'reset' : ''; if (!act) return;
+    var m = t && t.closest ? t.closest('.viz-stage') : null, s = null;
+    if (m) s = VZ.stages.filter(function (x) { return x.mount === m; })[0];
+    if (!s || !s.keys) s = hoverStage && hoverStage.keys ? hoverStage : (usedStage && usedStage.keys && onScreen(usedStage) ? usedStage : null);
+    if (!s) return;
+    s.keys(act); e.preventDefault();
+  });
+
+  /* Repaint every board when the theme changes (the palette may differ) and once the web fonts have arrived
+     (the first frames are drawn with the fallback font). */
+  VZ.repaint = function () { VZ.readPalette(); VZ.stages.forEach(function (s) { try { s.tidy(); s.paint(); } catch (e) {} }); };
+  if (window.MutationObserver) new MutationObserver(VZ.repaint).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(VZ.repaint, function () {});
+
+  /* Drives every figure at eight widths from phone to the widest page setting (including the common layout breakpoints), with the text audit on.
      Text that leaves the board or is under 11 px is reported as a layout error (at most three per figure and width). */
   VZ.selfTest = function (widths) {
     VZ.audit = true; VZ.auditLog = []; VZ._audSeen = {};
-    widths = widths || [338, 420, 578, 620, 640, 700, 900];
+    widths = widths || [338, 420, 578, 620, 640, 700, 900, 1152];
     VZ.stages.forEach(function (s) { (s.opts.testWidths || widths).forEach(function (w) { s._test(w); }); });
     VZ.audit = false;
     var count = {};

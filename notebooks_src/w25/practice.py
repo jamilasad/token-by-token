@@ -168,7 +168,7 @@ assert abs(needed(1e9, 0.2, 0.5) - 32) < 1e-6, "with b = 0.2, halving y takes 2^
 print("✓ Exercise 5   with b = 0.05, halving takes", f"{needed(1, 0.05, 0.5):,.0f}", "times as much")
 
 # %% [markdown]
-# ## Exercise 6 · The compute-optimal size
+# ## Exercise 6 · The best model size
 #
 # Take the illustrative loss formula from the lesson page:
 #
@@ -206,10 +206,10 @@ print("✓ Exercise 6")
 # **A.** You have money for one run. Your plan says a 3-billion model on 60 billion tokens. You own only 10 billion tokens of good text. What are your options, and what does each one cost you?
 #
 # <!-- BEGIN SOLUTION -->
-# **Answer.** You can train a smaller model on the text you have, which wastes part of the budget and lands near the balanced point for that amount of data. You can read the text several times, which helps for a few passes and then brings overfitting. Or you can loosen the quality filters or buy more text, which changes what the model learns. The compute-optimal ratio assumes that fresh tokens are free, and here they are not.
+# **Answer.** You can train a smaller model on the text you have, which wastes part of the budget and lands near the best size for that amount of data. You can read the text several times, which helps for a few passes and then brings overfitting. Or you can loosen the quality filters or buy more text, which changes what the model learns. The ratio of about twenty tokens per parameter assumes that fresh tokens are free, and here they are not.
 # <!-- END SOLUTION -->
 #
-# **B.** A company wants to serve a model to millions of users for a year. Why might it train a model *smaller* than the compute-optimal size, on more tokens?
+# **B.** A company wants to serve a model to millions of users for a year. Why might it train a model *smaller* than the best size for the training budget, on more tokens?
 #
 # <!-- BEGIN SOLUTION -->
 # **Answer.** The scaling study counts only training cost. Every answer generated later costs operations in proportion to the number of parameters. With heavy use, serving costs exceed training costs, and a smaller model trained for longer gives nearly the same quality at a lower price per answer.

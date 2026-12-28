@@ -183,7 +183,7 @@ print("✓ Exercise 5   exact for 100 random pairs of distributions")
 # Write `best_draft_length(a, c, k_max)` returning `(k, speedup)`: the length between 0 and `k_max` with the most tokens per unit of time, and that rate. (With `k = 0` the rate is 1: plain decoding.)
 
 # %%
-def best_draft_length(a, c, k_max=12):
+def best_draft_length(a, c, k_max=16):
     ### BEGIN SOLUTION
     rates = [sum(a ** i for i in range(k + 1)) / (1 + k * c) for k in range(k_max + 1)]
     best = int(np.argmax(rates))

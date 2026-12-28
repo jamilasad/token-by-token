@@ -151,7 +151,7 @@ print("✓ Exercise 4")
 #
 # A colleague shows you a classifier that reaches high test accuracy. The strange part: the labels in this dataset are **coin flips**. Nothing can predict them, so an honest test accuracy is about 0.5.
 #
-# Read their pipeline below. It has one bug.
+# Read their pipeline below. It has one bug. The bug causes a **leak**: information from the test set gets into the training set.
 
 # %%
 def nearest_neighbor_accuracy(train_x, train_y, test_x, test_y):
@@ -218,7 +218,7 @@ print("✓ Exercise 5   split first, oversample second (and only the training pa
 # %% [markdown]
 # ## The experiment runner
 #
-# The next two exercises use the runner from the lesson notebook, in a shorter form. It trains `len(seeds)` tiny pre-norm transformers side by side to sort 8 digits, and returns one test accuracy per seed. Read the `Config`: those are the knobs you can study.
+# The next two exercises use a shorter runner than the lesson notebook, with some other settings. It trains `len(seeds)` tiny pre-norm transformers side by side to sort 8 digits, and returns one test accuracy per seed. Read the `Config`: those are the knobs you can study.
 
 # %%
 VOCAB, LENGTH = 10, 8

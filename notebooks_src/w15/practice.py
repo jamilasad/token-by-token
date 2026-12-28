@@ -203,7 +203,7 @@ print(f"✓ Exercise 5   bigram {bigram:.2f}, network {val:.2f}")
 #
 # Write `lr_search(rates, steps)`. For each rate: set `torch.manual_seed(0)`, build a fresh `NeuralLM(3, 6, 64)`, train it on `X3, Y3`, and record the loss on the **whole** training set afterwards. Return the list of losses.
 #
-# Then write `pick(rates, losses)`: return the largest rate that is strictly smaller than the rate with the lowest loss. That is the "one step back from the cliff" rule. If the lowest loss belongs to the smallest rate, return that rate.
+# Then write `pick(rates, losses)`: return the largest rate that is strictly smaller than the rate with the lowest loss. That is the lesson's advice: take a rate a little under the one with the lowest loss. If the lowest loss belongs to the smallest rate, return that rate.
 
 # %%
 def lr_search(rates, steps=100):

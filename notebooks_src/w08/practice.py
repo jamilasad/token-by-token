@@ -298,7 +298,7 @@ print("✓ Exercise 6")
 # **Answer.** The hidden outputs are $\tanh(0) = 0$, and the output weights are 0. The gradient that reaches a hidden neuron is multiplied by its output weight, which is 0, so all hidden weights receive exactly zero. The output weights receive the error times the hidden outputs, again zero. Only the output bias moves, and nothing else ever will. Starting from equal but non-zero weights is not much better: all hidden neurons get the same gradients and stay copies of each other. That is why weights start at small random numbers.
 # <!-- END SOLUTION -->
 #
-# **B.** Every Value gets created after its sources. How could you use this to find a valid order without the recursive `visit`?
+# **B.** Every Value gets created after its sources. How could you use this to find a valid order without the recursive `visit`? Recursive means that a function calls itself.
 #
 # <!-- BEGIN SOLUTION -->
 # **Answer.** Give each Value a serial number from a counter when it is created. A Value's serial number is always larger than those of its sources, so sorting the Values of the graph from the largest number to the smallest gives a valid backward order. You still need to find which Values belong to the graph, but that can be done in any order, for example with a loop and a to-do list.

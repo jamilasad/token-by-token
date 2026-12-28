@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Week 30 · Practice: LoRA and low rank
 #
-# Six exercises, from rebuilding a matrix out of simple pieces to serving two adapters from one base.
+# Six exercises, from rebuilding a matrix out of simple pieces to serving several thin pairs from one base.
 #
 # **How it works**
 #
@@ -190,19 +190,19 @@ assert losses[4] < 0.01 * start, "extra rank does no harm here"
 print("✓ Exercise 5")
 
 # %% [markdown]
-# ## Exercise 6 · One base, many adapters
+# ## Exercise 6 · One base, many thin pairs
 #
 # A provider keeps one frozen base in memory and serves a different small correction for each customer. Write `forward_mixed(W, adapters, x, who)`:
 #
 # - `W` has shape `(out, in)` and is shared,
-# - `adapters` is a list of `(A, B)` pairs, already scaled,
-# - `x` has shape `(batch, in)` and `who[i]` is the index of the adapter for row `i`.
+# - `adapters` is a list of thin pairs `(A, B)`, already scaled (libraries call such a pair an adapter; it is not the adapter network of the lesson),
+# - `x` has shape `(batch, in)` and `who[i]` is the index of the pair for row `i`.
 #
-# Return outputs of shape `(batch, out)`, where row `i` uses `W + B A` of its own adapter. Do it **without** building any full-size `B @ A`, and with no Python loop over the rows.
+# Return outputs of shape `(batch, out)`, where row `i` uses `W + B A` of its own pair. Do it **without** building any full-size `B @ A`, and with no Python loop over the rows.
 #
 # <details><summary>Hint</summary>
 #
-# Stack the adapters: `As` has shape `(n, r, in)`, so `As[who]` has shape `(batch, r, in)`. `torch.einsum("bri,bi->br", As[who], x)` applies each row's own `A`. Then apply each row's own `B` in the same way.
+# Stack the pairs: `As` has shape `(n, r, in)`, so `As[who]` has shape `(batch, r, in)`. `torch.einsum("bri,bi->br", As[who], x)` applies each row's own `A`. Then apply each row's own `B` in the same way.
 #
 # </details>
 
@@ -224,9 +224,9 @@ out = forward_mixed(W, adapters, xb, who)
 assert out.shape == (6, 12), f"wrong shape {tuple(out.shape)}"
 for i, w in enumerate(who.tolist()):
     A, B = adapters[w]
-    assert torch.allclose(out[i], (W + B @ A) @ xb[i], atol=1e-4), f"row {i} should use adapter {w}"
+    assert torch.allclose(out[i], (W + B @ A) @ xb[i], atol=1e-4), f"row {i} should use pair {w}"
 full, small = 4 * W.numel(), W.numel() + sum(A.numel() + B.numel() for A, B in adapters)
-print(f"✓ Exercise 6   four merged copies would store {full} numbers; one base plus adapters stores {small}")
+print(f"✓ Exercise 6   four merged copies would store {full} numbers; one base plus thin pairs stores {small}")
 
 # %% [markdown]
 # ## Think it through

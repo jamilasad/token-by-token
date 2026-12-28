@@ -135,7 +135,7 @@ print("✓ Exercise 3   share of normal draws beyond 2 in size:", round(share_cl
 #
 # <details><summary>Hint</summary>
 #
-# Get the totals with `keepdims=True`. Then use `np.where(totals == 0, 1, totals)` to replace the zeros by 1 before you divide: a row of zeros divided by 1 stays zeros.
+# Get the totals with `keepdims=True`. Then use `np.where(totals == 0, 1, totals)` to replace the zeros by 1 before you divide. With three inputs, `np.where(mask, a, b)` takes the item of `a` where the mask is `True`, and the item of `b` elsewhere. A row of zeros divided by 1 stays zeros.
 #
 # </details>
 

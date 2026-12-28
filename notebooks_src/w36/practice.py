@@ -144,6 +144,8 @@ print("✓ Exercise 4")
 # ## Exercise 5 · Retry with feedback
 #
 # Write `ask(model, prompt, schema, attempts)`. `model` is a function from a prompt to a text. Use `extract_json` and `problems`. If the answer is valid, return the record. Otherwise call the model again with the **original** prompt plus an extra paragraph that contains every problem found (if no JSON was found, say `no JSON object found`). After `attempts` failed calls return `None`.
+#
+# The lesson keeps all earlier problems in the prompt. Here you write the other version: each new prompt starts again from the original and names only the **latest** problems. The prompt stays short, but the model can forget an earlier correction. The arguments of the lesson's `ask` are also different: here `model` comes first, and you pass the `schema`.
 
 # %%
 def ask(model, prompt, schema, attempts=3):

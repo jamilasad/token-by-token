@@ -9,7 +9,7 @@
 # - Run the check cell underneath. It prints a tick when your code is right, and an assertion error with a message when it is not.
 # - Stuck for more than ten minutes? Open the hint. Stuck after the hint? Read the matching part of the lesson notebook, close it, and write the code from memory.
 #
-# A compact attention module is given, because you wrote it last week. Everything else is yours.
+# A compact attention module is given, because you wrote it in week 18. Everything else is yours.
 
 # %%
 import math

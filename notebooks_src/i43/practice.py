@@ -20,6 +20,8 @@ import numpy as np
 #
 # When a person mentions the same email twice, a labeler needs to see that it is the same one. Write `redact(text)`, which replaces each **distinct** email address with `[EMAIL_1]`, `[EMAIL_2]`, … in order of first appearance. Addresses that differ only in capital letters count as the same.
 #
+# The lesson's `redact` writes `[EMAIL]` without a number. Here each address gets a number.
+#
 # <details><summary>Hint</summary>
 #
 # `EMAIL.sub` accepts a function that receives the match and returns the replacement. Keep a dictionary from the lower-case address to its number.
@@ -77,6 +79,8 @@ print("✓ Exercise 2")
 # ## Exercise 3 · Kappa
 #
 # Write Cohen's kappa for two lists of labels that may have **more than two** categories. Chance agreement is the sum over categories of (share given by `a`) × (share given by `b`). If chance agreement is 1, return 0.
+#
+# The lesson's `kappa` works only for pass and fail. Do not copy it here.
 
 # %%
 def kappa(a, b):

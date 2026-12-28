@@ -26,6 +26,8 @@ import numpy as np
 # - set `status` to `"ok"`, or to `"error"` if the block raised an exception, and let the exception continue;
 # - append the dict to `self.finished` when the block ends, whatever happened.
 #
+# The lesson's `Tracer` is different. Here `parent` is a name, not an id. `status` is only `"ok"` or `"error"`.
+#
 # <details><summary>Hint</summary>
 #
 # Push the dict on `self.stack`, then `try: yield s`, `except Exception: ...; raise`, `finally: ...`. The `finally` part sets the end time, pops the stack and appends.
@@ -198,6 +200,8 @@ print("✓ Exercise 4")
 #
 # - `psi(p, q)` for two arrays of bin shares: $\sum_i (q_i - p_i)\ln(q_i/p_i)$. Replace every share below `1e-4` by `1e-4` first, so that empty bins do not give infinity.
 # - `ks(a, b)` for two samples: the largest absolute difference between their cumulative curves, checked at every observed value.
+#
+# The lesson's `psi` takes two samples and makes the bins itself. This `psi` takes the bin shares.
 #
 # <details><summary>Hint</summary>
 #

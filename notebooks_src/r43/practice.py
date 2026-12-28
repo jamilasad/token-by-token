@@ -48,7 +48,7 @@ def toy_forward(x, W, b):
 W_test = torch.tensor([[1.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
 h, out = toy_forward(torch.tensor([[1.0, 0.0, 0.0], [0.0, 0.5, 0.0]]), W_test, torch.zeros(3))
 assert h.shape == (2, 2) and out.shape == (2, 3), "h is (batch, m) and the output is (batch, n)"
-assert torch.allclose(out, torch.tensor([[1.0, 0.0, 0.0], [0.0, 0.5, 0.0]])), "feature 2 points against feature 0, so ReLU should cut its output to zero"
+assert torch.allclose(out, torch.tensor([[1.0, 0.0, 0.0], [0.0, 0.5, 0.0]])), "feature 3 points against feature 1, so ReLU should cut the output of feature 3 to zero"
 
 def train_toy(n, m, p, steps=1200, seed=0):
     g = torch.Generator().manual_seed(seed)
@@ -188,6 +188,8 @@ print("✓ Exercise 4")
 #
 # `pattern` has shape `(n, T, T)`: attention of one head on `n` sequences. `x` holds the tokens, and in sequence `i` a block of length `P[i]` repeats. No token occurs twice inside a block.
 #
+# In this exercise, `t`, `j` and every position are indexes in the code, counted from 0.
+#
 # Write `induction_score(pattern, x, P)`: over all positions `t >= P[i]`, the average total attention from `t` to positions `j` with `1 <= j <= t` whose **previous** token `x[i, j-1]` equals the current token `x[i, t]`.
 #
 # <details><summary>Hint</summary>
@@ -218,7 +220,7 @@ def make_repeats(n, g):
 
 x_small = torch.tensor([[5, 6, 7, 5, 6, 7]])
 ideal = torch.zeros(1, 6, 6); ideal[0, 3, 1] = ideal[0, 4, 2] = ideal[0, 5, 3] = 1.0
-assert abs(induction_score(ideal, x_small, torch.tensor([3])) - 1.0) < 1e-6, "position 3 (token 5) should look at position 1, the place after the earlier 5"
+assert abs(induction_score(ideal, x_small, torch.tensor([3])) - 1.0) < 1e-6, "index 3 (token 5) should look at index 1, the place after the earlier 5"
 uniform = torch.tril(torch.ones(6, 6)) / torch.arange(1, 7)[:, None]
 expected = (1 / 4 + 1 / 5 + 1 / 6) / 3
 assert abs(induction_score(uniform[None], x_small, torch.tensor([3])) - expected) < 1e-6, "uniform attention should score low"

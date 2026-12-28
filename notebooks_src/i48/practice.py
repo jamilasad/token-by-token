@@ -190,6 +190,8 @@ print("✓ Exercise 5")
 # You have the model's score (log-probability) for every candidate secret, and you know which one was planted. Write `exposure(scores, planted)` returning `(rank, bits)`: the rank is 1 plus the number of candidates with a **strictly higher** score, and the bits are $\log_2(\text{number of candidates}) - \log_2(\text{rank})$.
 #
 # Then write `leaks(all_scores, planted, limit)`: for several canaries (a list of score arrays and a list of positions), return the positions in the list whose exposure is at least `limit` bits. This is the check that would stop a release.
+#
+# The lesson's `exposure` takes a model and a name. This one takes the scores and the position of the planted secret.
 
 # %%
 def exposure(scores, planted):

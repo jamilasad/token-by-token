@@ -23,160 +23,384 @@
 </head>
 <body data-page="lesson" data-id="w27">
 <main id="main">
-<article class="lesson">
+<article class="lesson v2 say-plain">
 
 <header class="lesson-head">
   <h1>Evaluating language models</h1>
-  <p class="lede">A new version of a model scores 82% and the old one scored 80%. Is it better? Most people say yes and move on. This week you learn what to ask first: 82% of what, measured how, on how many questions, and had the model seen them before?</p>
+  <p class="lede">A new version of a model scores 82&nbsp;%, and the old one scored 80&nbsp;%. Is it better? Most people say yes and move on. This week you learn what to ask first. 82&nbsp;% of what? Measured how? On how many questions? And had the model seen them before?</p>
 </header>
 
+<section id="before">
+  <h2>Before you start</h2>
+  <p>This lesson uses four ideas from earlier weeks. <mark>Click one for a one-minute recap.</mark> It opens beside the lesson, so you keep your place.</p>
+  <ol id="prereq"></ol>
+</section>
+
 <section id="where">
-  <h2>Where we are</h2>
-  <p>You can now prepare data, train a model, budget the run and choose an architecture. Every one of those choices was justified by the words “it works better”. This week is about earning those words. It closes the pretraining phase, and from here on you will use its tools every week, because fine-tuning, retrieval and agents all raise the same question.</p>
-  <p>By the end of the week you will be able to:</p>
+  <h2>The plan for this week</h2>
+  <p>You can now prepare data, train a model, plan its cost and choose an architecture. Each of these choices had one reason: “it works better”. This week you learn how to check that claim.</p>
+  <p>One question leads the whole week: <mark>the new model scores 82&nbsp;%, the old one 80&nbsp;%. Is it better?</mark></p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 168" role="img" aria-label="Two bars on one scale. The new model reaches 82 percent, the old model 80 percent. The question under them: is it better?">
+      <text x="116" y="42" text-anchor="end" font-size="16">new model</text><rect x="128" y="22" width="248" height="30" rx="6" class="card"/><rect x="128" y="22" width="203" height="30" rx="6" class="fx"/><text x="385" y="43" font-size="16" font-weight="700">82 %</text>
+      <text x="116" y="88" text-anchor="end" font-size="16">old model</text><rect x="128" y="68" width="248" height="30" rx="6" class="card"/><rect x="128" y="68" width="198" height="30" rx="6" class="fn"/><text x="385" y="89" font-size="16" font-weight="700">80 %</text>
+      <rect x="128" y="118" width="184" height="34" rx="13" class="chip"/><text x="220" y="141" text-anchor="middle" font-size="17" class="chip-t">Is it better?</text>
+    </svg>
+    <figcaption><strong>Two scores on the same 500 questions.</strong> The longer bar looks like an answer. Each section of this week adds a reason to doubt it, or a reason to trust it. The recap shows the two bars again, with the answer.</figcaption>
+  </figure>
+  <p>The story has four stops:</p>
+  <ol class="storymap scene">
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M8 54h46" class="axis"/><rect x="13" y="42" width="9" height="12" rx="2" class="fw"/><rect x="26" y="18" width="9" height="36" rx="2" class="fw"/><rect x="39" y="30" width="9" height="24" rx="2" class="fw"/><rect x="70" y="10" width="40" height="44" rx="5" class="card"/><path d="M80 32l8 9 13-18" class="so" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><strong>What do you measure?</strong><span>How well it predicts text, or how often it is right.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><rect x="8" y="20" width="28" height="26" rx="5" class="card"/><path d="M15 29h14M15 37h14" class="border" style="stroke-width:3"/><circle cx="60" cy="20" r="8" class="dim"/><path d="M45 50a15 16 0 0 1 30 0z" class="dim"/><path d="M98 20v-8" class="axis"/><rect x="84" y="20" width="28" height="26" rx="6" class="chip"/><circle cx="92.5" cy="32" r="3" class="fw"/><circle cx="103.5" cy="32" r="3" class="fw"/></svg><strong>Who decides?</strong><span>A rule, a person or another model.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M12 44h96" class="axis"/><path d="M18 42C42 42 44 10 60 10s18 32 42 32" class="border" style="stroke-width:3"/><path d="M38 54h44M38 50v8M82 50v8" class="sw" stroke-width="2.5" stroke-linecap="round" fill="none"/><circle cx="60" cy="54" r="4" class="fw"/></svg><strong>How sure are you?</strong><span>With other questions, every score moves a little.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><rect x="12" y="14" width="22" height="30" rx="4" class="card"/><rect x="37" y="14" width="22" height="30" rx="4" class="card"/><rect x="62" y="14" width="22" height="30" rx="4" class="fb"/><rect x="87" y="14" width="22" height="30" rx="4" class="card"/><path d="M12 54h97" class="axis"/><path d="M17 23h12M17 30h8M42 23h12M42 30h8M92 23h12M92 30h8" class="axis" style="stroke-width:2.5"/></svg><strong>Was it fair?</strong><span>Leaked questions, and a good record of every answer.</span></li>
+  </ol>
+  <p>This week closes the pretraining phase. From here on you will use these tools every week. Fine-tuning, retrieval and agents all raise the same question. By the end of the week you will be able to:</p>
   <ul class="objectives">
     <li>Convert between loss, bits per token and perplexity, and say when two perplexities may be compared.</li>
     <li>Score answers with exact match, token F1, tests and rubrics, and predict how each can mislead.</li>
-    <li>Use a model as a judge, detect its biases and check it against people with Cohen’s kappa.</li>
-    <li>Put a confidence interval on any score and compare two systems question by question.</li>
-    <li>Explain how leaked test questions inflate a score, and design a small evaluation that avoids it.</li>
+    <li>Use a model as a judge, find its biases, and check it against people with Cohen’s kappa.</li>
+    <li>Put a confidence interval on any score, and compare two systems question by question.</li>
+    <li>Explain how leaked test questions raise a score, and design a small evaluation that avoids them.</li>
+  </ul>
+  <h3>What the colors mean</h3>
+  <p>Every picture this week uses the same colors:</p>
+  <ul class="points">
+    <li class="x"><span class="k k-x">Blue</span>: system A, or answer A.</li>
+    <li class="n"><span class="k k-n">Orange</span>: system B, or answer B.</li>
+    <li class="o"><span class="k k-o">Green</span>: right, or the true value that we trust.</li>
+    <li class="w"><span class="k k-w">Amber</span>: the number that we compute now.</li>
+    <li class="e"><span class="k k-e">Rose</span>: wrong, biased, or a mistake.</li>
+    <li class="b"><span class="k k-b">Violet</span>: remembered, not solved.</li>
   </ul>
 </section>
 
-<section id="perplexity">
-  <h2>Perplexity in practice</h2>
-  <p>There are two kinds of measurement. An <span class="term">intrinsic</span> measure looks at the model’s own objective: how well does it predict text? A <span class="term">task</span> measure looks at what comes out: is the answer right, does the program run?</p>
-  <p>You know the intrinsic one from week 12. Give the model a text it has not seen and look at the probability \(p\) it gave to each token that really came next. The surprise of one token is \(-\log_2 p\) bits: probability \(\tfrac12\) costs 1 bit, probability \(\tfrac18\) costs 3. Average the surprise and you have <span class="term">bits per token</span>. The training loss is the same number with the natural logarithm, so bits = loss / 0.693. <span class="term">Perplexity</span> undoes the logarithm: \(2^{\text{bits}} = e^{\text{loss}}\). A perplexity of 8 means that the model was, on average, as unsure as if it had to choose among 8 equally likely tokens.</p>
+<section id="perplexity" class="step" data-min="18">
+  <h2>How surprised is it?</h2>
+  <p class="why"><b>Why now</b> The cheapest measure needs no questions at all. We start there.</p>
+  <p>There are two kinds of measures:</p>
+  <ul class="points">
+    <li>An <span class="term">intrinsic</span> measure looks at the model’s own job. How well does it predict text?</li>
+    <li>A <span class="term">task</span> measure looks at what comes out. Is the answer right? Does the program run?</li>
+  </ul>
+  <p>This section is about the first kind. Give the model a text that it has not seen. For each <a data-recap="w13-3" href="w13-tokenization.html#bpe">token</a> that really came next, look at the probability that the model gave to it. <mark>A small probability is a big surprise.</mark></p>
+  <div id="t1"></div>
 
   <figure class="viz" id="v-ppl">
     <div class="viz-stage"></div>
-    <figcaption><strong>From probabilities to perplexity.</strong> A word-level bigram model was trained by counting, with a little smoothing, on twelve short sentences inside this page. Choose a test sentence and step through: the probability of each word, its surprise in bits, the average, and the perplexity.</figcaption>
+    <figcaption><strong>From probability to perplexity.</strong> A small model counted which word follows which word in twelve short sentences. A little smoothing gives every other word a small chance too. Press Next to see the probability of each word, its surprise in bits, the average and the perplexity. In the last step, tap the words to find the most expensive one. Everything is computed in this page.</figcaption>
   </figure>
 
-  <p>Try the shuffled sentence, then the one with an unexpected ending. A single very unlikely word lifts the whole average. The shuffled sentence scores worse than a uniform guess, because a trained model puts its probability on orders that make sense and leaves little for the others. Perplexity is cheap, needs no labels and moves smoothly during training, so it is the right tool for watching a run and for comparing scaling experiments (week 25). It has two limits.</p>
-  <ul>
-    <li><strong>It depends on the tokenizer.</strong> A model with longer tokens makes fewer, harder predictions, so its perplexity per token is higher even if it is equally good. Compare per character or per byte, on the same text.</li>
-    <li><strong>It is not usefulness.</strong> It rewards predicting text and does not ask whether the text is true, helpful or safe. After instruction tuning (week 29) a model often has a worse perplexity on web text and is far more useful.</li>
+  <p>You saw one measurement in three units. Write \(p\) for the probability of the token that really came next:</p>
+  <div class="math-block">\[ {\kw{\text{bits per token}} = \text{average of } {-\log_2 p}} \qquad\allowbreak {\kw{\text{perplexity}} = 2^{\text{bits}} = e^{\text{loss}}} \]</div>
+  <ul class="points">
+    <li class="w"><strong>Bits per token.</strong> This is the average surprise. A probability of 1/2 costs 1&nbsp;bit, and 1/8 costs 3&nbsp;bits.</li>
+    <li class="w"><strong>Loss.</strong> The <a data-recap="w12-4" href="w12-language-models.html#nll">training loss</a> is the same number with the natural logarithm. So bits = loss / 0.693.</li>
+    <li class="w"><strong>Perplexity.</strong> It undoes the logarithm. A perplexity of 8 means: on average, the model was as unsure as with 8 equally likely tokens.</li>
   </ul>
-</section>
+  <p>Perplexity is cheap, it needs no labels, and it moves smoothly during training. So it is the right tool for watching a run. It is also right for comparing <a data-recap="w25-4" href="w25-compute-scaling.html#power">scaling experiments</a>.</p>
 
-<section id="benchmarks">
-  <h2>Benchmarks and how they are scored</h2>
-  <p>A <span class="term">benchmark</span> is a fixed set of questions with a fixed way of scoring them. The scoring decides what can be asked.</p>
+  <h3>Two limits of perplexity</h3>
+  <p><strong>It depends on the tokenizer.</strong> Two equally good models read the same text of 1,000 characters. Both need 1,200 bits for it. But they cut it into different numbers of tokens:</p>
   <table>
-    <thead><tr><th>Format</th><th>How it is scored</th><th>Typical weakness</th></tr></thead>
+    <thead><tr><th>Tokens in the text</th><th>Per token</th><th>Per character</th></tr></thead>
     <tbody>
-      <tr><td>Multiple choice</td><td>Pick the option the model gives the highest probability, or let it write a letter</td><td>Results depend on the prompt, the order of options and how option length is treated; some questions can be guessed from the options alone</td></tr>
-      <tr><td>Short answer</td><td>Exact match or token F1 against a reference</td><td>Punishes correct answers in other words</td></tr>
-      <tr><td>Code</td><td>Run it against tests</td><td>Weak tests accept wrong programs</td></tr>
-      <tr><td>Long answer</td><td>People or a judge model with a rubric</td><td>Costly, or biased</td></tr>
+      <tr><td>400 short tokens</td><td>3.00 bits, perplexity 8.0</td><td>1.20 bits</td></tr>
+      <tr><td>250 long tokens</td><td>4.80 bits, perplexity 27.9</td><td>1.20 bits</td></tr>
     </tbody>
   </table>
+  <p>The second model makes fewer predictions, and each one is harder. So its perplexity for each token is higher. <mark>Compare per character or per byte, on the same text.</mark></p>
+  <p><strong>It is not usefulness.</strong> It rewards the prediction of text. It does not ask if the text is true, helpful or safe. After <a href="w29-instruction-tuning.html#continue">instruction tuning</a>, a model often has a worse perplexity on web text, and it is far more useful.</p>
+  <p class="keep"><b>Keep this</b> Loss, bits per token and perplexity are one measurement in three units. Compare two models only on the same text, and per character.</p>
+  <div id="c1"></div>
+</section>
+
+<section id="benchmarks" class="step" data-min="22">
+  <h2>Score the answers</h2>
+  <p class="why"><b>Why now</b> Perplexity does not say if an answer is right. So we ask questions and score the answers.</p>
+  <p>A <span class="term">benchmark</span> is a fixed set of questions with a fixed way to score them. The way of scoring decides what you can ask:</p>
+  <table>
+    <thead><tr><th>Format</th><th>How it is scored</th><th>Weakness</th></tr></thead>
+    <tbody>
+      <tr><td>Multiple choice</td><td>the option with the highest probability, or the letter that the model writes</td><td>the prompt, the order and the length of the options change the result; the options alone can show the answer</td></tr>
+      <tr><td>Short answer</td><td>exact match or token F1, against an expected answer</td><td>punishes right answers in other words</td></tr>
+      <tr><td>Code</td><td>run it against tests</td><td>weak tests accept wrong programs</td></tr>
+      <tr><td>Long answer</td><td>people, or a judge model, with a list of points</td><td>costly, or biased</td></tr>
+    </tbody>
+  </table>
+
   <h3>Exact match and F1</h3>
-  <p><span class="term">Exact match</span> gives 1 if the answer equals the reference and 0 otherwise. It should be applied after <span class="term">normalization</span>: lowercase, no punctuation, no articles. Otherwise “The Red Mill.” loses against “red mill”.</p>
-  <p><span class="term">Token F1</span> gives partial credit for shared words. <span class="term">Precision</span> is the share of the answer’s words that are in the reference. <span class="term">Recall</span> is the share of the reference’s words that are in the answer. F1 combines them so that both must be high:</p>
-  <div class="math-block">\[ F_1 = \frac{2 \cdot \text{precision} \cdot \text{recall}}{\text{precision} + \text{recall}}. \]</div>
-  <p>Take the reference “red brick” and the answer “it is made of red brick”. Both reference words appear, so recall is 1. Two of six words are useful, so precision is 1/3. That gives \(F_1 = 0.5\), and exact match gives 0.</p>
+  <p>Take the second row. We write the expected answer down once. It is called the <span class="term">reference</span>. Then a rule compares each answer with it.</p>
+  <div id="t2"></div>
 
   <figure class="viz" id="v-f1">
     <div class="viz-stage"></div>
-    <figcaption><strong>Exact match against F1.</strong> Edit the answer and the reference, or load an example. Green words are shared and count toward both precision and recall. Switch normalization off to see how much of a score can depend on a capital letter or a full stop.</figcaption>
+    <figcaption><strong>Exact match and F1.</strong> Green words stand in both the answer and the reference. Press Next to see how two rules score the same answers, and where both fail. In the last step you type an answer yourself. Switch “Normalize” off there to see how much depends on a capital letter or a full stop.</figcaption>
   </figure>
 
-  <p>Load the example with “not”. It says the opposite of the reference and scores 0.91. Then load the one with different words: it is correct and scores 0. Word overlap is a rough tool. It works for names, dates and short phrases, and it fails for anything that can be said in many ways.</p>
-  <h3>Rubrics</h3>
-  <p>For longer answers, write a <span class="term">rubric</span>: a short list of things a good answer must do, each scored separately. “Names the refund deadline: yes or no. Gives the correct amount: yes or no. Invents no policy: yes or no.” Several narrow questions give more agreement between graders than one vague mark out of ten, and they tell you what to fix.</p>
+  <p>The names of what you saw:</p>
+  <ul class="points">
+    <li class="w"><strong>Exact match</strong> is 1 if the answer equals the reference, and 0 if not.</li>
+    <li><strong><span class="term">Normalization</span></strong> comes first: small letters, no punctuation, no “a”, “an” or “the”. Without it, “The Red Mill.” loses against “red mill”.</li>
+    <li class="w"><strong>Precision</strong> is the share of the answer’s words that are in the reference.</li>
+    <li class="w"><strong>Recall</strong> is the share of the reference’s words that are in the answer.</li>
+    <li class="w"><strong>Token F1</strong> gives partial credit. It joins precision and recall so that both must be high.</li>
+  </ul>
+  <div class="math-block">\[ \kw{F_1} = \frac{2 \cdot \text{precision} \cdot \text{recall}}{\text{precision} + \text{recall}} \]</div>
+  <p>Word overlap is a rough tool. It works for names, dates and short phrases. It fails for anything that can be said in many ways.</p>
+  <p>The notebook shows how much the rule decides. Its “chatty” model knows the most, but it answers in whole sentences. It gets 0.000 for exact match and 0.439 for F1. A third rule asks only if the answer <em>contains</em> the reference. There it gets 0.870, the best score of all four models.</p>
+  <p class="keep"><b>Keep this</b> Exact match rewards the format, and F1 rewards shared words. Neither of them reads the meaning.</p>
+
+  <h3>Rubrics for longer answers</h3>
+  <p>For a longer answer, write a <span class="term">rubric</span>. It is a short list of things that a good answer must do. Each one gets its own yes or no. Here is one for an answer about a refund:</p>
+  <ul class="points">
+    <li>It names the deadline for the refund: yes or no.</li>
+    <li>It gives the correct amount: yes or no.</li>
+    <li>It invents no policy: yes or no.</li>
+  </ul>
+  <p>Several narrow questions work better than one vague mark out of ten. Two graders agree more often. And you see what to fix.</p>
+
   <h3>How benchmarks go stale</h3>
-  <ul>
-    <li><strong>Saturation.</strong> Once good models all score near the top, the remaining errors are partly mistakes in the benchmark itself, and it no longer separates models.</li>
-    <li><strong>Shortcuts.</strong> A model may be right for the wrong reason, for example because correct options tend to be longer. Test this by hiding the question and checking that the score falls to chance.</li>
-    <li><strong>Leakage.</strong> The questions end up in training data. More on this below.</li>
+  <p>A good benchmark does not stay good. Three things wear it out:</p>
+  <ul class="points">
+    <li class="e"><strong>Saturation.</strong> All good models score near the top. Part of the last errors are mistakes in the benchmark itself. So it no longer separates the models.</li>
+    <li class="e"><strong>Shortcuts.</strong> A model is right for the wrong reason. For example, the correct options are often longer. Test it: hide the question, and check that the score falls to chance.</li>
+    <li class="e"><strong>Leakage.</strong> The questions end up in the training data. <a href="#contamination">Section 6</a> is about that.</li>
   </ul>
   <p>Behind all three stands <span class="term">Goodhart’s law</span>: when a measure becomes a target, it stops being a good measure. A score is useful as long as nobody optimizes for it directly.</p>
+  <p class="keep"><b>Keep this</b> A measure that becomes a target stops being a good measure.</p>
+  <div id="c2"></div>
 </section>
 
-<section id="judge">
-  <h2>Letting a model be the judge</h2>
-  <p>People are the reference for judging long answers. They are also slow and expensive. So a strong model is often used as the grader, an <span class="term">LLM-as-judge</span>. There are two ways to ask. <span class="term">Pointwise</span>: show one answer and ask for a score. <span class="term">Pairwise</span>: show two answers and ask which is better. Pairwise verdicts are usually more consistent, because comparing is easier than inventing a scale. But they have a peculiar weakness, and the figure lets you measure it.</p>
+<section id="judge" class="step" data-min="26">
+  <h2>A model as the judge</h2>
+  <p class="why"><b>Why now</b> A long answer can be right in many words. A rule cannot score it, so we ask a model.</p>
+  <p>People are the reference for long answers. They are also slow and expensive. So a strong model often does the grading. This is called an <span class="term">LLM-as-judge</span>. You can ask it in two ways:</p>
+  <ul class="points">
+    <li><strong><span class="term">Pointwise</span>:</strong> show one answer, and ask for a score.</li>
+    <li><strong><span class="term">Pairwise</span>:</strong> show two answers, and ask which one is better. These verdicts are usually more consistent. Comparing is easier than inventing a scale.</li>
+  </ul>
+  <p>But pairwise verdicts have a strange weakness. Look for it here:</p>
+  <div id="t3"></div>
 
   <figure class="viz" id="v-judge">
     <div class="viz-stage"></div>
-    <figcaption><strong>Judge bias simulator.</strong> A simulated judge compares answers A and B 1,000 times in each order. Its verdict depends on the true difference in quality, plus a bonus for the answer shown first, plus a bonus for length. The dashed line marks what a judge without biases would say. The three bars show A first, B first, and the average of the two.</figcaption>
+    <figcaption><strong>Ask in both orders.</strong> A simulated judge compares answers A and B 1,000 times in each order. Its verdict depends on the true difference in quality. It adds a bonus for the answer shown first, and a bonus for length. The green line marks what a fair judge would say. The second run has a mistake in it. In the last step, set the four numbers yourself.</figcaption>
   </figure>
 
-  <p>Set the quality difference to 0 and the position bias to 1. The two answers are equally good, and whichever is shown first wins most of the time. Averaging both orders repairs this completely. So the rule for pairwise judging is: <strong>ask twice, with the order swapped</strong>, and count contradictory verdicts as ties. Now make A longer and add a length bias. Swapping does not help, because A is the longer one in either position. <span class="term">Verbosity bias</span> has to be controlled in other ways: compare answers of similar length, or tell the judge to ignore length and check that it does.</p>
+  <p>The simulated judge adds three numbers. The <a data-recap="w07-3" href="w07-neuron.html#logistic">sigmoid</a>, written \(\sigma\), turns the sum into a chance:</p>
+  <div class="math-block">\[ \kw{\text{chance that A wins}} = \sigma\big(\,{\text{quality} \pm \ke{\text{position}} + \ke{\text{length}}}\,\big) \]</div>
+  <p>The position counts as plus when A is shown first, and as minus when B is. That is why the average of the two orders repairs it. The length counts as plus both times.</p>
+  <ul class="points">
+    <li class="e"><strong>Position bias.</strong> The answer shown first wins too often. <mark>Ask twice, with the order swapped.</mark> If the two verdicts contradict each other, count a tie.</li>
+    <li class="e"><strong>A very strong position bias</strong> also hides real differences. Take a quality difference of 1 and a position bias of 2. The average says 61&nbsp;%, and a fair judge says 73&nbsp;%.</li>
+    <li class="e"><strong><span class="term">Verbosity bias</span>.</strong> The judge prefers longer answers. Swapping does not help. Compare answers of similar length. Or tell the judge to ignore length, and check that it does.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> Ask a judge in both orders and take the average. This removes the bias for the first place, but not the bias for length.</p>
+
   <h3>Check the judge against people</h3>
-  <p>Have people label a sample, let the judge label the same sample, and compare. Raw agreement can fool you. Say both accept 90 of 100 answers. They agree on 82 good ones and 2 bad ones, 84% in all. Two graders who accept 90% <em>at random</em> would already agree on \(0.9 \times 0.9 + 0.1 \times 0.1 = 82\%\). <span class="term">Cohen’s kappa</span> measures how far the observed agreement \(p_o\) goes beyond the chance agreement \(p_e\):</p>
-  <div class="math-block">\[ \kappa = \frac{p_o - p_e}{1 - p_e} = \frac{0.84 - 0.82}{1 - 0.82} \approx 0.11. \]</div>
-  <p>A kappa of 1 is full agreement, and 0 is no better than chance. This judge looked fine at 84% and is nearly useless. As a yardstick, also measure the kappa between two <em>people</em>. A judge cannot be expected to agree with people more than they agree with each other.</p>
+  <p>Can you trust the judge at all? Let people label some of the answers. Let the judge label the same answers. Then compare. <mark>But the raw agreement can fool you.</mark></p>
+
+  <figure class="viz" id="v-kappa">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Agreement by chance.</strong> Each square is one of 100 answers. Its upper half shows what people said, and its lower half what the judge said. Green means good, and rose means bad. Press Next to count the agreement, and then the agreement that luck alone would give. In the last step, find out how much agreement a useful judge needs.</figcaption>
+  </figure>
+
+  <p>Write \(p_o\) for the observed agreement and \(p_e\) for the agreement by chance. <span class="term">Cohen’s kappa</span>, written \(\kappa\), says how far the agreement goes beyond chance:</p>
+  <div class="math-block">\[ \kw{\kappa} = \frac{p_o - p_e}{1 - p_e} = \frac{0.84 - 0.82}{1 - 0.82} \approx 0.11 \]</div>
+  <ul class="points">
+    <li class="o"><strong>1</strong> is full agreement. <strong>0</strong> is no better than chance.</li>
+    <li class="e">This judge looked fine at 84&nbsp;%, and it is nearly useless.</li>
+    <li><strong>A yardstick:</strong> measure the kappa between two <em>people</em> too. A judge cannot be expected to agree with people more than they agree with each other.</li>
+  </ul>
+  <p>Here are two judges from the notebook, on 1,000 answers. One says “good” every time: agreement 0.90, kappa 0.00. The other is mostly right: agreement 0.96, kappa 0.79. The agreements look alike, and the kappas do not.</p>
+  <p class="keep"><b>Keep this</b> Raw agreement is high whenever most answers are good. Kappa takes the agreement by chance away.</p>
+  <div id="c3"></div>
 </section>
 
-<section id="statistics">
+<section id="statistics" class="step" data-min="18">
+  <h2>How sure is one score?</h2>
+  <p class="why"><b>Why now</b> We have a score now. With other questions it would be a little different.</p>
+  <p>A test set is a <a data-recap="w05-1" href="w05-probability.html#distributions">sample</a>. It is a small part of all the questions that we could ask. The next simulator draws many test sets for the same model.</p>
+
+  <figure class="viz" id="v-sample">
+    <div class="viz-stage"></div>
+    <figcaption><strong>A score wobbles.</strong> The true accuracy of this model is 80&nbsp;%: over all possible questions, it is right on 80 of 100. Each test set draws its questions at random. Press Next to see the scores of many test sets, and then what one score alone can tell you. In the last step, find how many questions you need.</figcaption>
+  </figure>
+
+  <p>The typical size of this wobble is called the <span class="term">standard error</span>, or SE. Write \(p\) for the score and \(n\) for the number of questions:</p>
+  <div class="math-block">\[ \kw{SE} = \sqrt{\frac{p\,(1-p)}{n}} \]</div>
+  <p>A score of 80&nbsp;% on 500 questions gives:</p>
+  <div class="math-block">\[ \kw{SE} = \sqrt{\frac{0.8 \times 0.2}{500}} \approx 0.018 \]</div>
+  <p>About 95 times in 100, the measured score lands within two standard errors of the truth. So the honest report is 80&nbsp;%, with a <span class="term">95&nbsp;% confidence interval</span> from 76.5&nbsp;% to 83.5&nbsp;%.</p>
+  <div id="t4"></div>
+  <p>Look at the square root. The number of questions stands under it. <mark>To make the interval half as wide, you need four times as many questions.</mark></p>
+
+  <h3>The bootstrap: an interval for any score</h3>
+  <p>The formula works for right or wrong. For other scores, such as F1 or a median, use the <span class="term">bootstrap</span>:</p>
+  <ol class="walk">
+    <li><b>Take your sample as the whole world.</b> You have no other questions.</li>
+    <li><b>Draw \(n\) questions from it, with replacement.</b> Some questions come twice, and some do not come at all.</li>
+    <li><b>Compute the score</b> of this new set.</li>
+    <li><b>Repeat this thousands of times.</b></li>
+    <li><b>Take the middle 95&nbsp;% of the results.</b> That is your interval.</li>
+  </ol>
+  <p>It needs no formula, and it works for any score.</p>
+  <p class="keep"><b>Keep this</b> A score without an interval is incomplete. Half the width takes four times the questions.</p>
+  <div id="c4"></div>
+</section>
+
+<section id="compare" class="step" data-min="22">
   <h2>Is the difference real?</h2>
-  <p>A test set is a sample. With other questions of the same kind, the score would have come out a little different. For an accuracy \(p\) on \(n\) questions, the typical size of that wobble is the <span class="term">standard error</span>:</p>
-  <div class="math-block">\[ SE = \sqrt{\frac{p(1-p)}{n}}. \]</div>
-  <p>For 80% on 500 questions, \(SE = \sqrt{0.8 \times 0.2 / 500} = 0.018\). About 95% of the time the measured score lands within two standard errors of the truth. So the honest report is 80% with a <span class="term">95% confidence interval</span> of roughly 76.5% to 83.5%. Note the square root: to halve the interval you need four times as many questions.</p>
-  <p>For scores that are anything other than right or wrong, use the <span class="term">bootstrap</span>. Treat your sample as if it were the whole world. Draw \(n\) questions from it at random, <em>with replacement</em>, so that some appear twice and some not at all, and compute the score. Repeat this thousands of times. The middle 95% of the results is your interval. It needs no formula and works for F1, for medians, for anything.</p>
-  <h3>Comparing two systems</h3>
-  <p>Now the opening question: 82% against 80% on 500 questions. The two intervals overlap widely, but this is the wrong comparison. Both systems answered <em>the same questions</em>. Whatever made the sample hard or easy affected both, and it cancels if you look at the difference on each question. What matters is on how many questions they <em>disagree</em>. This is a <span class="term">paired comparison</span>.</p>
+  <p class="why"><b>Why now</b> One score has an interval. Now we have two scores, on the same questions.</p>
+  <p>This is the question of the week: 82&nbsp;% against 80&nbsp;%, on 500 questions. Many people draw the two intervals and look if they overlap. <mark>Decide first if that is enough.</mark></p>
+  <div id="t5"></div>
 
   <figure class="viz" id="v-ci">
     <div class="viz-stage"></div>
-    <figcaption><strong>82% against 80%.</strong> On the left are the two scores with their 95% intervals. On the right, the paired bootstrap runs live: each resample draws all questions again with replacement and adds one difference (A minus B) to the histogram. The green band holds the middle 95% of the resamples. If it excludes zero, the difference is unlikely to be luck. “Disagreements” is the share of questions that exactly one system gets right.</figcaption>
+    <figcaption><strong>82&nbsp;% against 80&nbsp;%.</strong> Both systems answer the same 500 questions. The bootstrap draws the questions again and again. Each time it adds one difference, A minus B, to the hill. If the middle 95&nbsp;% does not contain zero, luck is an unlikely explanation. The second run has a mistake in it. “Disagreements” are the questions that exactly one system gets right.</figcaption>
   </figure>
 
-  <p>Start with the opening case at 10% disagreements: A alone is right on 30 questions and B alone on 20. The band includes zero, so you cannot tell. Now lower the disagreements to 3%. The scores are the same as before, but now A alone is right on 13 questions and B alone on 3, and the band moves off zero. Then go back to 10% and find out how many questions you would need. At 1,000 it is borderline, and at 2,000 it is clear.</p>
-<pre><code class="language-python">def paired_bootstrap(a, b, reps=10_000, seed=0):
-    rng = np.random.default_rng(seed)
-    diff = a - b                                    # one number per question
-    idx = rng.integers(0, len(diff), size=(reps, len(diff)))
-    means = diff[idx].mean(axis=1)                  # one mean per resample
-    return np.percentile(means, [2.5, 97.5])</code></pre>
-  <p>One more source of luck remains. Train the same model twice with different random seeds and the scores differ. If you claim that a training <em>method</em> is better, compare several seeds of each. In the notebook, two identical methods whose accuracy varies by 1.5 points between seeds differ by more than 2 points in about four of ten single-seed comparisons.</p>
+  <p>What the simulator did has a name: a <span class="term">paired comparison</span>. Why does it see more?</p>
+  <ul class="points">
+    <li><strong>The same questions.</strong> A hard sample pulls both scores down. This shared wobble disappears when you look at the difference on each question.</li>
+    <li class="w"><strong>Only disagreements count.</strong> The difference in score is made by the questions that exactly one system gets right:</li>
+  </ul>
+  <div class="math-block">\[ \kw{\text{difference}} = \frac{\kx{\text{only A right}} - \kn{\text{only B right}}}{\text{all questions}} \]</div>
+  <p>With 30 against 20 on 500 questions:</p>
+  <div class="math-block">\[ \kw{\text{difference}} = \frac{\kx{30} - \kn{20}}{500} = 0.02 \]</div>
+  <p>That is the 2 points between 82&nbsp;% and 80&nbsp;%.</p>
+  <p>But the same 2 points can mean very different things:</p>
+  <table>
+    <thead><tr><th>Questions</th><th>Only A right, only B right</th><th>Middle 95&nbsp;% of the difference</th></tr></thead>
+    <tbody>
+      <tr><td>500</td><td>30 and 20</td><td>−0.8 to 4.8: you cannot tell</td></tr>
+      <tr><td>500</td><td>13 and 3</td><td>0.6 to 3.6: zero is outside</td></tr>
+      <tr><td>1,000</td><td>60 and 40</td><td>0.2 to 3.9: barely outside</td></tr>
+      <tr><td>2,000</td><td>120 and 80</td><td>0.6 to 3.4: outside</td></tr>
+    </tbody>
+  </table>
+
+  <h3>The paired bootstrap in Python</h3>
+  <p>The inputs <code>a</code> and <code>b</code> hold one score for each question: 1 for right, 0 for wrong. The last column uses the 500 questions with 30 against 20:</p>
+  <table>
+    <thead><tr><th>Line</th><th>What it does</th><th>In our example</th></tr></thead>
+    <tbody>
+      <tr><td><code>r = …</code></td><td>Makes a random generator with a fixed seed. So the result can be repeated.</td><td>seed 0</td></tr>
+      <tr><td><code>diff = …</code></td><td>One number for each question.</td><td>30 times +1, 20 times −1, 450 times 0</td></tr>
+      <tr><td><code>idx = <wbr>r.<wbr>integers(…)</code></td><td>Draws the question numbers again, with replacement. Each row is one new test set.</td><td>10,000 rows of 500 numbers</td></tr>
+      <tr><td><code>means = …</code></td><td>The difference in score for each new test set.</td><td>10,000 numbers around 0.02</td></tr>
+      <tr><td><code>return …</code></td><td>Gives the measured difference, and the middle 95&nbsp;% as low and high.</td><td>0.020, and about −0.008 and 0.048</td></tr>
+    </tbody>
+  </table>
+<pre><code class="language-python">def paired_bootstrap(a, b, reps=10000, seed=0):
+    r = np.random.default_rng(seed)
+    diff = np.asarray(a, float) - np.asarray(b, float)
+    idx = r.integers(0, len(diff), size=(reps, len(diff)))
+    means = diff[idx].mean(axis=1)
+    return diff.mean(), np.percentile(means, [2.5, 97.5])</code></pre>
+  <p>The notebook runs this on two models and 300 questions: 80.0&nbsp;% against 83.7&nbsp;%. Paired, the difference lies between +1.0 and +6.3 points. Not paired, it lies between −2.7 and +10.0. <mark>The same answers give two conclusions, and only the paired one uses all we know.</mark></p>
+
+  <h3>One more source of luck: the training seed</h3>
+  <p>Train the same model twice, with two random <a data-recap="w02-5" href="w02-numpy.html#random">seeds</a>. The two scores differ. In the notebook, the accuracy of one training method varies by 1.5 points between seeds. We compare the method <em>with itself</em>:</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 176" role="img" aria-label="Three bars. With one seed for each method, 43 of 100 comparisons show a false difference. With three seeds, 17. With ten seeds, 1.">
+      <text x="122" y="44" text-anchor="end" font-size="16">1 seed each</text><rect x="134" y="24" width="236.5" height="30" rx="6" class="fe"/><text x="380" y="45" font-size="16" font-weight="700">43</text>
+      <text x="122" y="92" text-anchor="end" font-size="16">3 seeds each</text><rect x="134" y="72" width="93.5" height="30" rx="6" class="fe"/><text x="237" y="93" font-size="16" font-weight="700">17</text>
+      <text x="122" y="140" text-anchor="end" font-size="16">10 seeds each</text><rect x="134" y="120" width="5.5" height="30" rx="2.5" class="fe"/><text x="149" y="141" font-size="16" font-weight="700">1</text>
+      <path d="M134 14v148" class="axis"/>
+    </svg>
+    <figcaption><strong>False differences in 100 comparisons.</strong> Both methods are identical. The bars count how often their scores still differ by more than 2 points. With one seed for each method, that happens in 43 of 100 comparisons.</figcaption>
+  </figure>
+  <p>So if you claim that a training <em>method</em> is better, compare several seeds of each.</p>
+  <p class="keep"><b>Keep this</b> Compare two systems question by question. Only the questions that exactly one of them gets right tell you about the difference.</p>
+  <div id="c5"></div>
 </section>
 
-<section id="contamination">
-  <h2>Contamination</h2>
-  <p>Public benchmarks are on the web, and the web is training data. If a test question with its answer was in the training text, the model may recall it. The score goes up, and the ability does not. This is <span class="term">contamination</span>, the leakage of week 23 seen from the other side.</p>
+<section id="contamination" class="step" data-min="16">
+  <h2>Had it seen the questions?</h2>
+  <p class="why"><b>Why now</b> All this fails if the model has seen the questions before.</p>
+  <p>Public benchmarks are on the web, and the web is training data. Perhaps a test question was in the training text, together with its answer. Then the model may recall the answer. The score goes up, and the ability does not.</p>
+  <p>This is called <span class="term">contamination</span>. It is the <a data-recap="w23-2" href="w23-pretraining-data.html#leakage">leakage of the training data</a>, seen from the other side.</p>
 
   <figure class="viz" id="v-leak">
     <div class="viz-stage"></div>
-    <figcaption><strong>Contamination simulator.</strong> Each square is one of 400 test questions. Green ones are solved by ability, amber ones only because the leaked answer was remembered, and dark ones are wrong. A dot marks a leaked question. This is a simulation with simple assumptions: ability and leaks are independent, and a leaked answer is recalled with the chance you set.</figcaption>
+    <figcaption><strong>Solved or remembered.</strong> Each square is one of 400 test questions. Green ones are solved by ability. Violet ones are right only because the leaked answer was remembered. Dark ones are wrong, and a white dot marks a leaked question. The simulation is simple: leaks hit any question with the same chance. In the last step, set the ability, the leak and the recall yourself.</figcaption>
   </figure>
 
-  <p>Set the ability to 40% and leak a quarter of the questions. The reported score climbs by more than ten points. The score on the clean questions stays near the truth, give or take the sampling wobble you met above. Notice that weak models gain most, because they have more questions to gain.</p>
-  <p>What helps in practice: search the training data for long runs of words from the test questions, prefer questions written after the data was collected, keep a private test set that never leaves your control, and be suspicious if a small rewording of the questions lowers the score a lot.</p>
+  <p>On average, the score follows this rule. “Leaked” is the share of leaked questions. “Recalled” is the chance that a leaked answer is remembered:</p>
+  <div class="math-block">\[ \text{score} = \ko{\text{ability}} + \kb{{(1 - \text{ability})} \times {\text{leaked} \times \text{recalled}}} \]</div>
+  <p>With an ability of 0.60, a leak of 0.20 and a recall of 0.90 this gives 0.672. The simulator showed 66.3&nbsp;%, because 400 questions wobble a little.</p>
+  <p>The factor \(1 - \text{ability}\) says who gains most: <mark>a weak model has more questions to gain</mark>. What helps in practice?</p>
+  <ul class="points">
+    <li class="o"><strong>Search the training data</strong> for long runs of words from the test questions.</li>
+    <li class="o"><strong>Prefer new questions,</strong> written after the data was collected.</li>
+    <li class="o"><strong>Keep a private test set</strong> that never leaves your control.</li>
+    <li class="o"><strong>Reword the questions a little.</strong> If the score falls a lot, be suspicious.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> Leaked questions raise the score and not the ability. A private test set shows the ability.</p>
+  <div id="c6"></div>
 </section>
 
-<section id="harness">
-  <h2>Build a small harness</h2>
-  <p>An <span class="term">evaluation harness</span> is the program that asks the questions, scores the answers and keeps the records. Its core fits on a few lines. What makes it good is what it stores: the full answer and the score of <em>every item</em>, so that you can compute intervals, compare systems pairwise and read the failures later.</p>
-<pre><code class="language-python">def evaluate(model, items, metrics):
-    rows = []
-    for item in items:
-        answer = model(item["question"])
-        scores = {name: fn(answer, item["reference"]) for name, fn in metrics.items()}
-        rows.append({**item, "answer": answer, **scores})
-    return rows                      # never only the average</code></pre>
+<section id="harness" class="step" data-min="12">
+  <h2>A small harness</h2>
+  <p class="why"><b>Why now</b> You have the measures, the judge and the intervals. Now we put them together in a small program.</p>
+  <p>An <span class="term">evaluation harness</span> is the program that asks the questions, scores the answers and keeps the records. What makes it good is what it stores. Here is one row of its record, from the notebook:</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 236" role="img" aria-label="One row of the record. Question: What is the west tower made of? Reference: white limestone. Answer: It is made of white limestone. Exact match 0, F1 0.50.">
+      <rect x="14" y="14" width="412" height="170" rx="12" class="card"/>
+      <text x="30" y="44" font-size="16" class="dim">question</text><text x="118" y="44" font-size="16" font-weight="700">What is the west tower made of?</text>
+      <path d="M30 58h380" class="guide"/>
+      <text x="30" y="82" font-size="16" class="dim">reference</text><text x="118" y="82" font-size="16" font-weight="700">white limestone</text>
+      <path d="M30 96h380" class="guide"/>
+      <text x="30" y="120" font-size="16" class="dim">answer</text><text x="118" y="120" font-size="16" font-weight="700">It is made of white limestone.</text>
+      <path d="M30 134h380" class="guide"/>
+      <text x="30" y="164" font-size="16" class="dim">scores</text><rect x="118" y="145" width="96" height="28" rx="13" class="chip"/><text x="166" y="164.5" text-anchor="middle" font-size="16" class="chip-t">exact 0</text><rect x="224" y="145" width="96" height="28" rx="13" class="chip"/><text x="272" y="164.5" text-anchor="middle" font-size="16" class="chip-t">F1 0.50</text>
+      <text x="220" y="215" text-anchor="middle" font-size="16" font-weight="700">one such row for every question</text>
+    </svg>
+    <figcaption><strong>Never only the average.</strong> With one row for each question you can compute intervals, compare two systems in pairs, and read the failures later. This answer is right, and exact match gives it 0. Only the full record shows that.</figcaption>
+  </figure>
+  <p>The core of the program fits on a few lines. The last column follows the row in the picture:</p>
+  <table>
+    <thead><tr><th>Line</th><th>What it does</th><th>For this question</th></tr></thead>
+    <tbody>
+      <tr><td><code>res = <wbr>Result(name)</code></td><td>Starts an empty record for one model: its name, and a list of rows.</td><td>the model “chatty”, no rows yet</td></tr>
+      <tr><td><code>for it in items</code></td><td>Takes one question after the other.</td><td>the west tower</td></tr>
+      <tr><td><code>answer = <wbr>model(it)</code></td><td>Asks the model. No other line touches it.</td><td>“It is made of white limestone.”</td></tr>
+      <tr><td><code>scores = {…}</code></td><td>Runs every metric on the answer and the reference.</td><td>exact 0, F1 0.50</td></tr>
+      <tr><td><code>res.<wbr>rows.<wbr>append(…)</code></td><td>Stores the question, the reference, the full answer and all scores.</td><td>one row more</td></tr>
+      <tr><td><code>return res</code></td><td>Gives back the whole record, not an average.</td><td>one row for each question</td></tr>
+    </tbody>
+  </table>
+<pre><code class="language-python">def evaluate(name, model, items, metrics):
+    res = Result(name)
+    for it in items:
+        answer = model(it)
+        scores = {m: fn(answer, it["reference"]) for m, fn in metrics.items()}
+        res.rows.append(dict(id=it["id"], kind=it["kind"], question=it["question"],
+                             reference=it["reference"], answer=answer, **scores))
+    return res</code></pre>
   <p>Five rules for your first evaluation:</p>
-  <ol>
-    <li>Take questions from real use, including the ugly ones. Fifty real questions beat a thousand invented ones.</li>
-    <li>Fix the prompt, the temperature and the model version, and write them down next to the score.</li>
-    <li>Keep two sets: one to develop on, and one that you look at rarely.</li>
-    <li>Report the interval, and slices by type of question.</li>
-    <li>Read twenty failures before you trust any average.</li>
+  <ol class="walk">
+    <li><b>Take questions from real use,</b> the ugly ones too. Fifty real questions are worth more than a thousand invented ones.</li>
+    <li><b>Fix the prompt, the temperature and the model version.</b> Write them down next to the score.</li>
+    <li><b>Keep two sets.</b> Develop on one. Look at the other one rarely, as with <a data-recap="w09-5" href="w09-mlp.html#overfit">validation data</a>.</li>
+    <li><b>Report the interval,</b> and the score for each type of question.</li>
+    <li><b>Read twenty failures</b> before you trust any average.</li>
   </ol>
+  <p class="keep"><b>Keep this</b> Store every answer with its score. An average can be computed later, but a lost answer cannot be recovered.</p>
+  <div id="c7"></div>
 </section>
 
 <section id="confusions">
   <h2>Common confusions</h2>
-  <ul>
-    <li><strong>“Lower perplexity means a better assistant.”</strong> It means better prediction of that text. The two are related within one family of base models and can part ways after fine-tuning.</li>
-    <li><strong>“If two confidence intervals overlap, the difference is not real.”</strong> For systems tested on the same questions, look at the interval of the paired difference. It can exclude zero although the separate intervals overlap.</li>
-    <li><strong>“A 95% interval contains 95% of the scores.”</strong> It is a range for the true average. Repeat the whole procedure many times, and about 95% of the intervals built this way contain the truth.</li>
-    <li><strong>“The judge agrees with people 90% of the time, so it is good.”</strong> If 90% of the answers are acceptable, a judge that accepts everything reaches 90% too. Look at kappa, and at how many bad answers it catches.</li>
-    <li><strong>“Swapping the order removes the judge’s bias.”</strong> It removes position bias. A preference for length, for a certain style or for answers that resemble its own survives the swap.</li>
-    <li><strong>“The benchmark is public, so it is fair.”</strong> Public also means that it can be in the training data.</li>
+  <ul class="points">
+    <li><strong>“Lower perplexity means a better assistant.”</strong> It means better prediction of that text. Within one family of base models the two are related. After fine-tuning they can part ways.</li>
+    <li><strong>“If two confidence intervals overlap, the difference is not real.”</strong> Not for systems tested on the same questions. 82&nbsp;% and 80&nbsp;% have intervals that overlap widely. With 13 against 3, the paired difference still lies between 0.6 and 3.6 points.</li>
+    <li><strong>“A 95&nbsp;% interval contains 95&nbsp;% of the scores.”</strong> It is a range for the true value. Repeat the whole procedure many times. About 95&nbsp;% of the intervals built in this way contain the truth.</li>
+    <li><strong>“The judge agrees with people 90&nbsp;% of the time, so it is good.”</strong> If 90&nbsp;% of the answers are good, a judge that accepts everything reaches 90&nbsp;% too. Its kappa is 0. Look at kappa, and at how many bad answers the judge catches.</li>
+    <li><strong>“Swapping the order removes the judge’s bias.”</strong> It removes position bias. In the simulator, a love of long answers still gave 70&nbsp;% to one of two equal answers. A preference for a certain style, or for answers like its own, survives the swap too.</li>
+    <li><strong>“The benchmark is public, so it is fair.”</strong> Public also means that it can be in the training data. In the simulator, a leak of 20&nbsp;% raised the score from 59.5&nbsp;% to 66.3&nbsp;%.</li>
   </ul>
 </section>
 
@@ -185,24 +409,49 @@
   <div class="lenses">
     <div class="callout research">
       <span class="callout-title">Research lens</span>
-      <p>Much of what passes for progress would not survive a paired test and three seeds. Before you believe a table, look for the number of questions, the intervals, the seeds, and whether the baseline was tuned with the same effort. When you write one, decide the comparison before you see the results. If you try twenty variants and report the best on the same test set, some of the gain is luck, and a fresh test set will take it back.</p>
+      <p>Much of what looks like progress would not survive a paired test and three seeds. Before you believe a table, look for four things. How many questions? Which intervals? How many seeds? Was the baseline tuned with the same effort?</p>
+      <p>When you write a table yourself, decide the comparison before you see the results. Say you try twenty variants and report the best one on the same test set. Part of the gain is luck. A fresh test set will take it back.</p>
     </div>
     <div class="callout industry">
       <span class="callout-title">Industry lens</span>
-      <p>A small private evaluation set, built from your own traffic, is worth more than any leaderboard. It takes a day or two to make: a hundred real requests, a rubric, and a judge checked against your own labels. Run it on every change of prompt, model or data. It lets you switch to a cheaper model with evidence, and it catches the change that quietly broke something. Teams without one argue from the last demo they saw.</p>
+      <p>A small private evaluation set, built from your own traffic, is worth more than any leaderboard. You can make one in a day or two. You need a hundred real requests, a rubric, and a judge that you checked against your own labels.</p>
+      <p>Run it on every change of prompt, model or data. It lets you switch to a cheaper model with evidence. It also catches the change that quietly broke something. Teams without such a set argue from the last demo they saw.</p>
     </div>
   </div>
 </section>
 
 <section id="recap" class="recap">
-  <h2>Recap</h2>
+  <h2>Recap: the page to keep</h2>
+  <p>Is the new model better? Here are the two bars again, with the answer:</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 252" role="img" aria-label="The bars for 82 and 80 percent. Under them two intervals for the difference in points. With 30 against 20 the interval runs from minus 0.8 to 4.8 and contains zero: you cannot tell. With 13 against 3 it runs from 0.6 to 3.6 and zero is outside: it is better.">
+      <text x="116" y="33" text-anchor="end" font-size="16">new model</text><rect x="128" y="16" width="248" height="24" rx="6" class="card"/><rect x="128" y="16" width="203" height="24" rx="6" class="fx"/><text x="385" y="34" font-size="16" font-weight="700">82 %</text>
+      <text x="116" y="65" text-anchor="end" font-size="16">old model</text><rect x="128" y="48" width="248" height="24" rx="6" class="card"/><rect x="128" y="48" width="198" height="24" rx="6" class="fn"/><text x="385" y="66" font-size="16" font-weight="700">80 %</text>
+      <path d="M172 98v122" class="border" style="stroke-width:2.5"/><text x="172" y="241" text-anchor="middle" font-size="16">no difference</text>
+      <text x="116" y="138" text-anchor="end" font-size="16">30 against 20</text><path d="M140 132h224M140 125v14M364 125v14" class="sw" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="252" cy="132" r="7" class="fw dot"/><text x="268" y="114" text-anchor="middle" font-size="16" font-weight="700">you cannot tell</text>
+      <text x="116" y="198" text-anchor="end" font-size="16">13 against 3</text><path d="M196 192h120M196 185v14M316 185v14" class="so" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="252" cy="192" r="7" class="fo dot"/><text x="268" y="174" text-anchor="middle" font-size="16" font-weight="700">yes, it is better</text>
+    </svg>
+    <figcaption><strong>The answer.</strong> 82 against 80 on 500 questions is not enough to decide. If A alone is right on 30 questions and B alone on 20, you cannot tell. If it is 13 against 3, the new model is better. That holds only if none of the questions leaked.</figcaption>
+  </figure>
+  <table>
+    <thead><tr><th>Question</th><th>Tool</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td>How surprised is it?</td><td>perplexity: \(2^{\text{bits}}\) or \(e^{\text{loss}}\)</td><td>1.61 bits, perplexity 3.0</td></tr>
+      <tr><td>Are the words right?</td><td>exact match, and \(F_1\) from precision and recall</td><td>“It is made of red brick”: 0 and 0.50</td></tr>
+      <tr><td>Which long answer is better?</td><td>a judge, in both orders, averaged</td><td>74&nbsp;% and 27&nbsp;%: about 51&nbsp;%</td></tr>
+      <tr><td>Can I trust the judge?</td><td>\(\kappa = \frac{p_o - p_e}{1 - p_e}\)</td><td>84&nbsp;% agreement, kappa 0.11</td></tr>
+      <tr><td>How sure is one score?</td><td>\(p \pm 1.96\,SE\), or the bootstrap</td><td>80&nbsp;% on 500: 76.5 to 83.5</td></tr>
+      <tr><td>Is the difference real?</td><td>paired bootstrap</td><td>30 and 20: you cannot tell. 13 and 3: yes</td></tr>
+      <tr><td>Had it seen the questions?</td><td>the score on clean questions</td><td>66.3&nbsp;% reported, 59.5&nbsp;% clean</td></tr>
+    </tbody>
+  </table>
   <ul>
-    <li>Loss, bits per token and perplexity are one measurement in three units, comparable only on the same text and per the same unit.</li>
-    <li>Each scoring rule rewards something you did not intend: exact match rewards format, F1 rewards overlap, judges reward position and length.</li>
+    <li>Loss, bits per token and perplexity are one measurement in three units. Compare them only on the same text and per the same unit.</li>
+    <li>Each scoring rule rewards something you did not intend. Exact match rewards format, F1 rewards overlap, judges reward position and length.</li>
     <li>Pairwise judging needs both orders, and any judge needs a check against people with kappa.</li>
-    <li>A score without an interval is incomplete, and two systems should be compared question by question with a paired bootstrap.</li>
+    <li>A score without an interval is incomplete. Compare two systems question by question, with a paired bootstrap.</li>
     <li>Contaminated questions raise the score without raising the ability, so keep a private test set.</li>
-    <li>Store every answer, read the failures, and remember that a measure turned into a target stops measuring.</li>
+    <li>Store every answer and read the failures. A measure that became a target no longer measures.</li>
   </ul>
 </section>
 
@@ -217,174 +466,793 @@
 <script src="../assets/js/curriculum.js"></script>
 <script src="../assets/js/viz.js"></script>
 <script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
+<script src="../assets/js/recaps/w02.js"></script>
+<script src="../assets/js/recaps/w05.js"></script>
+<script src="../assets/js/recaps/w07.js"></script>
+<script src="../assets/js/recaps/w09.js"></script>
+<script src="../assets/js/recaps/w12.js"></script>
+<script src="../assets/js/recaps/w13.js"></script>
+<script src="../assets/js/recaps/w23.js"></script>
+<script src="../assets/js/recaps/w25.js"></script>
 <script>
 (function () {
   'use strict';
-  var C = VZ.colors;
+  var C = VZ.colors, NB = '\u00a0';
 
+  /* ================================================================ shared helpers */
+  /* numbers with a real minus sign; pct keeps the number and its sign together */
+  function nd(v, d) { var t = VZ.fmt(Math.abs(v), d); return (v < 0 && +t !== 0 ? '−' : '') + t; }
+  function plus(v, d) { return (v > 0 ? '+' : '') + nd(v, d); }
+  function n2(v) { return nd(v, 2); }
+  function commas(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function pct(v, d) { return VZ.fmt(v, d == null ? 0 : d) + NB + '%'; }
   function words(t) { return t.split(/\s+/).filter(Boolean); }
+  /* several pieces of text on one line, each with its own color: [[text, color, weight], ...]. seqC stands centred on x. */
+  function seq(ctx, parts, x, y, size, alpha) { parts.forEach(function (p) { if (p[0] !== '') x += VZ.text(ctx, p[0], x, y, { size: size || 13.5, mono: true, color: p[1] || C.ink, weight: p[2] || 500, alpha: alpha }); }); return x; }
+  /* one line that gets smaller, down to 11 px, until it fits into maxW */
+  function fit(ctx, str, x, y, maxW, o) { o = Object.assign({ size: 13 }, o); while (o.size > 11 && VZ.measure(ctx, str, o) > maxW) o.size -= 0.5; return VZ.text(ctx, str, x, y, o); }
 
-  /* ---------------------------------------------------------------- figure 1: perplexity */
+  /* things made one after another: the first slowly (a seconds), the second faster (b), the rest fast (c each).
+     paced gives their start times; part says how far thing i is at time t, 0 to 1; which says the thing being made now. */
+  function paced(n, a, b, c, start) { var S = [start || 0], i; for (i = 0; i < n; i++) S.push(S[i] + (i === 0 ? a : i === 1 ? b : c)); return S; }
+  function part(t, S, i) { return VZ.clamp((t - S[i]) / (S[i + 1] - S[i]), 0, 1); }
+  function which(t, S) { for (var i = 0; i < S.length - 1; i++) if (t < S[i + 1]) return i; return S.length - 1; }
+  /* a count that starts slowly (1, 2, 3) and then runs to N; it needs about 1.5 + run seconds */
+  function runUp(t, N, run) { if (t <= 0) return 0; if (t < 0.6) return 1; if (t < 1.1) return 2; if (t < 1.5) return 3; return Math.min(N, Math.round(3 * Math.pow(N / 3, (t - 1.5) / (run || 1.5)))); }
+
+  /* a green tick or a rose cross on a small disc */
+  function mark(ctx, x, y, ok, r) {
+    r = r || 9; VZ.circle(ctx, x, y, r, { fill: VZ.alpha(ok ? C.green : C.rose, 0.2), stroke: ok ? C.green : C.rose, width: 1.5 });
+    var o = { color: ok ? C.green : C.rose, width: 2 }, a = r * 0.42;
+    if (ok) { VZ.line(ctx, x - a, y, x - a * 0.2, y + a * 0.8, o); VZ.line(ctx, x - a * 0.2, y + a * 0.8, x + a * 1.1, y - a * 0.8, o); }
+    else { VZ.line(ctx, x - a, y - a, x + a, y + a, o); VZ.line(ctx, x - a, y + a, x + a, y - a, o); }
+  }
+  /* a number line from a to b between x and x + w, with ticks; returns the place of a value */
+  function ruler(ctx, x, y, w, a, b, ticks, f) {
+    function X(v) { return x + (v - a) / (b - a) * w; }
+    VZ.line(ctx, x, y, x + w, y, { color: C.axis, width: 1.5 });
+    ticks.forEach(function (v) { VZ.line(ctx, X(v), y, X(v), y + 5, { color: C.axis, width: 1.5 }); VZ.text(ctx, f ? f(v) : nd(v, 0), X(v), y + 15, { size: 11.5, color: C.dim, align: 'center' }); });
+    X.a = x; X.b = x + w; return X;
+  }
+  /* a line with two ends, from x1 to x2: an interval */
+  function span(ctx, x1, x2, y, color, o) { o = o || {}; var h = o.h || 7; VZ.line(ctx, x1, y, x2, y, { color: color, width: o.width || 3, alpha: o.alpha }); VZ.line(ctx, x1, y - h, x1, y + h, { color: color, width: o.width || 3, alpha: o.alpha }); VZ.line(ctx, x2, y - h, x2, y + h, { color: color, width: o.width || 3, alpha: o.alpha }); }
+  /* seconds since something was changed by hand (the step clock runs only from the start of a step) */
+  function stamp(st, api, sec) { st.t0 = performance.now(); if (api) api.kick(sec || 1.5); }
+  function since(st, s) { return s.reduced || !st.t0 ? 99 : (performance.now() - st.t0) / 1000; }
+
+  /* ================================================================ 1. from probability to perplexity */
   (function () {
     var CORPUS = ['the ferry leaves the island at noon', 'the ferry comes back before dark', 'the baker opens the shop at six', 'the baker closes the shop at noon', 'the shop is closed in winter', 'the harbor is quiet in winter', 'the boats stay in the harbor', 'the ferry leaves the harbor at six', 'the train leaves the station at noon', 'the keeper opens the gate at six', 'the school is closed at noon', 'the boats leave the island before dark'];
     var K = 0.1, pair = {}, one = {}, vocab = {};
     CORPUS.forEach(function (s) { var w = ['^'].concat(words(s)); w.forEach(function (x, i) { if (i) { vocab[x] = 1; pair[w[i - 1] + ' ' + x] = (pair[w[i - 1] + ' ' + x] || 0) + 1; one[w[i - 1]] = (one[w[i - 1]] || 0) + 1; } }); });
-    var TEST = { ok: 'the ferry leaves the shop at noon', odd: 'the ferry leaves the island at quiet', mix: 'noon the at leaves shop the ferry' }, V = Object.keys(vocab).length;
-    function probs(t) { var w = ['^'].concat(words(t)); return w.slice(1).map(function (x, i) { return ((pair[w[i] + ' ' + x] || 0) + K) / ((one[w[i]] || 0) + K * V); }); }
-    VZ.stage('#v-ppl', {
-      height: function (w) { return w < 620 ? 390 : 364; },
-      controls: [
-        { type: 'steps', key: 'step', captions: [
-          'The model reads the sentence word by word. Each number is the probability it gave to the word that really came next.',
-          'Turn each probability into surprise: minus the base-2 logarithm. Likely words cost little, unlikely ones a lot.',
-          'Average the surprises. This is the loss of the sentence, in bits per token.',
-          'Raise 2 to that average. The perplexity says how many equally likely choices would feel this uncertain.'] },
-        { type: 'seg', key: 't', label: 'Sentence', options: [['ok', 'New sentence'], ['odd', 'Odd ending'], ['mix', 'Shuffled']] }],
-      draw: function (ctx, s, st) {
-        var w = words(TEST[st.t]), p = probs(TEST[st.t]), b = p.map(function (q) { return -Math.log(q) / Math.LN2; }), avg = VZ.mean(b), k = VZ.prog(s.stepT, 0.6, 0), nar = s.w < 620, n = w.length, cw = (s.w - 28) / n, base = 218, H = 150, f = st.step === 0 ? 0 : st.step === 1 ? k : 1, tops = [];
-        VZ.text(ctx, st.step === 0 ? 'probability of each word' : 'surprise of each word, in bits', 14, 18, { size: 13, weight: 600 });
-        w.forEach(function (x, i) {
-          var hp = p[i] * H, hb = Math.min(1, b[i] / 8) * H, h = VZ.lerp(hp, hb, f), xx = 14 + i * cw, col = VZ.mix(C.blue, C.rose, f);
-          VZ.rrect(ctx, xx + cw * 0.18, base - h, cw * 0.64, Math.max(2, h), 4, { fill: col });
-          tops.push([xx + cw / 2, base - h - 11]);
-          VZ.text(ctx, x, xx + cw / 2, base + 15, { size: nar ? 11 : 13, mono: true, align: 'center', weight: 600 });
-        });
-        VZ.line(ctx, 14, base, s.w - 14, base, { color: C.axis });
-        if (st.step >= 2) { var y = base - Math.min(1, avg / 8) * H, al = st.step === 2 ? k : 1; VZ.line(ctx, 14, y, s.w - 14, y, { color: C.amber, dash: [6, 5], width: 2, alpha: al }); }
-        tops.forEach(function (q, i) { VZ.label(ctx, st.step === 0 ? VZ.fmt(p[i], p[i] < 0.1 ? 3 : 2) : VZ.fmt(b[i], 1), q[0], q[1], { size: nar ? 11 : 12.5, mono: true, align: 'center', fill: C.bg }); });
-        var y2 = base + 48; if (st.step >= 1) VZ.wrap(ctx, 'total surprise: ' + VZ.fmt(VZ.sum(b), 1) + ' bits over ' + n + ' words', 14, y2 - 8, s.w - 28, { size: 13, color: C.dim });
-        if (st.step >= 2) VZ.text(ctx, 'average: ' + VZ.fmt(avg, 2) + ' bits per token (loss ' + VZ.fmt(avg * Math.LN2, 2) + ')', 14, y2 + 26, { size: nar ? 13 : 15, weight: 600, color: C.amber, alpha: st.step === 2 ? k : 1 });
-        if (st.step >= 3) VZ.text(ctx, 'perplexity = 2^' + VZ.fmt(avg, 2) + ' = ' + VZ.fmt(Math.pow(2, avg), 1), 14, y2 + 54, { size: nar ? 16 : 19, weight: 700, color: C.green, alpha: k });
-        if (st.step >= 3) VZ.text(ctx, 'a uniform guess over ' + V + ' words would score ' + V, 14, y2 + 80, { size: 12, color: C.dim, alpha: k });
-      }
-    });
-  })();
-
-  /* ---------------------------------------------------------------- figure 2: exact match and F1 */
-  (function () {
-    var EX = [['It is made of red brick', 'red brick'], ['The Red Mill.', 'red mill'], ['it was not built in 1884', 'it was built in 1884'], ['shortly before noon', 'around 11:50'], ['Lind', 'Ada Lind'], ['brick brick brick', 'red brick']], ei = 0;
-    function norm(t, on) { if (!on) return words(t); return words(t.toLowerCase().replace(/[^\w\sÀ-ÿ]/g, '')).filter(function (w) { return w !== 'a' && w !== 'an' && w !== 'the'; }); }
-    VZ.stage('#v-f1', {
-      height: function (w) { return w < 620 ? 460 : 340; },
-      state: { pred: EX[0][0], ref: EX[0][1] },
-      controls: [
-        { type: 'text', key: 'pred', label: 'Answer', maxLength: 60 }, { type: 'text', key: 'ref', label: 'Reference', maxLength: 60 },
-        { type: 'toggle', key: 'norm', label: 'Normalize', value: true },
-        { type: 'button', label: 'Next example', testClicks: 6, onClick: function (st) { ei = (ei + 1) % EX.length; st.pred = EX[ei][0]; st.ref = EX[ei][1]; } }],
-      draw: function (ctx, s, st) {
-        var p = norm(st.pred, st.norm), r = norm(st.ref, st.norm), nar = s.w < 620, W = s.w - 28, left = {}, mp = [], mr = [], shared = 0;
-        r.forEach(function (w) { left['_' + w] = (left['_' + w] || 0) + 1; }); p.forEach(function (w, i) { if (left['_' + w] > 0) { left['_' + w]--; mp[i] = 1; shared++; } });
-        var l2 = {}; p.forEach(function (w) { l2['_' + w] = (l2['_' + w] || 0) + 1; }); r.forEach(function (w, i) { if (l2['_' + w] > 0) { l2['_' + w]--; mr[i] = 1; } });
-        var clip = function (w) { return w.length > 24 ? w.slice(0, 23) + '…' : w; }, y = 14;
-        [['answer', p, mp], ['reference', r, mr]].forEach(function (q) { VZ.text(ctx, q[0] + (st.norm ? ' (normalized)' : ''), 14, y + 4, { size: 12.5, color: C.dim }); if (!q[1].length) { VZ.text(ctx, '(empty)', 14, y + 32, { size: 13, color: C.faint }); y += 62; return; } var c = VZ.chips(ctx, q[1].map(clip), 14, y + 18, { size: nar ? 12.5 : 14, maxW: W, padX: 8, fill: function (i) { return q[2][i] ? VZ.mix(C.panel, C.green, 0.45) : C.panel; }, color: function () { return C.ink; } }); y += 18 + c.height + 18; });
-        var em = p.join(' ') === r.join(' ') ? 1 : 0, P = p.length ? shared / p.length : 0, R = r.length ? shared / r.length : 0, F = shared ? 2 * P * R / (P + R) : (em ? 1 : 0);
-        y = Math.max(y + 4, nar ? 180 : 160); var rows = [['precision', shared + ' of ' + p.length + ' answer words', P, C.blue], ['recall', shared + ' of ' + r.length + ' reference words', R, C.violet], ['F1', 'both combined', F, C.green], ['exact match', 'all or nothing', em, C.amber]], rh = Math.min(nar ? 52 : 40, (s.h - y - 8) / 4), stack = nar;
-        rows.forEach(function (q, i) { var yy = y + i * rh, bx = stack ? 14 : 250, bw = s.w - bx - 60, by = stack ? yy + rh * 0.45 : yy + 6, bh = stack ? rh * 0.36 : rh - 16; VZ.text(ctx, q[0], 14, stack ? yy + rh * 0.2 : yy + rh / 2 - 2, { size: 13, weight: 700, color: q[3] }); VZ.text(ctx, q[1], 104, stack ? yy + rh * 0.2 : yy + rh / 2 - 2, { size: 12, color: C.dim }); VZ.rrect(ctx, bx, by, bw, bh, 4, { fill: C.panel }); if (q[2] > 0) VZ.rrect(ctx, bx, by, bw * q[2], bh, 4, { fill: q[3] }); VZ.text(ctx, VZ.fmt(q[2]), s.w - 14, by + bh / 2, { size: 13.5, mono: true, weight: 700, align: 'right' }); });
-      }
-    });
-  })();
-
-  /* ---------------------------------------------------------------- figure 3: judge */
-  (function () {
-    var R = null, N = 1000;
-    function run(st) { var r = VZ.rng(st.seed * 97 + 5), a = 0, b = 0, sg = VZ.sigmoid, L = st.len * st.lb; for (var i = 0; i < N; i++) { if (r() < sg(st.q + st.pos + L)) a++; if (r() < sg(st.q - st.pos + L)) b++; } R = { a: a / N, b: b / N, avg: (a + b) / (2 * N), truth: sg(st.q) }; }
-    VZ.stage('#v-judge', {
-      height: function (w) { return w < 620 ? 380 : 300; }, state: { seed: 1 },
-      controls: [
-        { type: 'slider', key: 'q', label: 'A is better by', min: -2, max: 2, step: 0.1, value: 0, fmt: function (v) { return v.toFixed(1); } },
-        { type: 'slider', key: 'pos', label: 'Position bias', min: 0, max: 2, step: 0.1, value: 1, fmt: function (v) { return v.toFixed(1); } },
-        { type: 'slider', key: 'len', label: 'Extra length of A', min: 0, max: 3, step: 0.5, value: 0, fmt: function (v) { return v.toFixed(1) + ' × 100 words'; } },
-        { type: 'slider', key: 'lb', label: 'Length bias', min: 0, max: 1, step: 0.1, value: 0, fmt: function (v) { return v.toFixed(1); } },
-        { type: 'button', label: 'Judge again', onClick: function (st) { st.seed++; run(st); } }],
-      init: run, onChange: function (k, v, st) { run(st); },
-      draw: function (ctx, s, st) {
-        var nar = s.w < 620, lw = nar ? 0 : 150, x0 = 14 + lw, bw = s.w - x0 - 60, rh = nar ? 72 : 62, y0 = 44, rows = [['A shown first', R.a, C.blue], ['B shown first', R.b, C.blue], ['average of both orders', R.avg, C.green]];
-        VZ.text(ctx, 'How often the judge prefers A', 14, 18, { size: 13.5, weight: 600 });
-        rows.forEach(function (q, i) { var y = y0 + i * rh, by = nar ? y + 24 : y + 12; VZ.text(ctx, q[0], 14, nar ? y + 10 : by + 15, { size: 12.5, color: i === 2 ? C.green : C.ink, weight: 600 }); VZ.rrect(ctx, x0, by, bw, 30, 5, { fill: C.panel }); VZ.rrect(ctx, x0, by, Math.max(2, bw * q[1]), 30, 5, { fill: q[2] }); VZ.text(ctx, Math.round(q[1] * 100) + '%', s.w - 14, by + 15, { size: 14, mono: true, weight: 700, align: 'right' }); VZ.line(ctx, x0 + bw * R.truth, by - 5, x0 + bw * R.truth, by + 35, { color: C.amber, width: 2, dash: [4, 4] }); });
-        var y = y0 + 3 * rh + 14, gap = Math.abs(R.avg - R.truth); VZ.text(ctx, 'dashed: an unbiased judge would say ' + Math.round(R.truth * 100) + '%', 14, y, { size: 12.5, color: C.amber });
-        var L = st.len * st.lb > 0; VZ.wrap(ctx, gap < 0.04 ? (st.pos > 0 ? 'The two orders disagree by ' + Math.round(Math.abs(R.a - R.b) * 100) + ' points, and their average is close to the unbiased value.' : 'No position bias: both orders say the same, apart from chance.') : L ? 'Swapping did not help: the average is still ' + Math.round(gap * 100) + ' points off, because A is the longer answer in both positions.' : 'The average is ' + Math.round(gap * 100) + ' points off: a strong bias pushes both orders toward the ends of the scale, so a real difference looks smaller.', 14, y + 16, s.w - 28, { size: 12.5, weight: 600, color: gap < 0.04 ? C.green : C.rose });
-      }
-    });
-  })();
-
-  /* ---------------------------------------------------------------- figure 4: confidence intervals */
-  (function () {
-    var NS = [50, 100, 200, 500, 1000, 2000, 5000], B = null, BINS = 61;
-    function setup(st) {
-      var n = NS[st.ni], a = Math.round(n * st.a / 100), b = Math.round(n * st.b / 100), gap = a - b, d = Math.max(Math.abs(gap), Math.round(n * st.dis / 100)); if ((d - Math.abs(gap)) % 2) d += 1;
-      var oa = (d + gap) / 2, ob = (d - gap) / 2, both = a - oa; if (both < 0) { both = 0; } if (both + oa + ob > n) { var ex = Math.ceil((both + oa + ob - n) / 2); oa = Math.max(0, oa - ex); ob = Math.max(0, ob - ex); both = a - oa; }
-      var se = Math.sqrt(Math.max(1e-9, (oa + ob) / n - Math.pow((oa - ob) / n, 2)) / n), half = Math.max(0.02, 4.2 * se + Math.abs(gap / n)), step = Math.max(1, Math.ceil(2 * half * n / BINS)); half = Math.max(half, step * 4 / n);
-      B = { n: n, a: a / n, b: b / n, oa: oa, ob: ob, d: gap / n, half: half, step: step, hist: VZ.range(BINS).map(function () { return 0; }), vals: [], r: VZ.rng(st.ni * 7 + st.dis * 3 + 11), se: se };
+    var V = Object.keys(vocab).length;
+    /* everything about one sentence: its words, the counts behind each probability, the bits, the average, the perplexity */
+    function read(t) {
+      var w = words(t), prev = ['^'].concat(w), c = w.map(function (x, i) { return pair[prev[i] + ' ' + x] || 0; }), n = w.map(function (x, i) { return one[prev[i]] || 0; }), p = w.map(function (x, i) { return (c[i] + K) / (n[i] + K * V); }), b = p.map(function (q) { return -Math.log(q) / Math.LN2; }), avg = VZ.mean(b);
+      return { w: w, prev: prev, c: c, n: n, p: p, b: b, sum: VZ.sum(b), avg: avg, loss: avg * Math.LN2, ppl: Math.pow(2, avg), top: VZ.argmax(b) };
     }
-    function draw1() { var pa = B.oa / B.n, pb = pa + B.ob / B.n, x = 0; for (var i = 0; i < B.n; i++) { var u = B.r(); if (u < pa) x++; else if (u < pb) x--; } var v = x / B.n; B.vals.push(v); B.hist[VZ.clamp(Math.round(x / B.step) + 30, 0, BINS - 1)]++; }
-    VZ.stage('#v-ci', {
-      height: function (w) { return w < 620 ? 500 : 380; }, animate: true,
+    var D = { ok: read('the ferry leaves the shop at noon'), odd: read('the ferry leaves the island at quiet'), mix: read('noon the at leaves shop the ferry') }, NOON = read('the ferry leaves the island at noon'), cur = 'ok';
+    var S0 = paced(7, 1.6, 1.0, 0.5, 0.2), S1 = paced(7, 1.6, 1.0, 0.45, 0.2), S2 = paced(7, 0.9, 0.6, 0.25, 0.2), S4 = paced(7, 0.45, 0.35, 0.2, 0.1);
+    function key(st) { return st.step < 4 ? 'ok' : st.step === 4 ? 'mix' : st.t; }
+    function found(st) { return st.found || st.t === 'odd' && st.word === D.odd.top + 1; }
+    function open(st, i) { return st.t !== 'odd' || found(st) || st.word === i + 1 || !!(st.seen && st.seen[i]); }
+    function look(st, i) { if (st.step !== 5 || !(i >= 0 && i < 7)) return; st.seen = st.seen || {}; st.seen[i] = 1; st.word = i + 1; if (st.t === 'odd' && i === D.odd.top) st.found = true; }
+    /* small squares, one for each equal choice; a part of a square for the part of a choice */
+    function choices(ctx, x, y, v, maxW, c, color) { var per = Math.floor(maxW / c), full = Math.floor(v + 1e-6), rest = v - full, i; for (i = 0; i < full; i++) VZ.rrect(ctx, x + (i % per) * c, y + Math.floor(i / per) * c, c - 3, c - 3, 2.5, { fill: color }); if (rest > 0.05) VZ.rrect(ctx, x + (i % per) * c, y + Math.floor(i / per) * c, (c - 3) * rest, c - 3, 2, { fill: color }); return Math.ceil((full + (rest > 0.05 ? 1 : 0)) / per) * c; }
+
+    VZ.stage('#v-ppl', {
+      title: 'From probability to perplexity', height: function (w) { return w < 620 ? 352 : 330; }, state: { word: 0 },
+      reset: function (st) { st.seen = {}; st.found = false; st.word = 0; st.t0 = 0; },
+      onChange: function (k, v, st, api) { if (k === 't') { cur = v; st.word = 0; stamp(st, api, 1); } if (k === 'word' && v > 0) { look(st, v - 1); stamp(st, api, 1); } },
+      onPointer: function (type, p, s, st, api) {
+        if (st.step !== 5) return; var g = frame(s), i = Math.floor((p.x - g.x) / g.cw), on = i >= 0 && i < 7 && p.y > 20 && p.y < g.base + 34;
+        if (type === 'move') api.cursor(on ? 'pointer' : ''); if (type === 'down' && on) { look(st, i); stamp(st, api, 1); api.set({ word: i + 1 }); }
+      },
       controls: [
-        { type: 'slider', key: 'a', label: 'Accuracy of A', min: 50, max: 98, step: 1, value: 82, fmt: function (v) { return v + '%'; } }, { type: 'slider', key: 'b', label: 'Accuracy of B', min: 50, max: 98, step: 1, value: 80, fmt: function (v) { return v + '%'; } },
-        { type: 'slider', key: 'ni', label: 'Questions', min: 0, max: 6, step: 1, value: 3, fmt: function (v) { return String(NS[v]); } },
-        { type: 'slider', key: 'dis', label: 'Disagreements', min: 1, max: 30, step: 1, value: 10, fmt: function (v) { return v + '%'; } },
-        { type: 'button', label: 'Restart', onClick: function (st) { setup(st); } }],
-      init: setup, onChange: function (k, v, st) { setup(st); },
-      tick: function () { var per = B.n > 1500 ? 4 : 10; for (var q = 0; q < per && B.vals.length < 2000; q++) draw1(); },
+        { type: 'steps', steps: [
+          { dur: 5.6, say: 'The model reads a new sentence, <b>one word at a time</b>. For each word we write down the probability that it gave to this word. “the” at the start was easy: <b>0.81</b>. “ferry” was one of many choices: <b>0.14</b>.' },
+          { dur: 5.2, say: 'Now each probability becomes <b>surprise, in bits</b>. The first word was expected, and it costs only 0.3 bits. “ferry” costs 2.9 bits. A small probability gives a tall bar.' },
+          { dur: 4.8, say: '<b>Add the seven surprises, and divide by seven.</b> The total is 11.25 bits. The average is <em class="m-w">1.61 bits</em> for each word. The training loss is the same number in other units: 1.11.' },
+          { dur: 1.8, say: '<b>What does 1.61 bits feel like?</b> Raise 2 to this power: about <em class="m-w">3.0</em>. That is the perplexity. On average, the model was as unsure as with 3 equal choices.' },
+          { say: 'Here are the same seven words in a random order. A blind guess among all 29 words has a perplexity of 29. <b>How does the model do on this order?</b>',
+            ask: { options: ['Better than the blind guess', 'The same', 'Worse than the blind guess'], answer: 2, dur: 4.4, why: '<b>Worse:</b> its perplexity is <em class="m-e">59.1</em>, and the blind guess has 29. The model expects orders that make sense, and leaves little for the others. So nonsense surprises it more than it surprises a blind guess.' } },
+          { set: function (st) { cur = 'odd'; return { t: 'odd', word: 0 }; }, say: function (st) {
+            var d = D[st.t], i = st.word - 1;
+            if (st.t !== 'odd') return (st.t === 'ok' ? 'The new sentence from before' : 'The shuffled words from before') + ', with a perplexity of <b>' + VZ.fmt(d.ppl, 1) + '</b>. Tap a word to see its numbers. For the task, choose “Odd ending”.';
+            if (found(st)) return '<b>Found it: “quiet” costs 6.6 bits.</b> The model never saw “quiet” after “at”. One such word lifts the whole average. With “noon” at the end the perplexity is 3.4. With “quiet” it is <em class="m-w">5.8</em>.';
+            return '<b>Your turn.</b> This sentence ends in an odd way. <b>Find the word that costs the most bits.</b> Tap a word, or use the slider.' + (i >= 0 ? ' “' + d.w[i] + '” costs ' + VZ.fmt(d.b[i], 1) + ' bits. Another word costs more.' : '');
+          } }
+        ] },
+        { type: 'seg', key: 't', label: 'Sentence', options: [['ok', 'New sentence'], ['odd', 'Odd ending'], ['mix', 'Shuffled']], from: 5 },
+        { type: 'slider', key: 'word', label: 'Word', min: 0, max: 7, step: 1, value: 0, fmt: function (v) { return v ? D[cur].w[v - 1] : 'none'; }, from: 5 }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, d = D[key(st)], show = k === 2 ? t > 3.9 : k === 3 || (k === 4 && st.pick != null && t > 2.2) || (k === 5 && (st.t !== 'odd' || found(st))), q = k === 4 && st.pick == null || k === 5 && !show ? '?' : '…';
+        return [['average', show ? VZ.fmt(d.avg, 2) + NB + 'bits' : q, 'w'], ['loss', show ? VZ.fmt(d.loss, 2) : q], ['perplexity', show && (k !== 3 || t > 0.9) && k !== 2 ? VZ.fmt(d.ppl, 1) : q, k === 4 && show ? 'e' : 'w']];
+      },
       draw: function (ctx, s, st) {
-        var nar = s.w < 620, z = 1.96, lo = 1, hi = 0, L = nar ? { x: 4, y: 24, w: s.w - 10, h: 150 } : { x: 4, y: 24, w: s.w * 0.42, h: 190 };
-        VZ.text(ctx, 'Each score with its 95% interval', 14, 13, { size: 13, weight: 600 });
-        var rows = [['A', B.a, C.blue], ['B', B.b, C.amber]].map(function (q) { var se = Math.sqrt(q[1] * (1 - q[1]) / B.n); q.push(se * z); lo = Math.min(lo, q[1] - se * z); hi = Math.max(hi, q[1] + se * z); return q; });
-        lo = Math.max(0, lo - 0.02); hi = Math.min(1.02, hi + 0.02);
-        var P = VZ.plot(ctx, L, { xmin: lo * 100, xmax: hi * 100, ymin: 0, ymax: 2, xlabel: 'accuracy (%)', yticks: [], xticks: VZ.ticks(lo * 100, hi * 100, 4), zero: false });
-        rows.forEach(function (q, i) { var y = P.Y(1.5 - i), x1 = P.X((q[1] - q[3]) * 100), x2 = P.X((q[1] + q[3]) * 100); VZ.line(ctx, x1, y, x2, y, { color: q[2], width: 4 }); VZ.circle(ctx, P.X(q[1] * 100), y, 7, { fill: q[2] }); VZ.text(ctx, q[0], P.x - 14, y, { size: 14, weight: 700, color: q[2], align: 'center' }); VZ.text(ctx, VZ.fmt(q[1] * 100, 1) + '% ± ' + VZ.fmt(q[3] * 100, 1), P.x + P.w / 2, y - 18, { size: 12, mono: true, align: 'center' }); });
-        var ty = nar ? 0 : 236; if (!nar) { VZ.wrap(ctx, 'Only A right: ' + B.oa + ' questions. Only B right: ' + B.ob + '. The other ' + (B.n - B.oa - B.ob) + ' say nothing about which is better.', 16, ty, s.w * 0.42 - 20, { size: 12.5, color: C.dim }); }
-        var H = nar ? { x: 4, y: 204, w: s.w - 10, h: 190 } : { x: s.w * 0.42 + 12, y: 24, w: s.w * 0.58 - 18, h: s.h - 90 };
-        VZ.text(ctx, 'Paired bootstrap: ' + B.vals.length + ' of 2000 resamples', H.x + 40, H.y - 11, { size: 13, weight: 600 });
-        var mx = Math.max(6, VZ.max(B.hist)) * 1.12, Q = VZ.plot(ctx, H, { xmin: -B.half * 100, xmax: B.half * 100, ymin: 0, ymax: mx, xlabel: 'A minus B, in points', yticks: [], zero: false }), so = B.vals.slice().sort(function (p, q) { return p - q; }), l = null, h = null;
-        if (so.length > 40) { l = so[Math.floor(0.025 * so.length)]; h = so[Math.min(so.length - 1, Math.ceil(0.975 * so.length) - 1)]; ctx.fillStyle = VZ.alpha(C.green, 0.14); ctx.fillRect(Q.X(l * 100), Q.y, Math.max(2, Q.X(h * 100) - Q.X(l * 100)), Q.h); }
-        var bw = Q.w * B.step / B.n / (2 * B.half); B.hist.forEach(function (c, i) { var bx = Q.X((i - 30) * B.step / B.n * 100) - bw / 2; if (c && bx > Q.x && bx + bw < Q.x + Q.w) { ctx.fillStyle = C.green; var hh = c / mx * Q.h; ctx.fillRect(bx + 0.5, Q.y + Q.h - hh, bw - 1, hh); } });
-        VZ.line(ctx, Q.X(0), Q.y, Q.X(0), Q.y + Q.h, { color: C.rose, width: 2.5 }); VZ.label(ctx, 'no difference', Q.X(0) - 6, Q.y + 14, { align: 'right', color: C.rose, size: 11.5 });
-        var msg = l == null ? 'Press Play to collect resamples.' : 'Difference ' + VZ.fmt(B.d * 100, 1) + ' points, interval ' + VZ.fmt(l * 100, 1) + ' to ' + VZ.fmt(h * 100, 1) + '. ' + (l > 0 || h < 0 ? 'Zero is outside: the difference is unlikely to be luck.' : 'Zero is inside: you cannot tell.');
-        VZ.wrap(ctx, msg, nar ? 14 : H.x + 40, nar ? 402 : s.h - 56, nar ? s.w - 28 : H.w - 50, { size: 13, weight: 600, color: l == null ? C.dim : l > 0 || h < 0 ? C.green : C.rose });
-        if (nar) VZ.wrap(ctx, 'Only A right: ' + B.oa + '. Only B right: ' + B.ob + '. Same result: ' + (B.n - B.oa - B.ob) + '.', 14, 462, s.w - 28, { size: 12, color: C.dim });
+        var g = frame(s), nw = g.nw, k = st.step, t = s.stepT, d = D[key(st)], base = g.base, H = g.H, ya = base - d.avg / 8 * H, avgOn = k === 3 || k === 2 && t > 3.9, wait = k === 4 && st.pick == null, i, tops = [], gray = VZ.mix(C.panel, C.dim, 0.75);
+        VZ.text(ctx, k === 0 ? 'probability of each word' : k === 1 ? 'probability becomes surprise' : 'surprise of each word, in bits', g.x + 2, 15, { size: 13, weight: 650 });
+        VZ.line(ctx, g.x, base, g.x + g.W, base, { color: C.axis });
+        for (i = 0; i < 7; i++) {
+          var x = g.x + i * g.cw, a = k === 0 ? VZ.prog(t, 0.35, S0[i]) : 1, f = k === 0 ? 0 : k === 1 ? VZ.ease(part(t, S1, i) * 1.6) : k === 4 ? (wait ? 0 : VZ.ease(part(t, S4, i))) : k === 5 ? (open(st, i) ? 1 : 0) : 1;
+          var hp = d.p[i] * H * (k === 0 ? VZ.prog(t, 0.6, S0[i] + 0.35) : 1), hb = d.b[i] / 8 * H, h = k >= 4 ? hb * f : VZ.lerp(hp, hb, f), sel = k === 5 && st.word === i + 1, big = k === 5 && (found(st) || st.t !== 'odd') && i === d.top;
+          if (sel) VZ.rrect(ctx, x + 1, 26, g.cw - 2, base + 2, 7, { fill: VZ.alpha(C.panel, 0.9) });
+          if (h > 0.5) VZ.rrect(ctx, x + g.cw * 0.18, base - h, g.cw * 0.64, h, 4, { fill: VZ.mix(gray, C.amber, k >= 4 ? 1 : f) });
+          VZ.text(ctx, d.w[i], x + g.cw / 2, base + 14, { size: s.w < 760 ? 12 : 14, align: 'center', weight: 650, alpha: a, color: sel || big ? C.ink : k === 0 && which(t, S0) === i ? C.ink : VZ.mix(C.dim, C.ink, 0.6) });
+          if (k >= 4 && f === 0) VZ.text(ctx, '?', x + g.cw / 2, base - 14, { size: 15, align: 'center', weight: 700, color: C.dim });
+          else if (k === 0 ? t > S0[i] + 0.85 : true) VZ.text(ctx, f < 0.5 && k < 4 ? VZ.fmt(d.p[i], 2) : VZ.fmt(d.b[i], 1), x + g.cw / 2, avgOn && Math.abs(base - h - 10 - ya) < 9.5 ? ya - 11 : base - h - 10, { size: nw ? 12 : 13.5, mono: true, weight: 650, align: 'center', color: f < 0.5 && k < 4 ? C.ink : C.amber });
+          tops.push(base - h);
+        }
+        if (k === 2 || k === 3) { var al = k === 2 ? VZ.prog(t, 0.6, 3.9) : 1; if (al > 0) VZ.line(ctx, g.x, ya, g.x + g.W * al, ya, { color: C.amber, dash: [6, 5], width: 2 }); }
+        if (k === 5 && found(st) && st.t === 'odd') VZ.text(ctx, 'most bits', g.x + g.W - 4, tops[6] - 25 < 24 ? 24 : tops[6] - 25, { size: 12, weight: 650, color: C.amber, align: 'right' });
+        /* the second panel: how the number on the board is made */
+        var x0 = g.px, y = g.py, w = g.pw, now;
+        if (k === 0) {
+          now = Math.min(6, which(t, S0)); fit(ctx, now === 0 ? 'The model has seen 12 first words.' : 'After “' + d.prev[now] + '” the model has seen ' + d.n[now] + ' words.', x0, y, w, { size: 13, color: C.dim });
+          fit(ctx, '“' + d.w[now] + '” was ' + (d.c[now] === d.n[now] ? 'all ' + d.c[now] : d.c[now]) + ' of them.', x0, y + 22, w, { size: 13, color: C.dim });
+          seq(ctx, [[d.c[now] + ' of ' + d.n[now], C.ink, 650], ['  →  ', C.dim], [t > S0[now] + 0.85 ? VZ.fmt(d.p[now], 2) : '…', C.ink, 700]], x0, y + 54, 18);
+          fit(ctx, 'smoothing keeps a little for all other words', x0, y + 84, w, { size: 12, color: C.dim });
+        } else if (k === 1) {
+          now = Math.min(6, which(t, S1)); fit(ctx, 'the word “' + d.w[now] + '”', x0, y, w, { size: 13, color: C.dim });
+          seq(ctx, [[VZ.fmt(d.p[now], 2), C.ink, 700], ['  →  ', C.dim], [part(t, S1, now) > 0.35 ? VZ.fmt(d.b[now], 1) + ' bits' : '…', C.amber, 700]], x0, y + 30, 18);
+          fit(ctx, 'half the probability is one bit more:', x0, y + 64, w, { size: 12.5, color: C.dim });
+          fit(ctx, '1/2 = 1 bit     1/4 = 2 bits     1/8 = 3 bits', x0, y + 84, w, { size: 12.5, color: C.ink });
+        } else if (k === 2 || k === 3) {
+          var tot = 0; for (i = 0; i < 7; i++) tot += d.b[i] * (k === 2 ? VZ.ease(part(t, S2, i)) : 1);
+          if (k === 2) for (i = 0; i < 7; i++) VZ.token(ctx, g.x + (i + 0.5) * g.cw, tops[i], x0 + 90, y, part(t, S2, i), VZ.fmt(d.b[i], 1), C.amber);
+          seq(ctx, [['total  ', C.dim], [VZ.fmt(tot, 2) + ' bits', C.ink, 700]], x0, y, 14);
+          if (k === 3 || t > 3.3) seq(ctx, [['11.25 ÷ 7 words = ', C.dim], [VZ.fmt(d.avg, 2) + ' bits', C.amber, 700]], x0, y + 26, 14);
+          if (k === 2 && t > 4.2) fit(ctx, 'the same number as a loss: ' + VZ.fmt(d.loss, 2), x0, y + 54, w, { size: 13, color: C.dim });
+          if (k === 3) { var e = VZ.prog(t, 0.6, 0.3); seq(ctx, [['2 to the power 1.61 ≈ ', C.dim], [t > 0.8 ? VZ.fmt(d.ppl, 1) : '…', C.amber, 700]], x0, y + 58, nw ? 15 : s.w < 760 ? 12.5 : 16, e); if (t > 0.8) choices(ctx, x0, y + 78, d.ppl * VZ.prog(t, 0.8, 0.8), w, 26, C.amber); if (t > 1.2) VZ.text(ctx, 'like 3 equal choices', x0 + 90, y + 90, { size: 13, color: C.dim }); }
+        } else if (k === 4) {
+          fit(ctx, 'a blind guess: 29 equal choices', x0, y, w, { size: 13, weight: 650, color: C.dim }); var hh = choices(ctx, x0, y + 13, V, w, 13, C.dim);
+          var y2 = y + hh + 32, pr = wait ? 0 : VZ.prog(t, 1.6, 2.4); fit(ctx, wait ? 'the model on this order: ?' : t < 2.2 ? 'the model on this order: …' : 'the model: like 59.1 equal choices', x0, y2, w, { size: 13, weight: 650, color: wait ? C.ink : C.rose }); if (pr > 0) choices(ctx, x0, y2 + 13, d.ppl * pr, w, 13, C.rose);
+        } else {
+          var fd = found(st) || st.t !== 'odd', n1 = st.t === 'odd' ? NOON : d; fit(ctx, st.t === 'odd' ? 'with “noon” at the end: perplexity 3.4' : 'perplexity ' + VZ.fmt(d.ppl, 1), x0, y, w, { size: 13, weight: 650, color: st.t === 'odd' ? C.dim : C.amber }); var h5 = choices(ctx, x0, y + 13, n1.ppl, w, st.t === 'mix' ? 13 : 18, st.t === 'odd' ? C.dim : C.amber);
+          if (st.t === 'odd') { fit(ctx, 'with “quiet” at the end: ' + (fd ? 'perplexity 5.8' : '?'), x0, y + h5 + 34, w, { size: 13, weight: 650, color: fd ? C.amber : C.ink }); if (fd) choices(ctx, x0, y + h5 + 47, d.ppl * VZ.prog(since(st, s), 0.8, 0.2), w, 18, C.amber); }
+          else if (st.word) fit(ctx, '“' + d.w[st.word - 1] + '”: probability ' + VZ.fmt(d.p[st.word - 1], d.p[st.word - 1] < 0.1 ? 3 : 2) + ', ' + VZ.fmt(d.b[st.word - 1], 1) + ' bits', x0, y + h5 + 32, w, { size: 13, color: C.ink });
+        }
+      }
+    });
+    function frame(s) { var nw = s.w < 620, x = nw ? 10 : 24, W = nw ? s.w - 20 : Math.min(660, s.w * (s.w < 760 ? 0.53 : 0.57)), base = nw ? 166 : 276; return { nw: nw, x: x, W: W, cw: W / 7, base: base, H: nw ? 118 : 218, px: nw ? 14 : x + W + 38, py: nw ? 206 : 70, pw: nw ? s.w - 28 : s.w - x - W - 60 }; }
+  })();
+
+  /* ================================================================ 2. exact match and F1 */
+  (function () {
+    var BOX = 'A-Za-z0-9À-ÿ';
+    var EX = [['it was built in 1884', 'it was built in 1884'], ['It is made of red brick', 'red brick'], ['The Red Mill.', 'red mill'], ['it was not built in 1884', 'it was built in 1884'], ['shortly before noon', 'around 11:50'], ['Lind', 'Ada Lind'], ['brick brick brick', 'red brick']], ei = 0;
+    var GOAL = 'it was built in 1884', L1 = [0.4, 1.6], dropped = { a: 1, an: 1, the: 1 };
+    /* one word of a text: what the board shows, what the rule compares, and if normalization drops it */
+    function toks(text, on) {
+      return words(text).map(function (w) {
+        if (!on) return { show: w, key: w }; var low = w.toLowerCase(), k = low.replace(new RegExp('[^' + BOX + ']', 'g'), '');
+        return { show: low.replace(new RegExp('^[^' + BOX + ']+|[^' + BOX + ']+$', 'g'), '') || w, key: k, drop: !k || !!dropped[k] };
+      });
+    }
+    function score(a, r, on) {
+      var A = toks(a, on), R = toks(r, on), p = [], q = [], used = {}, pairs = [];
+      A.forEach(function (w, i) { if (!w.drop) p.push(i); }); R.forEach(function (w, i) { if (!w.drop) q.push(i); });
+      p.forEach(function (i) { for (var j = 0; j < q.length; j++) if (!used[j] && R[q[j]].key === A[i].key) { used[j] = 1; pairs.push([i, q[j]]); return; } });
+      var n = pairs.length, none = !p.length && !q.length, P = p.length ? n / p.length : +none, Q = q.length ? n / q.length : +none, same = p.map(function (i) { return A[i].key; }).join(' ') === q.map(function (j) { return R[j].key; }).join(' ');
+      return { A: A, R: R, pairs: pairs, n: n, np: p.length, nr: q.length, P: P, Q: Q, F: n ? 2 * P * Q / (P + Q) : same ? 1 : 0, em: same ? 1 : 0 };
+    }
+    var SET = [null, EX[1], EX[1], EX[3], EX[4]];
+    function text(st) { return st.step === 5 ? [st.pred, st.ref] : SET[st.step] || ['', '']; }
+    function on(st) { return st.step < 5 || st.norm; }
+    function negated(t) { return /\b(not|never|no)\b|n['’]t\b/i.test(t); }
+    /* the task: a wrong answer to the 1884 question that still gets 0.8 */
+    function task(st) {
+      var sc = score(st.pred, st.ref, st.norm), home = score(st.ref, GOAL, true).em === 1, neg = negated(st.pred), wrong = neg || !/\b1884\b/.test(st.pred);
+      return { sc: sc, home: home, neg: neg, wrong: wrong, hit: home && wrong && !neg && sc.F > 0.795 };
+    }
+    function chip(ctx, q, x, y, size, o) {
+      var str = q.show.length > 20 ? q.show.slice(0, 19) + '…' : q.show, w = VZ.measure(ctx, str, { size: size, mono: true, weight: 600 }) + 14, h = size + 13;
+      if (o.dry) return w; VZ.rrect(ctx, x, y, w, h, 6, { fill: o.fill || C.panel, stroke: o.stroke || C.grid, width: 1.25, alpha: o.alpha }); VZ.text(ctx, str, x + w / 2, y + h / 2 + 0.5, { size: size, mono: true, weight: 600, align: 'center', color: o.color || C.ink, alpha: o.alpha });
+      if (o.strike) VZ.line(ctx, x + 5, y + h / 2, x + w - 5, y + h / 2, { color: C.dim, width: 1.5 }); return w;
+    }
+    /* a row of words that wraps; look(i) gives the style of word i. Returns the places and the lower edge. */
+    function row(ctx, T, x, y, maxW, size, look) {
+      var cx = x, cy = y, h = size + 13, out = [];
+      if (!T.length) VZ.text(ctx, '(empty)', x, y + h / 2, { size: 13, color: C.dim });
+      T.forEach(function (q, i) { var w = chip(ctx, q, 0, 0, size, { dry: true }); if (cx + w > x + maxW && cx > x) { cx = x; cy += h + 6; } chip(ctx, q, cx, cy, size, look(i)); out.push({ x: cx + w / 2, y: cy + h / 2 }); cx += w + 6; });
+      out.end = cy + h; return out;
+    }
+
+    VZ.stage('#v-f1', {
+      title: 'Exact match and F1', height: function (w) { return w < 620 ? 392 : 306; }, state: { pred: EX[0][0], ref: EX[0][1] },
+      reset: function (st) { ei = 0; st.pred = EX[0][0]; st.ref = EX[0][1]; st.norm = true; },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 5, say: 'The reference is “red mill”. The answer is “The Red Mill.” As it is written, <b>exact match gives 0</b>. Now we clean both texts: small letters, no full stop, no “the”. This is normalization. After it, exact match gives <em class="m-o">1</em>.' },
+          { dur: 4.6, say: 'A longer answer: “it is made of red brick”. <b>Two words stand in both texts.</b> Precision asks about the answer: 2 of its 6 words are useful. Recall asks about the reference: 2 of its 2 words were found.' },
+          { dur: 2.4, say: '<b>F1 joins the two numbers.</b> It is high only if both are high. Here it is <em class="m-w">0.50</em>, because the low precision pulls it down. Exact match gives 0, because the texts are not equal.' },
+          { say: 'The answer has one word more than the reference: “not”. So it says the opposite. <b>What does F1 say?</b>',
+            ask: { options: ['0.91', '0.50', '0'], answer: 0, dur: 2.4, why: '<b>0.91.</b> Five of the six words are shared, and all five words of the reference were found. F1 counts words. It cannot see that <em class="m-e">“not” turns the meaning around</em>.' } },
+          { dur: 2.6, say: 'Now the other mistake. “shortly before noon” is a <b>right answer</b> to “around 11:50”. But no word is shared, so precision and recall are 0. <em class="m-e">F1 is 0 too.</em>' },
+          { set: function (st) { ei = 0; return { pred: EX[0][0], ref: EX[0][1], norm: true }; }, say: function (st) {
+            var q = task(st);
+            if (q.hit) return '<b>Found it: F1 is ' + n2(q.sc.F) + ', and the answer is wrong.</b> One wrong word is enough to spoil a date. F1 only sees that the other words are shared.';
+            if (!q.home) return 'Another example: exact match ' + q.sc.em + ', F1 ' + n2(q.sc.F) + '. Switch “Normalize” off and on, and see what changes. For the task, press “Next example” until the reference is “it was built in 1884”.';
+            return '<b>Your turn.</b> The reference is “it was built in 1884”. <b>Type a wrong answer that gets F1 of 0.80 or more.</b> The word “not” is not allowed. ' + (q.neg ? 'You used a “not”: find another way.' : !q.wrong ? 'Now the answer is still right.' : 'The answer is wrong, but F1 is only ' + n2(q.sc.F) + '. Keep more of the words.');
+          } }
+        ] },
+        { type: 'button', label: 'Next example', testClicks: 7, onClick: function (st) { ei = (ei + 1) % EX.length; st.pred = EX[ei][0]; st.ref = EX[ei][1]; }, when: function (st) { return st.step === 5; } },
+        { type: 'toggle', key: 'norm', label: 'Normalize', value: true, from: 5 },
+        { type: 'text', key: 'pred', label: 'Answer', maxLength: 42, from: 5 }, { type: 'text', key: 'ref', label: 'Reference', maxLength: 42, from: 5 }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, wait = k === 3 && st.pick == null; if (k === 0) return [['as written', 'exact' + NB + '0', 'e'], ['after normalization', t > 4.2 ? 'exact' + NB + '1' : '…', 'o']];
+        var tx = text(st), sc = score(tx[0], tx[1], on(st)), p = k === 1 ? t > 2.9 : k === 3 ? !wait && t > 1.3 : k === 4 ? t > 0.9 : true, f = k === 1 ? false : k === 2 ? t > 1.5 : k === 3 ? !wait && t > 1.9 : k === 4 ? t > 1.6 : true, q = wait ? '?' : '…';
+        return [['precision', p ? n2(sc.P) : q, 'w'], ['recall', p ? n2(sc.Q) : q, 'w'], ['F1', f ? n2(sc.F) : q, 'w'], ['exact', f ? String(sc.em) : q, sc.em && f ? 'o' : 'e']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, x = nw ? 14 : 26, i; if (k === 0) { clean(); return; }
+        var tx = text(st), sc = score(tx[0], tx[1], on(st)), wait = k === 3 && st.pick == null, size = nw ? 12.5 : 15, cw = nw ? s.w - 28 : s.w * 0.44 - 26, hitA = {}, hitR = {};
+        /* how far each shared word has come: 0 to 1 */
+        function far(j) { return k === 1 ? VZ.clamp((t - (j ? 1.6 : 0.4)) / (j ? 0.8 : 1.1), 0, 1) : k === 3 ? (wait ? 0 : VZ.clamp((t - 0.1 - j * 0.2) / 0.3, 0, 1)) : 1; }
+        sc.pairs.forEach(function (p, j) { hitA[p[0]] = VZ.clamp(far(j) * 5, 0, 1); hitR[p[1]] = VZ.clamp(far(j) * 5 - 4, 0, 1); });
+        function look(T, hit) { return function (i) { var h = hit[i] || 0; return T[i].drop ? { alpha: 0.55, strike: true, color: C.dim } : { fill: VZ.mix(C.panel, C.green, 0.4 * h), stroke: VZ.mix(C.grid, C.green, h) }; }; }
+        VZ.text(ctx, 'answer', x, 16, { size: 12.5, color: C.dim, weight: 650 }); var a = row(ctx, sc.A, x, 28, cw, size, look(sc.A, hitA)), y2 = a.end + (nw ? 18 : 34);
+        VZ.text(ctx, 'reference', x, y2, { size: 12.5, color: C.dim, weight: 650 }); var r = row(ctx, sc.R, x, y2 + 12, cw, size, look(sc.R, hitR));
+        if (k === 1) sc.pairs.forEach(function (p, j) { VZ.token(ctx, a[p[0]].x, a[p[0]].y, r[p[1]].x, r[p[1]].y, VZ.clamp((far(j) - 0.15) / 0.75, 0, 1), sc.A[p[0]].show, C.green); });
+        /* four measures, one under the other */
+        var bx = nw ? 14 : s.w * 0.5, bw = s.w - bx - (nw ? 14 : 26), by = nw ? Math.max(r.end + 20, 136) : 22, rh = Math.min(nw ? 52 : 62, (s.h - by - (nw ? 26 : 34)) / 4);
+        var tp = k === 1 ? 2.7 : k === 3 ? 0.9 : k === 4 ? 0.5 : -9, showP = !wait && t > tp, showF = k !== 1 && !wait && t > (k === 2 ? 1.2 : k === 3 ? 1.7 : k === 4 ? 1.4 : -9);
+        measure(0, 'precision', wait || k === 1 && !showP ? '' : sc.n + ' of ' + sc.np + ' words of the answer', sc.np, showP ? sc.P : null, function (j) { return j < sc.n ? (k === 1 ? VZ.prog(t, 0.4, j ? 2.4 : 1.4) : showP ? 1 : 0) : 0; });
+        measure(1, 'recall', wait || k === 1 && !showP ? '' : sc.n + ' of ' + sc.nr + ' words of the reference', sc.nr, showP ? sc.Q : null, function (j) { return j < sc.n ? (k === 1 ? VZ.prog(t, 0.4, j ? 2.4 : 1.4) : showP ? 1 : 0) : 0; });
+        measure(2, 'F1', showF && sc.n ? '2 × ' + n2(sc.P) + ' × ' + n2(sc.Q) + ' ÷ (' + n2(sc.P) + ' + ' + n2(sc.Q) + ')' : '', 0, showF ? sc.F * (k === 5 ? 1 : VZ.prog(t, 0.7, k === 2 ? 1.2 : k === 3 ? 1.7 : 1.4)) : null);
+        measure(3, 'exact match', showF ? (sc.em ? 'the same words' : 'not the same words') : '', -1, showF ? sc.em : null);
+        var msg = '', col = C.rose, q = k === 5 ? task(st) : null;
+        if (k === 3 && showF) msg = 'it says the opposite, and F1 is high'; if (k === 4 && showF) msg = 'a right answer with the score 0'; if (q && q.hit) { msg = 'found: a wrong answer with F1 ' + n2(sc.F); col = C.green; }
+        if (msg) VZ.label(ctx, msg, nw ? s.w / 2 : bx + bw / 2, s.h - (nw ? 14 : 18), { align: 'center', color: col, size: nw ? 12 : 13 });
+        function measure(i, name, note, seg, val, far) {
+          var y = by + i * rh, W = bw - 52, h = nw ? 13 : 17, ty = y + (nw ? 21 : 25);
+          VZ.text(ctx, name, bx, y + 6, { size: 13, weight: 700, color: C.ink }); if (note) fit(ctx, note, bx + (nw ? 84 : 100), y + 6, bw - (nw ? 84 : 100), { size: 12, color: C.dim });
+          VZ.text(ctx, val == null ? (wait ? '?' : '…') : i === 3 ? String(val) : n2(val), bx + bw, ty + h / 2, { size: 14, mono: true, weight: 700, align: 'right', color: val == null ? C.dim : i === 3 ? (val ? C.green : C.rose) : C.amber });
+          if (i === 3) { if (val != null) mark(ctx, bx + 9, ty + h / 2, !!val, 9); return; }
+          if (seg > 0) for (var j = 0; j < seg; j++) { var g = seg > 14 ? 1 : 3, u = (W + g) / seg, f = far(j); VZ.rrect(ctx, bx + j * u, ty, u - g, h, 3, { fill: C.panel, stroke: C.grid, width: 1 }); if (f > 0) VZ.rrect(ctx, bx + j * u, ty, u - g, h, 3, { fill: C.green, alpha: f }); }
+          else { VZ.rrect(ctx, bx, ty, W, h, 4, { fill: C.panel, stroke: C.grid, width: 1 }); if (val > 0) VZ.rrect(ctx, bx, ty, W * val, h, 4, { fill: C.amber }); }
+        }
+        /* step 1: the same comparison four times, with one more change in each line */
+        function clean() {
+          var LINES = [['as written', ['The', 'Red', 'Mill.'], [], 0], ['1. small letters', ['the', 'red', 'mill.'], [0, 1, 2], 0], ['2. no punctuation', ['the', 'red', 'mill'], [2], 0], ['3. no “a”, “an”, “the”', ['red', 'mill'], [], 1]], rh = (s.h - 8) / 4, sz = s.w < 310 ? 12 : nw ? 13 : 16, gp = s.w < 310 ? 4 : 6;
+          LINES.forEach(function (q, i) {
+            var al = i ? VZ.prog(t, 0.5, 0.4 + i * 1.1) : 1; if (al <= 0) return; ctx.save(); ctx.globalAlpha *= al; var y = 8 + i * rh, cx = nw ? 14 : s.w * 0.27, cy = nw ? y + 30 : y + (rh - sz - 13) / 2, m = cy + (sz + 13) / 2;
+            VZ.text(ctx, q[0], nw ? 14 : 26, nw ? y + 13 : m, { size: nw ? 13 : 14.5, weight: 650, color: i ? C.ink : C.dim });
+            q[1].forEach(function (w, j) { var changed = q[2].indexOf(j) >= 0; cx += chip(ctx, { show: w }, cx, cy, sz, { stroke: changed ? C.amber : null, fill: q[3] ? VZ.mix(C.panel, C.green, 0.35) : null }) + gp; });
+            cx = s.w < 310 ? s.w - 124 : nw ? s.w - 158 : s.w * 0.58; VZ.text(ctx, q[3] ? '=' : '≠', cx - (s.w < 310 ? 9.5 : 13), m, { size: 18, weight: 700, align: 'center', color: q[3] ? C.green : C.rose });
+            ['red', 'mill'].forEach(function (w) { cx += chip(ctx, { show: w }, cx, cy, sz, { fill: q[3] ? VZ.mix(C.panel, C.green, 0.35) : null }) + gp; });
+            if (i === 0 || i === 3) { var show = i === 0 || t > 4.2; if (show) { mark(ctx, nw ? s.w - 23 : s.w * 0.78, m, !!q[3], 9); if (!nw) VZ.text(ctx, 'exact match ' + q[3], s.w * 0.78 + 20, m, { size: 14.5, weight: 700, color: q[3] ? C.green : C.rose }); else VZ.text(ctx, 'exact match ' + q[3], s.w - 14, y + 13, { size: 13, weight: 700, align: 'right', color: q[3] ? C.green : C.rose }); } }
+            ctx.restore(); if (i) VZ.line(ctx, 14, y - 3, s.w - 14, y - 3, { color: C.grid, width: 1 });
+          });
+        }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 5: contamination */
+  /* ================================================================ 3. ask in both orders */
+  (function () {
+    var N = 1000, memo = {};
+    /* the simulated judge: 1,000 verdicts for each order. a[i] and b[i] are the wins of A after i comparisons. */
+    function play(q, pos, len, lb, seed) {
+      var id = [q, pos, len, lb, seed].join('|'); if (memo[id]) return memo[id];
+      var r = VZ.rng(seed * 97 + 5), L = len * lb, a = [0], b = [0], i; for (i = 0; i < N; i++) { a.push(a[i] + (r() < VZ.sigmoid(q + pos + L) ? 1 : 0)); b.push(b[i] + (r() < VZ.sigmoid(q - pos + L) ? 1 : 0)); }
+      return (memo[id] = { a: a, b: b, A: a[N] / 10, B: b[N] / 10, avg: (a[N] + b[N]) / 20, fair: 100 * VZ.sigmoid(q) });
+    }
+    function now(st) { return play(st.q, st.pos, st.len, st.lb, st.seed); }
+    function task(st) { return st.q === -0.5 && st.pos === 1 && st.len === 1; }
+    function hit(st) { return task(st) && Math.abs(st.lb - 0.5) < 1e-6; }
+    /* when each of the three lines is made, in seconds: the start of order 1, of order 2, of the average */
+    function plan(st) {
+      if (st.run === 'once') return [[0.3, 99, 99], [-9, 99, 99], [-9, 0.8, 3.6]][st.step];
+      return [[0.3, 99, 99], [-9, 0.3, 99], [-9, -9, st.pick == null ? 99 : 0.2], [0.2, 0.9, 2.2], [0.2, 0.9, 2.2], [-9, -9, -9]][st.step];
+    }
+    /* how many verdicts are in at time t: slowly for the first line of a run, faster later */
+    function count(st, t, start) { var slow = st.step < 2 && st.run !== 'once' || st.run === 'once' && st.step === 0; return t < start ? 0 : slow ? runUp(t - start, N, 1.4) : Math.round(N * VZ.clamp((t - start) / 0.9, 0.001, 1)); }
+    var ZERO = { q: 0, pos: 1, len: 0, lb: 0, seed: 1 };
+
+    VZ.stage('#v-judge', {
+      title: 'Ask in both orders', height: function (w) { return w < 620 ? 318 : 306; }, state: { seed: 1 },
+      reset: function (st) { st.seed = 1; },
+      runs: [['swap', 'Ask in both orders'], ['once', 'Ask only once', 'broken']],
+      controls: [
+        { type: 'steps', steps: {
+          swap: [
+            { set: ZERO, dur: 3.5, say: 'Answers A and B are <b>equally good</b>. We ask the judge 1,000 times which one is better, and <b>A is always shown first</b>. Watch the verdicts come in. A wins <em class="m-x">74&nbsp;%</em>.' },
+            { set: ZERO, dur: 3.5, say: 'The same two answers, and the same judge. <b>Now B is shown first.</b> A wins only <em class="m-x">27&nbsp;%</em>. So the judge likes whatever stands in the first place. This is a position bias.' },
+            { set: ZERO, say: 'Both answers are equally good. The judge gave A 74&nbsp;% in one order and 27&nbsp;% in the other. <b>Which number should you report for A?</b>',
+              ask: { options: ['74&nbsp;%', 'The average, about 51&nbsp;%', '27&nbsp;%'], answer: 1, dur: 1.8, why: '<b>The average: about 51&nbsp;%.</b> In one order the bias helps A, and in the other it helps B by as much. So it cancels. A fair judge would say 50&nbsp;%, the green line.' } },
+            { set: { q: 0.5, pos: 1, len: 0, lb: 0, seed: 1 }, dur: 3.4, say: 'Now <b>A is truly better</b>, by 0.5 on our quality scale. The two orders give 82&nbsp;% and 40&nbsp;%. Their average is <em class="m-w">61&nbsp;%</em>. A fair judge says <em class="m-o">62&nbsp;%</em>. Swapping keeps the real difference.' },
+            { set: { q: 0, pos: 1, len: 2, lb: 0.5, seed: 1 }, dur: 3.4, say: 'Equal quality again, but <b>A is 200 words longer, and this judge likes length</b>. The average is <em class="m-e">70&nbsp;%</em>. Swapping does not help here: A is the longer answer in both orders.' },
+            { set: { q: -0.5, pos: 1, len: 1, lb: 0, seed: 1 }, say: function (st) {
+              var d = now(st);
+              if (hit(st)) return '<b>Found it: a length bias of 0.5.</b> The average is ' + pct(d.avg) + ', which looks like a tie. But A is worse, and a fair judge says ' + pct(d.fair) + '. The extra 100 words hide the difference, in both orders.';
+              if (!task(st)) return 'The average is ' + pct(d.avg) + ', and a fair judge says ' + pct(d.fair) + '. For the task, set A to −0.5, the position bias to 1.0 and the extra length to 100 words. Then find the length bias.';
+              return '<b>Your turn.</b> A is worse by 0.5, and it is 100 words longer. <b>Which length bias makes it look like a tie, 50&nbsp;%?</b> Now the average is ' + pct(d.avg) + ': ' + (d.avg < 50 ? 'too low for a tie.' : 'too high for a tie.');
+            } }
+          ],
+          once: [
+            { set: ZERO, dur: 3.5, say: 'The same two answers, <b>equally good</b>. Someone wants to save time and asks in <b>one order only</b>, with A in the first place. After 1,000 comparisons A wins <em class="m-x">74&nbsp;%</em>.' },
+            { set: ZERO, dur: 1.6, say: '<b>This goes into the report:</b> “A wins 74&nbsp;%. A is much better.” It looks like a strong result, from 1,000 verdicts. <em class="m-e">But both answers are equally good.</em> More verdicts in the same order would not help.' },
+            { set: ZERO, dur: 4.4, say: '<b>The fix: ask again, with B first.</b> Now A wins only 27&nbsp;%. The average is <em class="m-o">about 51&nbsp;%</em>, and not 74&nbsp;%. The 74&nbsp;% showed the first place, not the better answer.' }
+          ] } },
+        { type: 'slider', key: 'q', label: 'A is better by', min: -2, max: 2, step: 0.1, value: 0, fmt: function (v) { return nd(v, 1); }, when: function (st) { return st.run !== 'once' && st.step === 5; } },
+        { type: 'slider', key: 'pos', label: 'Position bias', min: 0, max: 2, step: 0.1, value: 1, fmt: function (v) { return nd(v, 1); }, when: function (st) { return st.run !== 'once' && st.step === 5; } },
+        { type: 'slider', key: 'len', label: 'Extra length of A', min: 0, max: 3, step: 0.5, value: 0, fmt: function (v) { return Math.round(v * 100) + ' words'; }, when: function (st) { return st.run !== 'once' && st.step === 5; } },
+        { type: 'slider', key: 'lb', label: 'Length bias', min: 0, max: 1, step: 0.1, value: 0, fmt: function (v) { return nd(v, 1); }, when: function (st) { return st.run !== 'once' && st.step === 5; } },
+        { type: 'button', label: 'Judge again', onClick: function (st) { st.seed++; }, when: function (st) { return st.run !== 'once' && st.step === 5; } }
+      ],
+      watch: function (st, s) {
+        var d = now(st), t = s ? s.stepT : 99, P = plan(st), wait = st.run !== 'once' && st.step === 2 && st.pick == null, na = count(st, t, P[0]), nb = count(st, t, P[1]), av = t > P[2] + 0.8, off = Math.abs(d.avg - d.fair) > 4;
+        return [['A first', na ? pct(100 * d.a[na] / na) : '…', 'x'], ['B first', nb ? pct(100 * d.b[nb] / nb) : '…', 'x'], ['average', av ? pct(d.avg) : wait ? '?' : '…', av && off ? 'e' : 'w'], ['fair judge', pct(d.fair), 'o']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, t = s.stepT, once = st.run === 'once', d = now(st), P = plan(st), k = st.step, wait = !once && k === 2 && st.pick == null, x0 = nw ? 14 : 26, bx = nw ? 14 : 288, bw = nw ? s.w - 28 : s.w - 288 - 116, rh = nw ? 82 : 78, y0 = 34;
+        var q = Math.round(st.q * 10) / 10, len = st.len;
+        var head1 = q === 0 ? 'A and B are equally good' : 'A is truly ' + (q > 0 ? 'better' : 'worse') + ' by ' + nd(Math.abs(q), 1), head2 = len ? (q === 0 ? ', but A is ' : ', and ') + Math.round(len * 100) + ' words longer' : '';
+        if (s.w < 310 && len) { fit(ctx, head1 + ',', x0, 9, s.w - 28, { size: 12.5, weight: 650 }); fit(ctx, head2.slice(2), x0, 25, s.w - 28, { size: 12.5, weight: 650 }); }   /* two lines on the smallest phones */
+        else fit(ctx, head1 + head2, x0, 15, s.w - 28, { size: 13.5, weight: 650 });
+        order(0, 'A shown first', count(st, t, P[0]), d.a, ['A', 'B']);
+        if (once && k === 1) report(); else order(1, 'B shown first', P[1] > 90 ? 0 : count(st, t, P[1]), d.b, ['B', 'A'], P[1] < 90 ? '' : once ? 'nobody asked' : 'not asked yet');
+        if (once ? k === 2 : k >= 2) average();
+
+        function doc(x, y, who) {   /* one answer as a small sheet; a longer answer is a longer sheet */
+          var n = who === 'A' ? 2 + Math.round(len * 2) : 2, h = 18 + n * 3, c = who === 'A' ? C.blue : C.orange, i;
+          VZ.rrect(ctx, x, y, 26, h, 4, { fill: VZ.mix(C.panel, c, 0.3), stroke: c, width: 1.5 }); VZ.text(ctx, who, x + 13, y + 10, { size: 12, weight: 700, align: 'center', color: c });
+          for (i = 0; i < n; i++) VZ.line(ctx, x + 5, y + 19 + i * 3, x + (i === n - 1 ? 14 : 21), y + 19 + i * 3, { color: c, width: 1.25, alpha: 0.8 });
+        }
+        function order(i, name, n, wins, docs, none) {
+          var y = y0 + i * rh, share = n ? wins[n] / n : 0, tx = x0 + 68, by = nw ? y + 48 : y + 12, h = nw ? 19 : 26;
+          ctx.save(); if (none) ctx.globalAlpha *= 0.45; doc(x0, y + 1, docs[0]); doc(x0 + 32, y + 1, docs[1]);
+          VZ.text(ctx, name, tx, y + 10, { size: 13.5, weight: 650 }); VZ.text(ctx, n ? commas(n) + (n === 1 ? ' verdict' : ' verdicts') : none || 'no verdict yet', tx, y + 29, { size: 12, color: C.dim });
+          VZ.rrect(ctx, bx, by, bw, h, 5, { fill: C.panel }); if (n) { VZ.rrect(ctx, bx, by, bw, h, 5, { fill: C.orange, alpha: 0.55 }); if (share > 0) VZ.rrect(ctx, bx, by, bw * share, h, 5, { fill: C.blue }); if (bw * share > 30) VZ.text(ctx, 'A', bx + 9, by + h / 2 + 0.5, { size: 12, weight: 700, color: VZ.on(C.blue) }); if (bw * (1 - share) > 30) VZ.text(ctx, 'B', bx + bw - 9, by + h / 2 + 0.5, { size: 12, weight: 700, color: C.ink, align: 'right' }); }
+          VZ.text(ctx, n ? 'A wins ' + pct(100 * share) : '…', s.w - (nw ? 14 : 20), nw ? y + 10 : by + h / 2, { size: nw ? 13.5 : 14.5, weight: 700, align: 'right', color: C.blue });
+          ctx.restore(); if (!none) fair(by, h);
+        }
+        function fair(by, h) { var x = bx + bw * d.fair / 100; VZ.line(ctx, x, by - 4, x, by + h + 4, { color: C.green, width: 2.5 }); }
+        function average() {
+          var y = y0 + 2 * rh, p = wait ? 0 : VZ.prog(t, 0.8, P[2]), by = nw ? y + 26 : y + 12, h = nw ? 19 : 26, off = Math.abs(d.avg - d.fair) > 4, c = once ? C.green : off ? C.rose : C.amber;
+          VZ.text(ctx, nw ? 'average' : 'average of both orders', x0, nw ? y + 10 : by + h / 2, { size: 13.5, weight: 650 });
+          VZ.rrect(ctx, bx, by, bw, h, 5, { fill: C.panel }); if (p > 0) VZ.rrect(ctx, bx, by, bw * d.avg / 100 * p, h, 5, { fill: c });
+          if (p > 0 && p < 1) [d.A, d.B].forEach(function (v, i) { VZ.token(ctx, bx + bw * v / 100, y0 + i * rh + (nw ? 58 : 25), bx + bw * d.avg / 100, by + h / 2, p, VZ.fmt(v, 0), C.blue); });
+          VZ.text(ctx, p >= 1 ? pct(d.avg) : wait ? '?' : '…', s.w - (nw ? 14 : 20), nw ? y + 10 : by + h / 2, { size: nw ? 13.5 : 14.5, weight: 700, align: 'right', color: p >= 1 ? c : C.dim });
+          fair(by, h); var lab = 'a fair judge: ' + pct(d.fair), lw = VZ.measure(ctx, lab, { size: 12, weight: 650 }) / 2; VZ.text(ctx, lab, VZ.clamp(bx + bw * d.fair / 100, bx + lw, bx + bw - lw), by + h + 16, { size: 12, weight: 650, color: C.green, align: 'center' });
+          if (p >= 1) { var m = once ? 'fixed: 51 %, not 74 %' : hit(st) && k === 5 ? 'found: looks like a tie' : ''; if (m) VZ.label(ctx, m.replace(/ %/g, NB + '%'), nw ? s.w / 2 : bx + bw / 2, s.h - 16, { align: 'center', color: C.green, size: 13 }); }
+        }
+        function report() {   /* what goes wrong with one order: the wrong sentence in the report */
+          var p = VZ.prog(t, 0.6, 0.2), y = y0 + rh + 4, w = nw ? s.w - 28 : 470, x = nw ? 14 : (s.w - 470) / 2, h = 126; if (p <= 0) return; ctx.save(); ctx.globalAlpha *= p;
+          VZ.rrect(ctx, x, y, w, h, 9, { fill: C.panel, stroke: C.rose, width: 1.5 }); VZ.text(ctx, 'The report', x + 16, y + 20, { size: 12.5, weight: 650, color: C.dim }); VZ.text(ctx, 'mistake', x + w - 16, y + 20, { size: 12.5, weight: 700, color: C.rose, align: 'right' });
+          VZ.text(ctx, 'A wins 74' + NB + '%.', x + 16, y + 48, { size: 16, weight: 700 }); VZ.text(ctx, 'A is much better.', x + 16, y + 71, { size: 16, weight: 700 });
+          if (t > 1) fit(ctx, 'Only one order was asked. A fair judge: 50' + NB + '%.', x + 16, y + 102, w - 32, { size: 13, weight: 650, color: C.rose }); ctx.restore();
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 4. agreement by chance */
+  (function () {
+    /* 100 answers, sorted: both say good, only people, only the judge, both say bad */
+    function table(both, judgeGood) { var a = both, b = 90 - both, c = judgeGood - both; return { both: a, people: b, judge: c, bad: 100 - a - b - c, agree: a + 100 - a - b - c, pe: 0.9 * judgeGood / 100 + 0.1 * (1 - judgeGood / 100) }; }
+    function marks(T, i) { return i < T.both ? [1, 1] : i < T.both + T.people ? [1, 0] : i < T.both + T.people + T.judge ? [0, 1] : [0, 0]; }
+    function kappa(T) { return (T.agree / 100 - T.pe) / (1 - T.pe); }
+    function now(st) { return st.step === 3 ? table(90, 100) : st.step === 4 ? table(st.both, 90) : table(82, 90); }
+
+    VZ.stage('#v-kappa', {
+      title: 'Agreement by chance', height: function (w) { return w < 620 ? 396 : 336; },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 5.4, say: 'People marked 100 answers: 90 good and 10 bad. A judge marked the same answers. It accepts 90 too. <b>Now count the squares with one color.</b> On 82 both say good, and on 2 both say bad. They agree on <em class="m-w">84&nbsp;%</em>.' },
+          { dur: 5, say: '<b>How much agreement does luck give?</b> Two graders each accept 90 of 100 answers at random. Both say good on 9 of 10 columns and 9 of 10 rows: 81 squares. Both say bad on 1 square. Together <em class="m-w">82&nbsp;%</em>.' },
+          { dur: 3.4, say: 'So luck alone reaches 82, and full agreement is 100. <b>Between them lie 18 points.</b> Our judge reached 84, which is 2 of these 18. That share is <em class="m-w">kappa: 0.11</em>. The judge is close to luck.' },
+          { say: 'Here is another judge. It accepts everything, all 100 answers. People still say good on 90 and bad on 10. So they agree on 90&nbsp;%. <b>What is the kappa of this judge?</b>',
+            ask: { options: ['0.9', '0', '0.5'], answer: 1, dur: 2.4, why: '<b>0.</b> A judge that always says good agrees on 90&nbsp;% by chance alone. So it is 0 points better than chance. It found none of the 10 bad answers.' } },
+          { set: { both: 82 }, say: function (st) {
+            var T = now(st), v = kappa(T);
+            if (st.both === 87) return '<b>Found it: 87.</b> They agree on 94&nbsp;%, and kappa is <em class="m-w">0.67</em>. With 86 it was only 0.56. So a useful judge needs far more than the 82&nbsp;% that luck gives.';
+            return '<b>Your turn.</b> People and the judge both accept 90 answers. Move the slider. <b>Find the first place where kappa passes 0.6.</b> Now they agree on ' + pct(T.agree) + ', and kappa is ' + n2(v) + (v > 0.6 ? '. That is enough, but not the first place.' : ': too low.');
+          } }
+        ] },
+        { type: 'slider', key: 'both', label: 'Both say good', min: 81, max: 90, step: 1, value: 82, fmt: function (v) { return String(v); }, from: 4 }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, T = now(st), wait = k === 3 && st.pick == null, a = k === 0 ? t > 4.6 : true, c = k === 0 ? false : k === 1 ? t > 4.2 : k === 3 ? !wait && t > 0.8 : true, v = k < 2 ? false : k === 2 ? t > 2.6 : k === 3 ? !wait && t > 1.6 : true, q = wait ? '?' : '…';
+        return [['agreement', a ? pct(T.agree) : '…', 'w'], ['by chance', c ? pct(100 * T.pe) : q], ['kappa', v ? n2(kappa(T)) : q, 'w']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, T = now(st), wait = k === 3 && st.pick == null, c = s.w < 310 ? 16 : nw ? 21 : 27, gx = nw ? 14 : 48, gy = nw ? 34 : 46, G = 10 * c, i, good = C.green, bad = C.rose, chance = k === 1;
+        var px = nw ? 14 : gx + G + 50, pw = s.w - px - (nw ? 14 : 28), sx = gx + G + (nw ? 14 : 50);
+        VZ.text(ctx, chance ? (nw ? 'two graders who guess' : 'two graders who say “good” to 9 of 10 at random') : '100 answers', gx, nw ? 15 : 22, { size: 13, weight: 650 });
+        /* the squares */
+        for (i = 0; i < 100; i++) {
+          var r = Math.floor(i / 10), q = i % 10, m = chance ? [q < 9 ? 1 : 0, r < 9 ? 1 : 0] : marks(T, i), up = 1, lo = 1, dim = 1;
+          if (k === 0) { up = VZ.lin(t, 0.15, 0.2 + i * 0.012); lo = VZ.lin(t, 0.15, 1.7 + i * 0.012); dim = t > 3.1 && m[0] !== m[1] ? 1 - 0.72 * VZ.prog(t, 0.5, 3.1) : 1; }
+          else if (chance) { up = VZ.lin(t, 0.3, 0.2 + q * 0.09); lo = VZ.lin(t, 0.3, 1.5 + r * 0.09); dim = m[0] !== m[1] ? 1 - 0.72 * VZ.prog(t, 0.5, 2.9) : 1; }
+          else dim = m[0] !== m[1] ? 0.28 : 1;
+          var x = gx + q * c, y = gy + r * c, h = (c - 3) / 2; VZ.rrect(ctx, x + 1, y + 1, c - 3, c - 3, 3, { fill: C.panel });
+          VZ.rrect(ctx, x + 1, y + 1, c - 3, h, 2, { fill: m[0] ? good : bad, alpha: up * dim * 0.85 }); VZ.rrect(ctx, x + 1, y + 1 + h, c - 3, h, 2, { fill: m[1] ? good : bad, alpha: lo * dim * 0.85 });
+        }
+        /* the counts beside the squares */
+        var rows = chance ? [['both good', 81, 3.0], ['both bad', 1, 3.7]] : [['both good', T.both, 3.2], ['both bad', T.bad, 4.0]], ry = gy + (nw ? 2 : 6);
+        VZ.text(ctx, 'top: ' + (chance ? 'first' : 'people'), sx, ry + 4, { size: nw ? 12 : 13, color: C.dim }); VZ.text(ctx, 'bottom: ' + (chance ? 'second' : 'judge'), sx, ry + 22, { size: nw ? 12 : 13, color: C.dim });
+        rows.forEach(function (w, j) { var show = k > 1 || t > w[2], n = k > 1 ? w[1] : Math.round(w[1] * VZ.lin(t, 0.6, w[2])); if (!show) return; var yy = ry + (nw ? 56 : 54) + j * (nw ? 42 : 26); VZ.rrect(ctx, sx, yy - 5, 10, 10, 2.5, { fill: j ? bad : good, alpha: 0.85 }); if (nw) { VZ.text(ctx, w[0], sx + 16, yy, { size: 12.5, color: C.dim }); VZ.text(ctx, String(n), sx, yy + 18, { size: 16, mono: true, weight: 700 }); } else { VZ.text(ctx, w[0], sx + 18, yy, { size: 14, color: C.dim }); VZ.text(ctx, String(n), sx + 128, yy, { size: 16, mono: true, weight: 700, align: 'right' }); } });
+        var sum = chance ? 82 : T.agree, tS = chance ? 4.3 : 4.7; if (k > 1 || t > tS) { var yy = ry + (nw ? 56 + 84 : 54 + 54); if (nw) { VZ.text(ctx, 'together', sx, yy, { size: 12.5, color: C.dim }); VZ.text(ctx, pct(sum), sx, yy + 19, { size: 17, mono: true, weight: 700, color: C.amber }); } else { VZ.line(ctx, sx, yy - 13, sx + 130, yy - 13, { color: C.axis }); VZ.text(ctx, 'together', sx, yy, { size: 14, color: C.dim }); VZ.text(ctx, pct(sum), sx + 148, yy, { size: 16, mono: true, weight: 700, color: C.amber, align: 'right' }); } }
+        /* the scale from chance to full agreement */
+        var y0 = nw ? gy + G + 26 : gy + 174, w = pw, X = function (v) { return px + v / 100 * w; };
+        if (k === 0) { fit(ctx, 'one color: people and the judge agree', px, y0, w, { size: 13, color: C.dim }); fit(ctx, 'two colors: they do not', px, y0 + 21, w, { size: 13, color: C.dim }); if (t > 4.7) fit(ctx, '82 + 2 = 84 of 100', px, y0 + 52, w, { size: 15, mono: true, weight: 700, color: C.amber }); return; }
+        if (k === 1) { if (t > 3.0) fit(ctx, 'both good: 0.9 × 0.9 = 0.81', px, y0, w, { size: 14, mono: true }); if (t > 3.7) fit(ctx, 'both bad:  0.1 × 0.1 = 0.01', px, y0 + 25, w, { size: 14, mono: true }); if (t > 4.3) fit(ctx, 'by chance:  0.82', px, y0 + 54, w, { size: 15, mono: true, weight: 700, color: C.amber }); return; }
+        var ch = wait ? 0 : 100 * T.pe * (k === 2 ? VZ.prog(t, 0.8, 0.1) : k === 3 ? VZ.prog(t, 0.7, 0.1) : 1), ob = T.agree, gapN = Math.round(100 - 100 * T.pe), got = Math.round(ob - 100 * T.pe), box = k === 2 ? VZ.prog(t, 0.5, 1.3) : k === 3 ? (wait ? 0 : VZ.prog(t, 0.5, 1)) : 1;
+        VZ.rrect(ctx, px, y0, w, 14, 4, { fill: C.panel, stroke: C.grid, width: 1 }); if (ch > 0) VZ.rrect(ctx, px, y0, w * ch / 100, 14, 4, { fill: VZ.mix(C.panel, C.dim, 0.75) }); if (ob > ch && !wait && box > 0) VZ.rrect(ctx, X(ch), y0, Math.max(0, X(ob) - X(ch)), 14, 0, { fill: C.amber });
+        fit(ctx, wait ? 'by chance: ?' : 'by chance ' + pct(100 * T.pe), px, y0 - 14, w * 0.5, { size: 12.5, color: C.dim }); VZ.text(ctx, 'agreement ' + pct(ob), px + w, y0 - 14, { size: 12.5, weight: 650, color: C.amber, align: 'right' }); VZ.line(ctx, X(ob), y0 - 4, X(ob), y0 + 18, { color: C.amber, width: 2.5 });
+        if (box > 0) {   /* the part beyond chance, stretched: one box for each point */
+          var yb = y0 + 38, u = w / gapN; ctx.save(); ctx.globalAlpha *= box; VZ.line(ctx, X(100 * T.pe), y0 + 14, px, yb - 3, { color: C.faint, dash: [4, 4], width: 1 }); VZ.line(ctx, px + w, y0 + 14, px + w, yb - 3, { color: C.faint, dash: [4, 4], width: 1 });
+          for (i = 0; i < gapN; i++) VZ.rrect(ctx, px + i * u + 1, yb, u - 2, 20, 3, { fill: i < got * (k === 2 ? VZ.lin(t, 0.6, 1.9) : 1) - 0.01 ? C.amber : C.panel, stroke: C.axis, width: 1 }); ctx.restore();
+          if (k !== 2 || t > 2.5) if (k !== 3 || t > 1.6) seq(ctx, [[got + ' of ' + gapN + ' points: ', C.dim], ['kappa ' + n2(kappa(T)), C.amber, 700]], px, yb + 41, s.w < 310 ? 13 : nw ? 14 : 15);
+          if (k === 4 && st.both === 87) VZ.label(ctx, 'found', px + w, yb + 41, { align: 'right', color: C.green, size: 13 });
+        } else if (wait) seq(ctx, [['kappa: ', C.dim], ['?', C.ink, 700]], px, y0 + 79, nw ? 14 : 15);
+      }
+    });
+  })();
+
+  /* ================================================================ 5. a score wobbles */
+  (function () {
+    /* 1,000 test sets of n questions each, for a model that is right on 80 of 100 questions */
+    function draw(n) {
+      var r = VZ.rng(7 * 1000 + n), v = [], first = [], k, i, c, set; for (k = 0; k < 1000; k++) { c = 0; set = []; for (i = 0; i < n; i++) { var ok = r() < 0.8; if (ok) c++; if (k < 3 && n === 100) set.push(ok); } v.push(100 * c / n); if (k < 3) first.push(set); }
+      var s = v.slice().sort(function (a, b) { return a - b; }); return { v: v, first: first, lo: s[25], hi: s[974] };
+    }
+    var D = draw(100), E4 = draw(400), T0 = [0.2, 2.6, 4.2], LEN = [2.4, 1.6, 1.2], A = 64, B = 96, NAMES = ['1st', '2nd', '3rd'];
+    function bins(v, m) { var h = {}; for (var i = 0; i < m; i++) { var b = Math.floor(v[i] + 0.5); h[b] = (h[b] || 0) + 1; } return h; }
+    var TOP = 1; [D, E4].forEach(function (d) { var h = bins(d.v, 1000); Object.keys(h).forEach(function (q) { TOP = Math.max(TOP, h[q]); }); });
+    function half(n, p) { return 196 * Math.sqrt(p * (1 - p) / n); }
+    function made(st, t) { return st.step === 1 ? runUp(t - 0.2, 1000, 2.4) : 1000; }
+
+    VZ.stage('#v-sample', {
+      title: 'A score wobbles', height: function (w) { return w < 620 ? 344 : 346; }, state: { tried: {} },
+      reset: function (st) { st.tried = {}; },
+      onChange: function (k, v, st) { if (k === 'n' && st.step === 4) { st.tried = st.tried || {}; st.tried[v] = 1; } },
+      controls: [
+        { type: 'steps', steps: [
+          { dur: 5.6, say: 'This model is right on <em class="m-o">80&nbsp;%</em> of all possible questions. We draw 100 of them for a test. It gets <b>79&nbsp;%</b>. Another 100 questions give 89&nbsp;%, and another 100 give 75&nbsp;%. <b>The model never changed.</b>' },
+          { dur: 4.6, say: 'Now <b>1,000 test sets</b>, with 100 questions each. Every score lands on the line, and they build a hill around 80&nbsp;%. The middle 95&nbsp;% of the scores go from <em class="m-w">72 to 88&nbsp;%</em>.' },
+          { say: 'This hill is 16 points wide, from 72 to 88. Now we put <b>400 questions</b> into each test set, four times as many. Again we draw 1,000 test sets. <b>How wide is the new hill?</b>',
+            ask: { options: ['As wide as before', 'A quarter as wide', 'Half as wide'], answer: 2, dur: 3, why: '<b>Half as wide:</b> 8 points, from 76 to 84&nbsp;%. Four times the questions give half the width, and not a quarter. The wobble shrinks with the square root of the number of questions.' } },
+          { dur: 4.2, say: 'In real life you have <b>one score</b>, and the truth is hidden. Say you measured 80&nbsp;% on 500 questions. One typical wobble is 1.8 points. Go 1.96 of them to each side: <em class="m-w">from 76.5 to 83.5&nbsp;%</em>.' },
+          { set: function (st) { st.tried = { 500: 1 }; return { n: 500 }; }, say: function (st) {
+            var h = half(st.n, 0.8);
+            if (st.n === 1600) return '<b>Found it: 1,600 questions.</b> The interval is now 80&nbsp;%, plus or minus 1.96 points. With 1,500 questions it was still 2.02. A narrow interval gets expensive quickly.';
+            return '<b>Your turn.</b> The score is 80&nbsp;%. <b>What is the smallest number of questions that gives plus or minus 2 points?</b> With ' + commas(st.n) + ' questions it is plus or minus ' + n2(h) + (h > 2 ? ': too wide.' : '. That is narrow enough, but fewer questions are enough too.');
+          } }
+        ] },
+        { type: 'slider', key: 'n', label: 'Questions', min: 100, max: 6000, step: 100, value: 500, fmt: commas, from: 4 }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, i;
+        if (k === 0) return [0, 1, 2].map(function (j) { return [NAMES[j] + ' test', t > T0[j] + LEN[j] * 0.85 ? pct(D.v[j]) : '…', 'w']; });
+        if (k === 1) return [['test sets', commas(made(st, t))], ['middle 95' + NB + '%', t > 4.1 ? D.lo + ' to ' + D.hi + NB + '%' : '…', 'w']];
+        if (k === 2) return [['100 questions', '72 to 88' + NB + '%'], ['400 questions', st.pick == null ? '?' : t > 2.5 ? E4.lo + ' to ' + E4.hi + NB + '%' : '…', 'w']];
+        if (k === 3) return [['one wobble', t > 1.2 ? '1.8 points' : '…', 'w'], ['interval', t > 3.2 ? '76.5 to 83.5' + NB + '%' : '…', 'w']];
+        i = half(st.n, 0.8); return [['questions', commas(st.n)], ['interval', '80 ± ' + n2(i), 'w'], ['goal', '± 2', 'o']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, x = nw ? 20 : 40, w = s.w - 2 * x, TK = nw ? [65, 70, 75, 80, 85, 90, 95] : [65, 70, 75, 80, 85, 90, 95], i, j;
+        if (k === 0) { sets(); return; } if (k === 3) { one(); return; } if (k === 4) { choose(); return; }
+        /* the hill: every score is one small step up in its column */
+        var yb = s.h - 34, H = yb - (nw ? 74 : 62), X = ruler(ctx, x, yb, w, A, B, TK, function (v) { return v + (v === 95 ? NB + '%' : ''); }), u = X(1) - X(0), m = made(st, t);
+        function hill(d, m, color, line) { var h = bins(d.v, m); Object.keys(h).forEach(function (q) { var hh = h[q] / TOP * H, cx = X(+q); if (line) VZ.rrect(ctx, cx - u / 2 + 1, yb - hh, u - 2, hh, 1.5, { stroke: color, width: 1.25 }); else VZ.rrect(ctx, cx - u / 2 + 0.5, yb - hh, u - 1, hh, 1.5, { fill: color }); }); }
+        var after = k === 2 && st.pick != null, m4 = after ? Math.round(1000 * VZ.lin(t, 1.9, 0.2)) : 0;
+        if (k === 1) { if (m > 3) hill(D, m, C.amber); else first(); } else { if (after) hill(E4, m4, C.amber); hill(D, 1000, after ? C.dim : C.amber, after); }
+        VZ.line(ctx, X(80), nw ? 34 : 30, X(80), yb, { color: C.green, width: 2, dash: [5, 4] }); VZ.text(ctx, 'the true value: 80' + NB + '%', X(80), nw ? 24 : 20, { size: 12.5, weight: 650, color: C.green, align: 'center' });
+        /* the first three scores fall down to the line one by one; after them the hill grows */
+        function first() { [0.2, 0.8, 1.3].forEach(function (a, i) { if (i >= m) return; var f = VZ.clamp((t - a) / 0.38, 0, 1); VZ.circle(ctx, X(D.v[i]), VZ.lerp(54, yb - 7, f * f), 6, { fill: C.amber }); if (f >= 1) VZ.text(ctx, String(D.v[i]), X(D.v[i]), yb - 24, { size: 12, weight: 650, align: 'center', color: C.amber }); }); }
+        if (k === 1 ? t > 4.1 : !after) band(D, k === 1 ? VZ.prog(t, 0.4, 4.1) : 1); if (after && t > 2.3) band(E4, VZ.prog(t, 0.4, 2.3));
+        function band(d, a) { var y = nw ? 60 : 52; ctx.save(); ctx.globalAlpha *= a; span(ctx, X(d.lo), X(d.hi), y, C.ink, { width: 2, h: 6 }); VZ.text(ctx, d.lo + NB + '%', X(d.lo) - 8, y, { size: 13, mono: true, weight: 700, align: 'right' }); VZ.text(ctx, d.hi + NB + '%', X(d.hi) + 8, y, { size: 13, mono: true, weight: 700 }); ctx.restore(); }
+        var ly = yb - H * (nw ? 0.62 : 0.8);
+        if (k === 1) VZ.text(ctx, commas(m) + (m === 1 ? ' test set' : ' test sets'), x, ly, { size: 12.5, weight: 650 });
+        else { VZ.text(ctx, '100 questions', x, ly, { size: 12.5, weight: 650, color: after ? C.dim : C.amber }); VZ.text(ctx, after ? '400 questions' : '400 questions: ?', x, ly + 19, { size: 12.5, weight: 650, color: after ? C.amber : C.ink }); }
+
+        /* step 1: three test sets, question by question */
+        function sets() {
+          var c = nw ? 15 : Math.min(20, (s.w - 242) / 30), gy = 34, gx = nw ? 14 : 40, gap = 0, now = t < T0[1] ? 0 : t < T0[2] ? 1 : 2, S = D.first[now], n = Math.min(100, Math.round(100 * VZ.clamp((t - T0[now]) / (LEN[now] * 0.6), 0, 1))), ok = 0;
+          if (!nw) { gap = Math.min(10 * c + 90, (s.w - 170 - 10 * c) / 2); for (j = 0; j < now; j++) grid(gx + j * gap, D.first[j], 100, j); gx += now * gap; }   /* on a wide board the earlier tests stay */
+          ok = grid(gx, S, n, now); var tx = nw ? gx + 10 * c + 18 : 40 + 2 * gap + 10 * c + 26, fx = nw ? tx + 30 : gx + 5 * c, fy = nw ? gy + 74 : gy + 5 * c, ry = nw ? 258 : 288, X = ruler(ctx, x, ry, w, A, B, TK, function (v) { return v + (v === 95 ? NB + '%' : ''); });
+          VZ.rrect(ctx, tx, gy + 4, 12, 12, 3, { fill: VZ.mix(C.panel, C.green, 0.75) }); VZ.text(ctx, 'right', tx + 19, gy + 10, { size: 13, color: C.dim }); VZ.rrect(ctx, tx, gy + 26, 12, 12, 3, { fill: C.rose }); VZ.text(ctx, 'wrong', tx + 19, gy + 32, { size: 13, color: C.dim });
+          VZ.text(ctx, ok + ' right', tx, gy + 74, { size: 19, weight: 700, mono: true, color: C.amber }); VZ.text(ctx, 'of ' + n, tx, gy + 98, { size: 13, color: C.dim });
+          VZ.line(ctx, X(80), ry - 18, X(80), ry, { color: C.green, width: 2.5 });
+          for (j = 0; j <= now; j++) { var p = VZ.clamp((t - T0[j] - LEN[j] * 0.62) / (LEN[j] * 0.26), 0, 1); if (p >= 1) { VZ.circle(ctx, X(D.v[j]), ry - 9, 6.5, { fill: C.amber }); VZ.text(ctx, NAMES[j], X(D.v[j]), ry - 28, { size: 12, weight: 650, align: 'center', color: C.ink }); } else VZ.token(ctx, fx, fy, X(D.v[j]), ry - 9, p, pct(D.v[j]), C.amber); }
+          VZ.text(ctx, 'green line: the true value, 80' + NB + '%', x - (nw ? 6 : 0), ry + 40, { size: 12.5, weight: 650, color: C.green });
+          function grid(x, S, n, j) { var ok = 0; VZ.text(ctx, 'the ' + NAMES[j] + ' test' + (gap && gap < 190 ? '' : ': 100 questions'), x, 16, { size: 13, weight: 650 }); for (var i = 0; i < 100; i++) { var on = i < n; if (on && S[i]) ok++; VZ.rrect(ctx, x + (i % 10) * c + 1, gy + Math.floor(i / 10) * c + 1, c - 2.5, c - 2.5, 3, { fill: on ? (S[i] ? VZ.mix(C.panel, C.green, 0.75) : C.rose) : C.panel }); } return ok; }
+        }
+        /* step 4: one score, with its own interval */
+        function one() {
+          var y = nw ? 86 : 96, X = ruler(ctx, x, y + 44, w, A, B, TK, function (v) { return v + (v === 95 ? NB + '%' : ''); }), a = VZ.prog(t, 0.7, 0.9), b = VZ.prog(t, 0.9, 2.2), hw = b > 0 ? VZ.lerp(1.79, 3.506, b) : 1.79 * a;
+          VZ.text(ctx, 'one score: 80' + NB + '%', X(80), nw ? 26 : 30, { size: 14, weight: 700, color: C.amber, align: 'center' }); VZ.arrow(ctx, X(80), (nw ? 26 : 30) + 13, X(80), y - 13, { color: C.amber, width: 1.5, head: 7 });
+          if (hw > 0) span(ctx, X(80 - hw), X(80 + hw), y, C.amber, { h: 9 }); VZ.circle(ctx, X(80), y, 7, { fill: C.amber });
+          if (t > 3) { VZ.text(ctx, '76.5', X(76.5) - 9, y, { size: 13.5, mono: true, weight: 700, align: 'right' }); VZ.text(ctx, '83.5', X(83.5) + 9, y, { size: 13.5, mono: true, weight: 700 }); }
+          var ty = nw ? 186 : 200, L = [['500 questions, 80' + NB + '% right', C.dim, 0], ['one wobble: √ (0.8 × 0.2 ÷ 500) = 0.018', C.ink, 0.9], ['that is 1.8 points', C.dim, 1.2], ['1.96 wobbles: 3.5 points to each side', C.ink, 2.2], ['the report: 80' + NB + '%, from 76.5 to 83.5' + NB + '%', C.amber, 3.1]];
+          L.forEach(function (q, i) { if (t >= q[2]) fit(ctx, q[0], nw ? x - 6 : s.w / 2 - 150, ty + i * 28, w + 12, { size: nw ? 13.5 : 15, weight: i === 4 ? 700 : 550, color: q[1], alpha: VZ.prog(t, 0.4, q[2]) }); });
+        }
+        /* step 5: the interval for a number of questions, and all the numbers that were tried */
+        function choose() {
+          var y = 40, X = ruler(ctx, x, y + 26, w, 70, 90, [70, 75, 80, 85, 90], function (v) { return v + (v === 90 ? NB + '%' : ''); }), h = half(st.n, 0.8), ok = st.n === 1600;
+          VZ.rrect(ctx, X(78), y - 17, X(82) - X(78), 34, 4, { fill: VZ.alpha(C.green, 0.2) }); VZ.text(ctx, 'goal: ± 2 points', X(80), 12, { size: 12.5, weight: 650, color: C.green, align: 'center' });
+          span(ctx, X(80 - h), X(80 + h), y, ok ? C.green : C.amber, { h: 9 }); VZ.circle(ctx, X(80), y, 6.5, { fill: ok ? C.green : C.amber });
+          var P = VZ.plot(ctx, { x: 2, y: 92, w: s.w - 18, h: s.h - 94 }, { xmin: 0, xmax: 6000, ymin: 0, ymax: 8, xlabel: 'questions', ylabel: 'points to each side', yticks: [0, 2, 4, 6, 8], xticks: nw ? [0, 2000, 4000, 6000] : [0, 1000, 2000, 3000, 4000, 5000, 6000], xfmt: commas });
+          VZ.line(ctx, P.x, P.Y(2), P.x + P.w, P.Y(2), { color: C.green, width: 2, dash: [6, 4] }); if (ok) { var xs = VZ.linspace(96, 6000, 200); VZ.curve(ctx, P, xs, xs.map(function (n) { return half(n, 0.8); }), { color: C.amber, width: 2 }); }
+          Object.keys(st.tried || {}).forEach(function (n) { VZ.circle(ctx, P.X(+n), P.Y(half(+n, 0.8)), 3.5, { fill: VZ.mix(C.panel, C.amber, 0.6) }); }); VZ.circle(ctx, P.X(st.n), P.Y(h), 7, { fill: ok ? C.green : C.amber });
+          var str = commas(st.n) + ': ± ' + n2(h), right = P.X(st.n) < P.x + P.w - 130; VZ.label(ctx, ok ? 'found: ' + str : str, P.X(st.n) + (right ? 12 : -12), Math.max(P.y + 13, Math.min(P.Y(h) - 18, P.Y(2) - 15)), { align: right ? 'left' : 'right', color: ok ? C.green : C.amber, size: 13 });
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 6. 82 % against 80 % */
+  (function () {
+    var NS = [50, 100, 200, 500, 1000, 2000, 5000], REPS = 2000, memo = {};
+    /* the bootstrap: draw all n questions again, 2,000 times, and note the difference A minus B, in questions.
+       paired: one draw decides for both systems. apart: each system gets a draw of its own (the mistake). */
+    function boot(ni, accA, accB, dis, apart) {
+      var id = [ni, accA, accB, dis, !!apart].join('|'); if (memo[id]) return memo[id];
+      var n = NS[ni], a = Math.round(n * accA / 100), b = Math.round(n * accB / 100), gap = a - b, d = Math.max(Math.abs(gap), Math.round(n * dis / 100)); if ((d - Math.abs(gap)) % 2) d++;
+      var oa = (d + gap) / 2, ob = (d - gap) / 2, both = a - oa; if (both < 0) both = 0; if (both + oa + ob > n) { var ex = Math.ceil((both + oa + ob - n) / 2); oa = Math.max(0, oa - ex); ob = Math.max(0, ob - ex); both = a - oa; }
+      var r = VZ.rng(apart ? 77 : ni * 7 + dis * 3 + 11), pa = oa / n, pb = pa + ob / n, v = [], first = [], q, i, x, y, u;
+      for (q = 0; q < REPS; q++) { x = y = 0; if (apart) for (i = 0; i < n; i++) { if (r() < a / n) x++; if (r() < b / n) y++; } else for (i = 0; i < n; i++) { u = r(); if (u < pa) x++; else if (u < pb) y++; } v.push(x - y); if (q < 3) first.push([x, y]); }
+      var s = v.slice().sort(function (p, z) { return p - z; }), p1 = Math.max(1e-9, (oa + ob) / n - Math.pow((oa - ob) / n, 2));
+      return (memo[id] = { n: n, a: a, b: b, oa: oa, ob: ob, both: both, none: n - both - oa - ob, d: 100 * gap / n, v: v, first: first, lo: 100 * s[50] / n, hi: 100 * s[1949] / n, se: 100 * Math.sqrt(apart ? (a / n * (1 - a / n) + b / n * (1 - b / n)) / n : p1 / n) });
+    }
+    function out(B) { return B.lo > 0.0001 || B.hi < -0.0001; }
+    function half(p) { return 196 * Math.sqrt(p * (1 - p) / 500); }
+    function now(st) { return st.run === 'apart' ? boot(3, 82, 80, 3) : st.step < 3 ? boot(3, 82, 80, 10) : st.step === 3 ? boot(3, 82, 80, 3) : boot(st.ni, st.a, st.b, st.dis); }
+    function task(st) { return st.a === 82 && st.b === 80 && st.dis === 10; }
+    function range(B) { return nd(B.lo, 1) + ' to ' + nd(B.hi, 1); }
+    /* the 500 questions in a mixed order: 0 both right, 1 only A, 2 only B, 3 both wrong */
+    var KIND = (function () { var B = boot(3, 82, 80, 10), a = [], r = VZ.rng(5), i, j, t; [B.both, B.oa, B.ob, B.none].forEach(function (n, k) { for (var q = 0; q < n; q++) a.push(k); }); for (i = a.length - 1; i > 0; i--) { j = r.int(i + 1); t = a[i]; a[i] = a[j]; a[j] = t; } return a; })();
+    var WORD = ['both right', 'only A right', 'only B right', 'both wrong'];
+    function paint(k) { return [VZ.mix(C.panel, C.green, 0.45), C.blue, C.orange, VZ.mix(C.panel, C.rose, 0.4)][k]; }
+    function reps(st, s) { var t = s ? s.stepT : 99; if (st.run === 'apart') return st.step === 1 ? Math.round(REPS * VZ.lin(t, 1.6, 0.4)) : REPS; return st.step === 2 ? (t < 0.3 ? 0 : t < 2.3 ? 1 : t < 3.4 ? 2 : t < 4.1 ? 3 : Math.min(REPS, Math.round(3 * Math.pow(REPS / 3, (t - 4.1) / 1.6)))) : st.step === 3 ? (st.pick == null ? 0 : Math.round(REPS * VZ.lin(t, 1.8, 0.4))) : st.step === 4 ? Math.round(REPS * VZ.lin(since(st, s || { reduced: true }), 0.7, 0.05)) : 0; }
+
+    VZ.stage('#v-ci', {
+      title: '82 % against 80 %', height: function (w) { return w < 620 ? 372 : 356; },
+      reset: function (st) { st.t0 = 0; },
+      onChange: function (k, v, st, api) { if (st.step === 4 && k !== 'step' && k !== 'run' && k !== 'pick') stamp(st, api, 1.2); },
+      runs: [['paired', 'Question by question'], ['apart', 'Compare two intervals', 'broken']],
+      controls: [
+        { type: 'steps', steps: {
+          paired: [
+            { dur: 4.6, say: 'Both systems answered <b>the same 500 questions</b>. Each square is one question. On 380 both are right, and on 70 both are wrong. Only <em class="m-x">A is right on 30</em>, and only <em class="m-n">B on 20</em>. That makes 82&nbsp;% and 80&nbsp;%.' },
+            { dur: 3, say: '<b>450 questions gave the same result for both.</b> They say nothing about the difference, so they fade. The other 50 make the whole difference: 30 minus 20 is 10 questions. That is <em class="m-w">2.0 points</em> of 500.' },
+            { dur: 6.4, say: 'With other questions, 30 and 20 would be a little different. So <b>we draw the 500 questions again, 2,000 times</b>. The middle 95&nbsp;% of the differences goes from −0.8 to 4.8 points. <b>Zero is inside: you cannot tell.</b>' },
+            { say: 'Two other systems also score 82&nbsp;% and 80&nbsp;%. But only A is right on 13 questions, and only B on 3. The difference is 2.0 points again. We draw 2,000 times. <b>Is zero still inside the middle 95&nbsp;%?</b>',
+              ask: { options: ['Yes', 'No'], answer: 1, dur: 2.8, why: '<b>No.</b> The middle 95&nbsp;% goes from <em class="m-w">0.6 to 3.6</em>. With fewer disagreements the difference wobbles less. So the same 2 points are now hard to explain by luck.' } },
+            { set: { a: 82, b: 80, ni: 3, dis: 10 }, say: function (st) {
+              var B = now(st), z = out(B);
+              if (!task(st)) return 'The middle 95&nbsp;% goes from ' + range(B) + ' points: zero is ' + (z ? 'outside' : 'inside') + '. For the task, set A to 82&nbsp;%, B to 80&nbsp;% and the disagreements to 10&nbsp;%. Then move only the questions.';
+              if (st.ni === 4) return '<b>Found it: 1,000 questions.</b> The middle 95&nbsp;% goes from <em class="m-w">0.2 to 3.9</em>, so zero is just outside. With 2,000 questions it is clearer: 0.6 to 3.4.';
+              return '<b>Your turn.</b> 82 against 80, with 10&nbsp;% disagreements. <b>What is the smallest number of questions that puts zero outside?</b> With ' + commas(B.n) + ' it goes from ' + range(B) + (z ? '. Zero is outside, but fewer questions are enough.' : ': zero is inside.');
+            } }
+          ],
+          apart: [
+            { dur: 4, say: 'Two systems answered the same 500 questions: 82&nbsp;% and 80&nbsp;% right. Someone gives <b>each score its own interval</b>: <em class="m-x">78.6 to 85.4</em>, and <em class="m-n">76.5 to 83.5</em>. The two overlap widely.' },
+            { dur: 3.4, say: '<b>So the report says “no difference”.</b> It treats the scores as if each system had its own questions. Drawn in that way, the difference goes from <em class="m-e">−2.8 to 6.8</em>. The wobble of the questions is counted twice.' },
+            { dur: 2.8, say: '<b>The fix: use the same questions for both.</b> A alone is right on 13, and B alone on 3. Now the difference goes from <em class="m-o">0.6 to 3.6</em>, and not from −2.8 to 6.8. Zero is outside. The shared wobble is gone.' }
+          ] } },
+        { type: 'slider', key: 'a', label: 'Accuracy of A', min: 50, max: 98, step: 1, value: 82, fmt: function (v) { return pct(v); }, when: function (st) { return st.run !== 'apart' && st.step === 4; } },
+        { type: 'slider', key: 'b', label: 'Accuracy of B', min: 50, max: 98, step: 1, value: 80, fmt: function (v) { return pct(v); }, when: function (st) { return st.run !== 'apart' && st.step === 4; } },
+        { type: 'slider', key: 'ni', label: 'Questions', min: 0, max: 6, step: 1, value: 3, fmt: function (v) { return commas(NS[v]); }, when: function (st) { return st.run !== 'apart' && st.step === 4; } },
+        { type: 'slider', key: 'dis', label: 'Disagreements', min: 1, max: 30, step: 1, value: 10, fmt: function (v) { return pct(v); }, when: function (st) { return st.run !== 'apart' && st.step === 4; } }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, B = now(st), m = reps(st, s), done = m >= REPS;
+        if (st.run === 'apart') return k === 0 ? [['A', t > 1.6 ? '82 ± 3.4' : '…', 'x'], ['B', t > 2.8 ? '80 ± 3.5' : '…', 'n']] : [['apart', done ? '−2.8 to 6.8' : '…', 'e'], ['same questions', k < 2 ? '…' : t > 1.7 ? '0.6 to 3.6' : '…', 'o']];
+        if (k < 2) return [['only A', k === 0 && t < 4 ? '…' : '30', 'x'], ['only B', k === 0 && t < 4 ? '…' : '20', 'n'], ['A − B', k === 1 && t > 2.2 ? '2.0 points' : '…', 'w']];
+        return [['only A', commas(B.oa), 'x'], ['only B', commas(B.ob), 'n'], ['A − B', plus(B.d, 1), 'w'], ['middle 95' + NB + '%', done ? range(B) : k === 3 && st.pick == null ? '?' : '…', 'w']];
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 620, k = st.step, t = s.stepT, B = now(st), i;
+        if (st.run === 'apart') { if (k === 0) two(); else wide(); return; }
+        if (k < 2) { squares(); return; }
+        var m = reps(st, s), w = nw ? s.w - 28 : s.w * 0.36, x = nw ? 14 : 26, hx = nw ? 14 : x + w + 44, hw = s.w - hx - (nw ? 14 : 26), k4 = k === 4;
+        /* the questions that count, as two bars; during the first draws they show the numbers of that draw */
+        var F = k === 2 && m >= 1 && m <= 3 ? B.first[m - 1] : null, oa = F ? F[0] : B.oa, ob = F ? F[1] : B.ob, mx = Math.max(B.oa, B.ob, F ? 40 : 1, k === 2 ? 40 : 1);
+        VZ.text(ctx, F ? 'draw ' + m + ': 500 questions, drawn again' : commas(B.n) + ' questions', x, 15, { size: 13, weight: 650, color: F ? C.amber : C.ink });
+        tally(x, 40, w, 'only A', oa, C.blue, mx); tally(x, nw ? 64 : 74, w, 'only B', ob, C.orange, mx);
+        if (!nw) { VZ.text(ctx, F ? 'difference: ' + oa + ' − ' + ob + ' = ' + (oa - ob) + ', or ' + plus((oa - ob) / 5, 1) + ' points' : 'the same for both: ' + commas(B.n - B.oa - B.ob), x, 112, { size: 13.5, color: F ? C.amber : C.dim, weight: F ? 650 : 500 }); for (i = 0; i < Math.min(3, m); i++) VZ.text(ctx, 'draw ' + (i + 1) + ': ' + B.first[i][0] + ' and ' + B.first[i][1] + ', so ' + plus((B.first[i][0] - B.first[i][1]) * 100 / B.n, 1) + ' points', x, 156 + i * 25, { size: 13.5, color: C.dim }); if (m >= REPS) VZ.text(ctx, 'and so on, 2,000 times', x, 231, { size: 13.5, color: C.dim }); }
+        /* the hill of differences */
+        var lo = k4 ? Math.min(-1, B.d - 4 * B.se) : -4, hi = k4 ? Math.max(1, B.d + 4 * B.se) : 7, yb = s.h - (nw ? 62 : 66), top = nw ? 126 : 66;
+        VZ.text(ctx, 'A minus B, in points', hx, nw ? 98 : 15, { size: 12.5, weight: 650, color: C.dim }); VZ.text(ctx, commas(m) + (m === 1 ? ' draw' : ' draws'), hx + hw, nw ? 98 : 15, { size: 12.5, weight: 650, color: m ? C.amber : C.dim, align: 'right' });
+        var X = ruler(ctx, hx, yb, hw, lo, hi, VZ.ticks(lo, hi, nw ? 5 : 9), function (v) { return nd(v, hi - lo < 5 ? (Math.round(v) === v ? 0 : 1) : 0); });
+        if (k !== 2 || m > 3) hill(B, m, X, yb, yb - top - 42, C.amber, 1); zero(X, top - (nw ? 4 : 14), yb);
+        if (k === 2 && m >= 1 && m <= 3) { var p = VZ.clamp((t - [0.3, 2.3, 3.4][m - 1] - 0.5) / (m === 1 ? 0.9 : 0.35), 0, 1); for (i = 0; i < m; i++) if (i < m - 1 || p >= 1) { var dv = (B.first[i][0] - B.first[i][1]) / 5; VZ.circle(ctx, X(dv), yb - 7, 6, { fill: C.amber }); VZ.text(ctx, plus(dv, 1), X(dv) + (i === 2 ? 0 : i ? 6 : -6), yb - 24, { size: 12, mono: true, weight: 650, align: 'center', color: C.amber }); } if (p < 1) VZ.token(ctx, x + w * 0.5, nw ? 64 : 112, X((oa - ob) / 5), yb - 8, p, plus((oa - ob) / 5, 1), C.amber); }
+        if (k === 3 && st.pick == null) VZ.text(ctx, '?', X(2), yb - 60, { size: 40, weight: 700, color: C.dim, align: 'center' });
+        if (m >= REPS) { var a = k === 2 ? VZ.prog(t, 0.4, 5.8) : 1; ctx.save(); ctx.globalAlpha *= a; band(B, X, top + 10, C.ink); ctx.restore(); verdict(out(B), k4 && task(st) && st.ni === 4); }
+        function verdict(ok, found) { VZ.label(ctx, found ? 'found: zero is just outside' : ok ? 'zero is outside: hard to explain by luck' : 'zero is inside: you cannot tell', nw ? s.w / 2 : hx + hw / 2, s.h - 17, { align: 'center', color: ok ? C.green : C.amber, size: 13 }); }
+
+        function tally(x, y, w, name, n, color, max) { var bw = w - (nw ? 92 : 106); VZ.text(ctx, name, x, y, { size: 13, weight: 650, color: color }); VZ.rrect(ctx, x + 50, y - 8, bw, 16, 3, { fill: C.panel }); if (n) VZ.rrect(ctx, x + 50, y - 8, Math.max(1.5, bw * n / max), 16, 3, { fill: color }); VZ.text(ctx, commas(n), x + w, y, { size: 13.5, mono: true, weight: 700, align: 'right' }); }
+        function hill(B, m, X, yb, H, color, alpha) {   /* one bar for each possible difference; for many questions, several share a bar */
+          var step = Math.max(1, Math.ceil((X(100 / B.n) - X(0) < 3 ? 3 / (X(100 / B.n) - X(0)) : 1))), h = {}, f = {}, q, mx = 1; for (q = 0; q < REPS; q++) { var b = Math.round(B.v[q] / step); f[b] = (f[b] || 0) + 1; if (f[b] > mx) mx = f[b]; if (q < m) h[b] = (h[b] || 0) + 1; }
+          var u = (X(100 * step / B.n) - X(0)); Object.keys(h).forEach(function (b) { var hh = Math.max(3, h[b] / mx * H), cx = X(100 * b * step / B.n); if (cx >= X.a && cx <= X.b) VZ.rrect(ctx, cx - Math.min(u, 14) / 2 + 0.4, yb - hh, Math.max(1, Math.min(u, 14) - 0.8), hh, 1, { fill: color, alpha: alpha }); });
+        }
+        function zero(X, y0, yb) { VZ.line(ctx, X(0), y0 + 8, X(0), yb, { color: C.ink, width: 2, dash: [5, 4] }); var w2 = VZ.measure(ctx, 'no difference', { size: 12, weight: 650 }) / 2; VZ.text(ctx, 'no difference', VZ.clamp(X(0), w2 + 6, s.w - w2 - 6), y0, { size: 12, weight: 650, align: 'center', color: C.ink }); }
+        function band(B, X, y, color) { span(ctx, X(B.lo), X(B.hi), y, color, { width: 2, h: 6 }); var z = X(0), a = side(X(B.lo)), b = Math.max(side(X(B.hi)), a + 42); if (b < z + 23 && b > z - 23) b = z + 23; VZ.text(ctx, nd(B.lo, 1), a, y + 20, { size: 12.5, mono: true, weight: 700, align: 'center', color: color }); VZ.text(ctx, nd(B.hi, 1), b, y + 20, { size: 12.5, mono: true, weight: 700, align: 'center', color: color }); function side(p) { return Math.abs(p - z) < 23 ? (p < z ? z - 23 : z + 23) : p; } }
+
+        /* steps 1 and 2: the 500 questions, then only those that differ */
+        function squares() {
+          var c = nw ? Math.min(12.6, (s.w - 28) / 25) : Math.min(13.4, (s.w - 388) / 25), x0 = nw ? (s.w - 25 * c) / 2 : 26, y0 = nw ? 30 : 40, S = [0.2, 1.3, 2.0, 2.4], n = k ? 500 : t < 2.0 ? (t < 0.2 ? 0 : t < 1.3 ? 1 : 2) : Math.min(500, Math.round(2 + 498 * VZ.clamp((t - 2) / 2, 0, 1))), cnt = [0, 0, 0, 0], seen = [0, 0, 0, 0], fade = k ? VZ.prog(t, 0.7, 0.3) : 0, fly = k ? VZ.prog(t, 0.9, 1.1) : 0, rx = nw ? 14 : x0 + 25 * c + 44, rw = s.w - rx - (nw ? 14 : 28);
+          fit(ctx, k ? 'the questions that differ' : n && n <= 2 ? 'question ' + n + ': ' + WORD[KIND[n - 1]] : '500 questions, the same for both', nw ? 14 : 26, 15, s.w - 28, { size: 13, weight: 650 });
+          var ty = nw ? y0 + 20 * c + 24 : 150, u = Math.min(nw ? 7.2 : 10, (rw - 110) / 30);
+          for (i = 0; i < 500; i++) {
+            var q = KIND[i], on = i < n, x = x0 + (i % 25) * c, y = y0 + Math.floor(i / 25) * c, diff = q === 1 || q === 2, sz = c - 1.8; if (on) cnt[q]++;
+            if (diff && k) { VZ.rrect(ctx, x + 0.9, y + 0.9, sz, sz, 2, { fill: C.panel, alpha: 0.6 }); x = VZ.lerp(x, rx + 62 + seen[q] * u, fly); y = VZ.lerp(y, ty + (q - 1) * 26 - 7, fly); sz = VZ.lerp(sz, u - 1.4, fly); seen[q]++; VZ.rrect(ctx, x + 0.9, y + 0.9, sz, VZ.lerp(sz, 14, fly), 2, { fill: paint(q) }); }
+            else VZ.rrect(ctx, x + 0.9, y + 0.9, sz, sz, 2, { fill: on ? paint(q) : C.panel, alpha: 1 - 0.8 * fade });
+          }
+          if (!k) {
+            var W = nw ? (s.w - 28) / 2 : 0, ly = nw ? y0 + 20 * c + 22 : 64;
+            [0, 1, 2, 3].forEach(function (q) { var lx = nw ? 14 + (q % 2) * W : rx, yy = nw ? ly + Math.floor(q / 2) * 24 : ly + q * 28; VZ.rrect(ctx, lx, yy - 6, 12, 12, 3, { fill: paint(q) }); VZ.text(ctx, WORD[q], lx + 19, yy, { size: 13, color: C.dim }); VZ.text(ctx, String(cnt[q]), nw ? lx + W - 22 : lx + 150, yy, { size: 14, mono: true, weight: 700, align: 'right' }); });
+            if (!nw && t > 4) { VZ.text(ctx, 'A: 380 + 30 = 410 of 500, or 82' + NB + '%', rx, 208, { size: 15, weight: 650, color: C.blue }); VZ.text(ctx, 'B: 380 + 20 = 400 of 500, or 80' + NB + '%', rx, 236, { size: 15, weight: 650, color: C.orange }); }
+            if (nw && t > 4) { VZ.text(ctx, 'A: 410, or 82' + NB + '%', 14, ly + 52, { size: 13, weight: 650, color: C.blue }); VZ.text(ctx, 'B: 400, or 80' + NB + '%', 14 + W, ly + 52, { size: 13, weight: 650, color: C.orange }); }
+          } else if (fly > 0.95) { ['only A', 'only B'].forEach(function (w, q) { VZ.text(ctx, w, rx, ty + q * 26 + 1, { size: 13, weight: 650, color: q ? C.orange : C.blue }); VZ.text(ctx, String(q ? 20 : 30), rx + 62 + 30 * u + 8, ty + q * 26 + 1, { size: 14, mono: true, weight: 700 }); }); if (t > 2.2) seq(ctx, [['(30 − 20) ÷ 500 = ', C.dim], ['2.0 points', C.amber, 700]], rx, ty + 54, nw ? 14 : 16); }
+        }
+        /* the run with a mistake, step 1: every score with an interval of its own */
+        function two() {
+          var x = nw ? 24 : 70, w = s.w - 2 * x, X = ruler(ctx, x, nw ? 214 : 210, w, 74, 88, [74, 76, 78, 80, 82, 84, 86, 88], function (v) { return v + (v === 88 ? NB + '%' : ''); }), ov = VZ.prog(t, 0.6, 3);
+          VZ.text(ctx, 'each score with its own 95' + NB + '% interval', nw ? 14 : 26, 15, { size: 13, weight: 650 });
+          if (ov > 0) { VZ.rrect(ctx, X(82 - half(0.82)), 40, X(80 + half(0.8)) - X(82 - half(0.82)), (nw ? 214 : 210) - 40, 0, { fill: VZ.alpha(C.rose, 0.16 * ov) }); VZ.text(ctx, 'both intervals cover this part', X(81.05), nw ? 252 : 250, { size: 13, weight: 650, color: C.rose, align: 'center', alpha: ov }); VZ.text(ctx, 'from 78.6 to 83.5' + NB + '%', X(81.05), nw ? 273 : 271, { size: 13, color: C.rose, align: 'center', alpha: ov }); }
+          [[82, C.blue, 'A', 0.4], [80, C.orange, 'B', 1.7]].forEach(function (q, i) { var y = 88 + i * 74, g = VZ.prog(t, 0.9, q[3]), h = half(q[0] / 100) * g; if (t < q[3]) return; if (h > 0.01) span(ctx, X(q[0] - h), X(q[0] + h), y, q[1], { h: 9, width: 3.5 }); VZ.circle(ctx, X(q[0]), y, 7, { fill: q[1] }); VZ.text(ctx, q[2] + ': ' + q[0] + ' ± ' + VZ.fmt(half(q[0] / 100), 1), X(q[0]), y - 24, { size: 14, weight: 700, color: q[1], align: 'center' }); });
+          VZ.text(ctx, 'the 500 questions were the same for A and B', nw ? 14 : 26, s.h - 20, { size: 12.5, color: C.dim });
+        }
+        /* steps 2 and 3 of that run: the difference, drawn with separate questions and with the same questions */
+        function wide() {
+          var W = boot(3, 82, 80, 3, true), x = nw ? 14 : 40, w = s.w - 2 * x, yb = s.h - (nw ? 104 : 96), X = ruler(ctx, x, yb, w, -6, 10, [-6, -4, -2, 0, 2, 4, 6, 8, 10]), m = reps(st, s), fx = k === 2 ? VZ.lin(t, 1.3, 0.3) : 0, top = 92;
+          VZ.text(ctx, k === 1 ? (s.w < 310 ? 'each system: its own questions' : 'each system gets its own questions') : 'the same questions for both', x, 15, { size: s.w < 310 ? 12.5 : 13, weight: 650, color: k === 1 ? C.rose : C.green });
+          VZ.text(ctx, k === 1 ? 'mistake' : 'fixed', x + w, 15, { size: 13, weight: 700, color: k === 1 ? C.rose : C.green, align: 'right' });
+          hill(W, m, X, yb, (yb - top) * (k === 2 ? 0.45 : 0.85), C.rose, k === 2 ? 0.4 : 0.9); if (fx > 0) hill(B, Math.round(REPS * fx), X, yb, (yb - top) * 0.95, C.green, 0.95); zero(X, 40, yb);
+          VZ.text(ctx, 'A minus B, in points', s.w / 2, yb + 33, { size: 12, color: C.dim, align: 'center' });
+          if (k === 1 && m >= REPS) { band(W, X, 66, C.rose); report(); } if (k === 2 && t > 1.6) { band(B, X, 66, C.green); VZ.text(ctx, 'apart: −2.8 to 6.8, “no difference”', s.w / 2, yb + 58, { size: 13, weight: 650, color: C.rose, align: 'center' }); VZ.label(ctx, 'same questions: 0.6 to 3.6, A is better', s.w / 2, yb + 82, { size: 13, color: C.green, align: 'center' }); }
+          function report() { var p = VZ.prog(t, 0.5, 2.3); VZ.text(ctx, 'the report:', s.w / 2, yb + 58, { size: 12.5, color: C.dim, align: 'center', alpha: p }); VZ.label(ctx, '“zero is inside, so there is no difference”', s.w / 2, yb + 82, { size: nw ? 13 : 14, color: C.rose, align: 'center', alpha: p }); }
+        }
+      }
+    });
+  })();
+
+  /* ================================================================ 7. solved or remembered */
   (function () {
     var N = 400, r = VZ.rng(12), U = VZ.range(N).map(function () { return [r(), r(), r()]; });
-    function narCols(w) { return w < 400 ? 20 : w < 480 ? 25 : 40; }   /* stacked layout: a wider board gets more columns, so the grid stays low */
+    /* one model on the 400 questions: what it can solve, what leaked, what it only remembers */
+    function test(a, q, m) {
+      var o = { can: [], leak: [], mem: [], solved: 0, leaked: 0, extra: 0, clean: 0, cleanOk: 0 };
+      U.forEach(function (u) { var can = u[0] < a / 100, leak = u[1] < q / 100, mem = !can && leak && u[2] < m / 100; o.can.push(can); o.leak.push(leak); o.mem.push(mem); if (can) o.solved++; if (leak) o.leaked++; else { o.clean++; if (can) o.cleanOk++; } if (mem) o.extra++; });
+      o.score = (o.solved + o.extra) / 4; o.pure = o.solved / 4; o.tidy = o.clean ? 100 * o.cleanOk / o.clean : null; return o;
+    }
+    var D = test(60, 20, 90), STRONG = test(80, 25, 90), WEAK = test(20, 25, 90);
+    function task(st) { return st.a === 60 && st.m === 90; }
+
     VZ.stage('#v-leak', {
-      height: function (w) { return w < 620 ? 264 + Math.ceil((w - 28) / narCols(w) * N / narCols(w)) : 350; },
+      title: 'Solved or remembered', height: function (w) { return w < 620 ? Math.round(20 + (w - 28) / 25 * 16 + 168) : 326; },
       controls: [
-        { type: 'slider', key: 'a', label: 'True ability', min: 0, max: 100, step: 5, value: 60, fmt: function (v) { return v + '%'; } },
-        { type: 'slider', key: 'q', label: 'Leaked questions', min: 0, max: 100, step: 5, value: 20, fmt: function (v) { return v + '%'; } },
-        { type: 'slider', key: 'm', label: 'Chance a leaked answer is recalled', min: 0, max: 100, step: 5, value: 90, fmt: function (v) { return v + '%'; } }],
+        { type: 'steps', steps: [
+          { dur: 3.6, say: 'A model can solve 60&nbsp;% of the questions by its own ability. We test it on 400 questions, and none of them leaked. It solves 238. The score is <em class="m-o">59.5&nbsp;%</em>, close to the true ability.' },
+          { dur: 4.4, say: '<b>Now 72 of the questions were in the training data,</b> with their answers. The model recalls 9 of 10 leaked answers. Many of these it could solve anyway. But 27 more are right now, <em class="m-b">from memory</em>. The score rises to 66.3&nbsp;%.' },
+          { say: 'The report says 66.3&nbsp;%. The ability of the model did not change. You know which 72 questions leaked. <b>Which number tells you the ability?</b>',
+            ask: { options: ['The score on the clean questions', 'The reported 66.3&nbsp;%', 'The average of the two'], answer: 0, dur: 2.6, why: '<b>The score on the clean questions.</b> Take the 72 leaked ones away. On the other 328 the model solves 195, which is <em class="m-o">59.5&nbsp;%</em>. That is close to the true 60&nbsp;%. The average would still contain the remembered answers.' } },
+          { dur: 3.6, say: '<b>Who gains most from a leak?</b> A quarter of the questions leaked for both models. The strong one gains 21 questions and reaches 84.5&nbsp;%. The weak one gains <em class="m-b">83 questions</em> and reaches 37.5&nbsp;%. It had more left to gain.' },
+          { set: { a: 60, q: 20, m: 90 }, say: function (st) {
+            var o = test(st.a, st.q, st.m), z = pct(o.score, 1);
+            if (!task(st)) return 'The score is ' + z + ', and the score on clean questions is ' + (o.tidy == null ? 'unknown: no clean question is left' : pct(o.tidy, 1)) + '. For the task, set the ability to 60&nbsp;% and the recall to 90&nbsp;%. Then move only the leak.';
+            if (st.q === 30) return '<b>Found it: 30&nbsp;%.</b> The score is ' + z + ', and 50 answers come from memory alone. With a leak of 25&nbsp;% it was 69.3&nbsp;%. The model still solves only 6 of 10 questions.';
+            return '<b>Your turn.</b> The ability is 60&nbsp;%, and the recall is 90&nbsp;%. <b>What is the smallest leak that gives a score of 70&nbsp;% or more?</b> With ' + pct(st.q) + ' leaked the score is ' + z + (o.score >= 70 ? '. That is enough, but a smaller leak is enough too.' : ': too low.');
+          } }
+        ] },
+        { type: 'slider', key: 'a', label: 'True ability', min: 0, max: 100, step: 5, value: 60, fmt: function (v) { return pct(v); }, from: 4 },
+        { type: 'slider', key: 'q', label: 'Leaked', min: 0, max: 100, step: 5, value: 20, fmt: function (v) { return pct(v); }, from: 4 },
+        { type: 'slider', key: 'm', label: 'Recalled', min: 0, max: 100, step: 5, value: 90, fmt: function (v) { return pct(v); }, from: 4 }
+      ],
+      watch: function (st, s) {
+        var k = st.step, t = s ? s.stepT : 99, o = k === 4 ? test(st.a, st.q, st.m) : D, v = view(k, t);
+        if (k === 3) return [['strong', t > 3 ? '84.5' + NB + '%' : '…', 'w'], ['weak', t > 3 ? '37.5' + NB + '%' : '…', 'w']];
+        if (k === 0) return [['score', v.n === N ? pct(100 * v.ok / 400, 1) : '…', 'w'], ['true ability', '60' + NB + '%', 'o']];
+        return [['score', pct((o.solved + (k === 1 ? v.mem : o.extra)) / 4, 1), 'w'], ['clean only', k === 1 ? '…' : k === 2 && st.pick == null ? '?' : k === 2 && t < 1.8 ? '…' : o.tidy == null ? 'none' : pct(o.tidy, 1), 'o'], ['true ability', pct(k === 4 ? st.a : 60), 'o']];
+      },
       draw: function (ctx, s, st) {
-        var nar = s.w < 620, cols = nar ? narCols(s.w) : 25, sz = nar ? (s.w - 28) / cols : Math.min((s.w * 0.56) / cols, (s.h - 50) / 16), right = 0, mem = 0, cn = 0, cr = 0;
-        U.forEach(function (u, i) { var can = u[0] < st.a / 100, leak = u[1] < st.q / 100, rec = leak && u[2] < st.m / 100, ok = can || rec; if (ok) right++; if (!can && rec) mem++; if (!leak) { cn++; if (can) cr++; } var x = 14 + (i % cols) * sz, y = 14 + Math.floor(i / cols) * sz; VZ.rrect(ctx, x + 0.75, y + 0.75, sz - 1.5, sz - 1.5, 2, { fill: can ? VZ.mix(C.panel, C.green, 0.7) : rec ? C.amber : C.panel }); if (leak) VZ.circle(ctx, x + sz / 2, y + sz / 2, 2, { fill: C.white }); });
-        var gh = Math.ceil(N / cols) * sz, x0 = nar ? 14 : 14 + cols * sz + 28, y0 = nar ? 14 + gh + 20 : 22, w = s.w - x0 - 14; VZ.legend(ctx, [{ label: nar ? 'ability' : 'by ability', color: VZ.mix(C.panel, C.green, 0.7) }, { label: nar ? 'memory' : 'by memory only', color: C.amber }, { label: 'dot: leaked', color: C.white }], nar ? 14 : 14, nar ? y0 - 6 : 14 + gh + 16, { size: 11.5 });
-        var formula = st.a / 100 + (1 - st.a / 100) * st.q / 100 * st.m / 100, rows = [['Reported score', right / N, C.rose], ['Score on clean questions', cn ? cr / cn : null, C.green], ['True ability', st.a / 100, C.blue]], y = nar ? y0 + 14 : y0;
-        rows.forEach(function (q, i) { var yy = y + i * (nar ? 46 : 58); VZ.text(ctx, q[0] + (i === 1 ? ' (' + cn + ')' : ''), x0, yy + 6, { size: 12.5, color: C.dim }); VZ.rrect(ctx, x0, yy + 16, w - 58, 18, 4, { fill: C.panel }); if (q[1] != null) VZ.rrect(ctx, x0, yy + 16, Math.max(2, (w - 58) * q[1]), 18, 4, { fill: q[2] }); VZ.text(ctx, q[1] == null ? 'none' : VZ.fmt(q[1] * 100, 1) + '%', x0 + w, yy + 25, { size: 13, mono: true, weight: 700, align: 'right' }); });
-        var yy = y + 3 * (nar ? 46 : 58) + 6; VZ.wrap(ctx, mem + ' questions, or ' + VZ.fmt(mem / N * 100, 1) + ' points, come from memory alone. Expected score: ability + (1 − ability) × leaked × recalled = ' + VZ.fmt(formula * 100, 1) + '%.', x0, yy, w, { size: 12.5, weight: 600, color: C.amber });
+        var nw = s.w < 620, k = st.step, t = s.stepT, i; if (k === 3) { pair(); return; }
+        var o = k === 4 ? test(st.a, st.q, st.m) : D, v = view(k, t), c = nw ? (s.w - 28) / 25 : Math.min(16, (s.w - 330) / 25), x0 = nw ? 14 : 26, y0 = nw ? 14 : 24, gone = k === 2 && st.pick != null ? VZ.prog(t, 0.8, 0.2) : 0, seen = 0, dots = 0, wait = k === 2 && st.pick == null;
+        for (i = 0; i < N; i++) {
+          var on = i < v.n, leak = k > 0 && o.leak[i], mem = k > 0 && o.mem[i]; if (leak) dots++; if (mem) seen++;
+          square(x0 + (i % 25) * c, y0 + Math.floor(i / 25) * c, c, on && o.can[i], mem && seen <= v.mem, leak && dots <= v.dots, leak ? 1 - 0.88 * gone : 1);
+        }
+        /* the bars: solved and remembered lie one after the other */
+        var gh = 16 * c, bx = nw ? 14 : x0 + 25 * c + (s.w < 800 ? 28 : 44), bw = s.w - bx - (nw ? 14 : 28), y = nw ? y0 + gh + 22 : 40, shown = k === 0 ? v.ok : o.solved, m = k === 0 ? 0 : k === 1 ? v.mem : o.extra, gap = nw ? 58 : 74;
+        bar(y, 'score on all 400 questions', v.n < N ? '…' : pct((shown + m) / 4, 1), shown / 4, m / 4, true);
+        if (k >= 2) bar(y + gap, k === 4 ? 'score on the ' + o.clean + ' clean questions' : wait ? 'score on the clean questions' : 'score on the 328 clean questions', wait ? '?' : k === 2 && t < 1.8 ? '…' : o.tidy == null ? 'none' : pct(o.tidy, 1), wait || o.tidy == null ? 0 : o.tidy * (k === 2 ? VZ.prog(t, 0.8, 1) : 1), 0, false);
+        var ly = nw ? y + gap * 2 - 2 : y + gap * 2 + 8, L = [['solved', VZ.mix(C.panel, C.green, 0.75)], ['remembered', C.violet], ['wrong', C.panel]], lx = bx;
+        if (k > 0) { if (nw) { L.forEach(function (q) { VZ.rrect(ctx, lx, ly - 5, 11, 11, 3, { fill: q[1], stroke: q[0] === 'wrong' ? C.axis : null, width: 1 }); lx += 16 + VZ.text(ctx, q[0], lx + 16, ly + 1, { size: 12, color: C.dim }) + (s.w < 310 ? 7 : 11); }); VZ.circle(ctx, lx + 5, ly, 3, { fill: C.white }); VZ.text(ctx, 'leaked', lx + 13, ly + 1, { size: 12, color: C.dim }); } else { L.forEach(function (q, j) { if (bw < 310 && j === 2) { lx = bx; ly += 24; } VZ.rrect(ctx, lx, ly - 6, 13, 13, 3, { fill: q[1], stroke: q[0] === 'wrong' ? C.axis : null, width: 1 }); lx += 19 + VZ.text(ctx, q[0], lx + 19, ly + 1, { size: 13, color: C.dim }) + 16; }); VZ.circle(ctx, lx + 5, ly, 3.5, { fill: C.white }); VZ.text(ctx, 'leaked', lx + 15, ly + 1, { size: 13, color: C.dim }); } }
+        var line = k === 0 ? v.ok + ' of ' + v.n + ' solved' : k === 1 ? '238 solved + ' + v.mem + ' remembered' : k === 4 ? o.solved + ' solved + ' + o.extra + ' remembered' : ''; if (line) seq(ctx, line.split(' + ').map(function (q, j) { return [(j ? ' + ' : '') + q, j ? C.violet : C.green, 650]; }), bx, nw ? (k === 4 ? ly + 23 : y + gap) : k === 4 ? ly + (bw < 310 ? 28 : 36) : y + gap - 6, nw || bw < 310 ? 13 : 15);
+        if (k === 1 && t < 1.6) VZ.text(ctx, v.dots + ' of 400 leaked', bx, nw ? y + gap + 21 : y + gap + 20, { size: 13, color: C.ink }); else if (k === 1) VZ.text(ctx, '72 of 400 leaked', bx, nw ? y + gap + 21 : y + gap + 20, { size: 13, color: C.ink });
+        if (k === 4 && task(st) && st.q === 30) VZ.label(ctx, 'found', nw ? s.w - 14 : bx + bw, nw ? ly + 23 : ly + 36, { align: 'right', color: C.green, size: 13 });
+
+        function square(x, y, c, can, mem, dot, al) { VZ.rrect(ctx, x + 0.75, y + 0.75, c - 1.5, c - 1.5, 2, { fill: can ? VZ.mix(C.panel, C.green, 0.75) : mem ? C.violet : C.panel, alpha: al }); if (dot) VZ.circle(ctx, x + c / 2, y + c / 2, c > 10 ? 2.2 : 1.6, { fill: can ? C.bg : C.white, alpha: al }); }
+        function bar(y, name, val, a, b, first) {
+          var h = nw ? 14 : 20, W = bw, yy = y + (nw ? 9 : 13); VZ.text(ctx, s.w < 310 ? name.replace('on the ', 'on ') : name, bx, y, { size: 13, color: C.dim, weight: 600 }); VZ.text(ctx, val, bx + bw, y, { size: 14.5, mono: true, weight: 700, align: 'right', color: C.amber });
+          VZ.rrect(ctx, bx, yy, W, h, 4, { fill: C.panel }); if (a > 0) VZ.rrect(ctx, bx, yy, W * a / 100, h, b > 0 ? 0 : 4, { fill: VZ.mix(C.panel, C.green, 0.75) }); if (b > 0) VZ.rrect(ctx, bx + W * a / 100, yy, W * b / 100, h, 0, { fill: C.violet });
+          var tr = k === 4 ? st.a : 60, tx = bx + W * tr / 100; VZ.line(ctx, tx, yy, tx, yy + h + 4, { color: C.ink, width: 2 });
+          if (first) { var lab = 'true ability ' + pct(tr), lw = VZ.measure(ctx, lab, { size: 12 }) / 2; VZ.text(ctx, lab, VZ.clamp(tx, bx + lw, bx + bw - lw), yy + h + 13, { size: 12, color: C.ink, align: 'center' }); }
+        }
+        /* step 4: the same leak for a strong and for a weak model */
+        function pair() {
+          var g = nw ? 14 : 60, W = nw ? (s.w - 28 - g) / 2 : 236, c = W / 20, x1 = nw ? 14 : (s.w - 2 * W - g) / 2 - 30, S1 = [[STRONG, 'strong model', 80], [WEAK, 'weak model', 20]], y0 = nw ? 44 : 46;
+          S1.forEach(function (q, j) {
+            var o = q[0], x = x1 + j * (W + g + (nw ? 0 : 60)), seen = 0, d = 0, nd1 = Math.round(o.leaked * VZ.lin(t, 0.7, 0.3)), nm = Math.round(o.extra * VZ.lin(t, 1.4, 1.2)); VZ.text(ctx, q[1], x, 13, { size: 13.5, weight: 700 }); VZ.text(ctx, 'ability ' + pct(q[2]), x, 31, { size: 12.5, color: C.dim });
+            for (var i = 0; i < N; i++) { if (o.leak[i]) d++; if (o.mem[i]) seen++; square(x + (i % 20) * c, y0 + Math.floor(i / 20) * c, c, o.can[i], o.mem[i] && seen <= nm, o.leak[i] && d <= nd1, 1); }
+            var ty = y0 + W + 22; if (nw) { VZ.text(ctx, o.solved + ' solved', x, ty, { size: 13, mono: true, color: C.green, weight: 650 }); VZ.text(ctx, '+ ' + nm + ' remembered', x, ty + 21, { size: 13, mono: true, color: C.violet, weight: 650 }); VZ.text(ctx, t > 2.9 ? pct(o.score, 1) : '…', x, ty + 47, { size: 18, mono: true, color: C.amber, weight: 700 }); VZ.rrect(ctx, x, ty + 66, W, 14, 4, { fill: C.panel }); VZ.rrect(ctx, x, ty + 66, W * o.solved / 400, 14, 0, { fill: VZ.mix(C.panel, C.green, 0.75) }); if (nm) VZ.rrect(ctx, x + W * o.solved / 400, ty + 66, W * nm / 400, 14, 0, { fill: C.violet }); }
+            else { seq(ctx, [[o.solved + ' solved', C.green, 650], [' + ' + nm + ' remembered', C.violet, 650]], x, ty, 13.5); }
+            if (!nw) VZ.text(ctx, t > 2.9 ? pct(o.score, 1) : '…', x + W, 21, { size: 19, mono: true, color: C.amber, weight: 700, align: 'right' });
+          });
+          if (nw) { VZ.rrect(ctx, 14, y0 + W + 119, 11, 11, 3, { fill: C.violet }); VZ.text(ctx, 'right only from memory', 31, y0 + W + 125, { size: 12, color: C.dim }); }
+        }
       }
     });
+    /* what is on the board in the first two steps: questions done, solved, dots, remembered */
+    function view(k, t) {
+      var n = k === 0 ? (t < 0.2 ? 0 : t < 0.9 ? 1 : t < 1.3 ? 2 : Math.min(N, Math.round(2 + (N - 2) * VZ.clamp((t - 1.3) / 2, 0, 1)))) : N, ok = 0; for (var i = 0; i < n; i++) if (D.can[i]) ok++;
+      return { n: n, ok: ok, dots: k === 1 ? Math.round(72 * VZ.lin(t, 1.1, 0.3)) : 999, mem: k === 1 ? (t < 1.8 ? 0 : t < 2.5 ? 1 : Math.min(27, Math.round(1 + 26 * VZ.lin(t, 1.5, 2.5)))) : 999 };
+    }
   })();
 
-  /* ---------------------------------------------------------------- checkpoint */
+  /* ================================================================ the recaps, "Your turn", the checks and the quiz */
+  TBT.prereqs('#prereq', ['w05-1', 'w05-4', 'w12-5', 'w09-5']);
+
+  TBT.turn('#t1', {
+    q: '<p>Surprise is measured in <strong>bits</strong>. A probability of 1/2 costs 1&nbsp;bit. A probability of 1/4 costs 2&nbsp;bits. Each time the probability is cut in half, the surprise grows by one bit.</p><p><strong>The model gave 1/16 to the word that came next. How many bits of surprise is that?</strong></p>',
+    answer: '<p><strong>4 bits.</strong> From 1/4 to 1/8 to 1/16 the probability is cut in half two more times. So 2 + 1 + 1 = 4. The simulator does this for every word of a sentence.</p>'
+  });
+  TBT.turn('#t2', {
+    q: '<p>The question is “What is the mill made of?”. The reference is “red brick”. A model answers: “It is made of red brick”.</p><p><strong>How many of the six words of the answer are also in the reference?</strong></p>',
+    answer: '<p><strong>2: “red” and “brick”.</strong> The answer is right, but only 2 of its 6 words are needed. The simulator turns such counts into a score.</p>'
+  });
+  TBT.turn('#t3', {
+    q: '<p>Two answers, A and B, are <strong>equally good</strong>. The judge says 74 times in 100 that A is better. In every comparison, A was shown first.</p><p><strong>What do you do before you write the report?</strong></p>',
+    answer: '<p><strong>Ask again, with the order swapped.</strong> Perhaps the judge likes the answer in the first place, and not the better answer. With one order you cannot see the difference. The simulator shows both ways, also the one with the mistake.</p><p><a class="btn" href="#v-judge" data-run="once">Watch the mistake in the simulator</a></p>'
+  });
+  TBT.turn('#t4', {
+    q: '<p>Another model is right on <strong>90 of 100</strong> questions. So \\(p = 0.9\\) and \\(n = 100\\). Put the two numbers into the formula.</p><p><strong>How large is the standard error, in points? And which interval do you report, with two standard errors to each side?</strong></p>',
+    answer: '<p><strong>3 points. The interval goes from 84&nbsp;% to 96&nbsp;%.</strong> \\(0.9 \\times 0.1 = 0.09\\), divided by 100 is 0.0009, and the square root is 0.03. Two of these to each side are 6 points. A test with 100 questions says little about small differences.</p>'
+  });
+  TBT.turn('#t5', {
+    q: '<p>System A scores 82&nbsp;%, with an interval from 78.6 to 85.4. System B scores 80&nbsp;%, with an interval from 76.5 to 83.5. Both answered the same questions.</p><p><strong>The two intervals overlap. Does this prove that there is no difference?</strong></p>',
+    answer: '<p><strong>No.</strong> Each interval contains the wobble of the questions. But both systems had the same questions, so this wobble hit both in the same way. It cancels when you compare them question by question.</p><p><a class="btn" href="#v-ci" data-run="apart">Watch the mistake in the simulator</a></p>'
+  });
+
+  TBT.check('#c1', { q: 'Two models have different tokenizers. You give both the same text. Which number can you compare?', options: ['Bits per token', 'The training loss', 'Bits per character', 'Perplexity per token'], answer: 2,
+    why: 'Both models read the same characters, but they cut the text into different numbers of tokens. The other three numbers are all averages for each token. In the table, the two models look different per token, and both need 1.20 bits per character.' });
+  TBT.check('#c2', { q: 'The reference has six words. An answer repeats all six and adds the word “not”. So it says the opposite. What is its token F1?', options: ['0', 'About 0.5', 'Exactly 1', 'Above 0.9'], answer: 3,
+    why: 'Precision is 6/7 and recall is 1, so F1 is 12/13, or 0.92. It is not exactly 1, because one word of the answer is extra. F1 counts shared words and cannot see the meaning.' });
+  TBT.check('#c3', { q: 'You ask a judge in both orders and take the average. Its preference for one kind of answer is still there. Which kind?', options: ['The longer answer', 'The answer shown first', 'Both of these', 'None of these'], answer: 0,
+    why: 'The first place changes when you swap, so that bias cancels. The length belongs to the answer. The longer answer is the longer one in both orders.' });
+  TBT.check('#c4', { q: 'You report 80&nbsp;%, with a 95&nbsp;% interval from 76.5&nbsp;% to 83.5&nbsp;%. What does “95&nbsp;%” mean?', options: ['95&nbsp;% of the questions lie in this range', 'The model is right 95&nbsp;% of the time', 'About 95 of 100 intervals built in this way contain the true value', '95&nbsp;% of the scores of new test sets lie in this range'], answer: 2,
+    why: 'The 95&nbsp;% describes the method: it catches the truth about 95 times in 100. The last option sounds similar. But your interval stands around your own score, which may be a little off. So fewer new scores fall into it.' });
+  TBT.check('#c5', { q: 'Systems A and B answer the same questions. Which questions tell you about the difference between them?', options: ['All of them', 'Those that exactly one system gets right', 'The hardest ones', 'Those that both get wrong'], answer: 1,
+    why: 'If both are right or both are wrong, the question adds the same to both scores. So it adds 0 to the difference. Only a disagreement moves it, by one question up or down.' });
+  TBT.check('#c6', { q: '20&nbsp;% of the questions leaked into the training data of two models. Whose score rises more?', options: ['The score of the strong model', 'Both rise by the same', 'Neither of them', 'The score of the weak model'], answer: 3,
+    why: 'A leaked answer helps only where the model could not solve the question. The weak model has more such questions. In the simulator, the weak model gained 83 questions, and the strong one gained 21.' });
+  TBT.check('#c7', { q: 'Next month someone asks for the paired interval between your two models. Which record do you need?', options: ['Every answer of both models, with its score', 'The two averages', 'Only the wrong answers', 'The two averages and their intervals'], answer: 0,
+    why: 'The paired bootstrap needs one score for each question and each model. Two averages cannot give it, and their intervals cannot either. With all answers stored you can also add a new metric later.' });
+
   TBT.quiz('#quiz', [
     { q: 'A model gives the four tokens of a text the probabilities 1/2, 1/2, 1/8 and 1/8. What is its perplexity on this text?',
       options: ['2', '3.2', '8', '4'],
-      answer: 3, why: 'The surprises are 1, 1, 3 and 3 bits, on average 2 bits, and \\(2^2 = 4\\). Averaging the probabilities first is the mistake that gives 3.2. See “Perplexity in practice”.' },
+      answer: 3, why: 'The surprises are 1, 1, 3 and 3 bits. On average that is 2 bits, and \\(2^2 = 4\\). If you got 3.2, you averaged the probabilities first. See “How surprised is it?”.' },
     { q: 'Reference: “stone bridge”. Answer: “the old stone bridge”. After normalization, what are exact match and token F1?',
       options: ['1 and 1.0', '0 and 0.8', '0 and 0.67', '0 and 0.5'],
-      answer: 1, why: 'The article is dropped, which leaves “old stone bridge”. Precision is 2/3 and recall is 1, so \\(F_1 = 2 \\cdot \\tfrac23 / \\tfrac53 = 0.8\\). The extra word breaks exact match.' },
-    { q: 'You measure 80% accuracy on 400 questions and want an interval half as wide. How many questions do you need?',
-      options: ['About 1,600', 'About 800', 'About 500', 'About 4,000'],
-      answer: 0, why: 'The standard error falls with \\(\\sqrt{n}\\), so half the width takes four times the questions. See “Is the difference real?”.' },
-    { q: 'A judge prefers answer A in 80% of the comparisons when A is shown first, and in 40% when B is shown first. What do you conclude?',
-      options: ['A is much better, since 80% is far above 50%', 'The judge is random', 'There is a strong position bias. Averaging the orders gives about 60%, a modest preference for A', 'B is better, because it wins when it is shown first'],
-      answer: 2, why: 'Without position bias the two numbers would be equal. The average, \\((80 + 40)/2 = 60\\%\\), removes most of the effect of the order. Biases such as length may remain. See “Letting a model be the judge”.' },
-    { q: 'Two systems score 82% and 80% on the same 500 questions. Which extra number tells you most about whether the difference is real?',
+      answer: 1, why: 'The article is dropped, which leaves “old stone bridge”. Precision is 2/3 and recall is 1, so \\(F_1 = 2 \\cdot \\tfrac23 / \\tfrac53 = 0.8\\). The extra word breaks the exact match. See “Exact match and F1”.' },
+    { q: 'You measure 80&nbsp;% accuracy on 300 questions, and you want an interval half as wide. How many questions do you need?',
+      options: ['About 1,200', 'About 600', 'About 400', 'About 3,000'],
+      answer: 0, why: 'The standard error falls with \\(\\sqrt{n}\\). So half the width takes four times the questions. See “How sure is one score?”.' },
+    { q: 'A judge prefers answer A in 80&nbsp;% of the comparisons when A is shown first. When B is shown first, it prefers A in 40&nbsp;%. What do you conclude?',
+      options: ['A is much better, since 80&nbsp;% is far above 50&nbsp;%', 'The judge is random', 'There is a strong position bias. The average of the orders is about 60&nbsp;%, a modest preference for A', 'B is better, because it wins when it is shown first'],
+      answer: 2, why: 'Without position bias the two numbers would be equal. The average, \\((80 + 40)/2 = 60\\), removes most of the effect of the order. Other biases, such as length, may remain. See “A model as the judge”.' },
+    { q: 'Two systems score 82&nbsp;% and 80&nbsp;% on the same 500 questions. Which extra number tells you most about whether the difference is real?',
       options: ['The average length of the answers', 'How many questions exactly one of the two got right, and which one', 'The number of parameters of each system', 'The perplexity of each system'],
-      answer: 1, why: 'Questions on which both agree say nothing about the difference. If A alone is right on 12 and B alone on 2, luck is an unlikely explanation. With 60 against 50, it is a likely one. This is the paired comparison.' }
+      answer: 1, why: 'Questions with the same result for both say nothing about the difference. If A alone is right on 12 and B alone on 2, luck is an unlikely explanation. With 60 against 50, it is a likely one. See “Is the difference real?”.' }
   ]);
 })();
 </script>

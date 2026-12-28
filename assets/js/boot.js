@@ -12,6 +12,10 @@
   var dark = t === 'dark' || (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.themePref = t;
+  /* the reader's page width: narrow, medium (the default) or wide */
+  var pw = 'medium';
+  try { pw = localStorage.getItem('tbt.width') || 'medium'; } catch (e) {}
+  document.documentElement.dataset.width = pw === 'narrow' || pw === 'wide' ? pw : 'medium';
   var me = document.currentScript && document.currentScript.src;
   if (me) { var ico = document.createElement('link'); ico.rel = 'icon'; ico.type = 'image/svg+xml'; ico.href = me.replace(/js\/boot\.js.*$/, 'favicon.svg'); document.head.appendChild(ico); }
 })();

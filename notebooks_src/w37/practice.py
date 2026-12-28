@@ -55,7 +55,7 @@ print("✓ Exercise 1")
 #
 # $$L = -\frac{1}{N} \sum_i \log \frac{\exp(q_i \cdot d_i / \tau)}{\sum_j \exp(q_i \cdot d_j / \tau)}$$
 #
-# Subtract the largest value in each row before calling `np.exp`, so that a small temperature does not cause an overflow.
+# Subtract the largest value in each row before calling `np.exp`, so that a small temperature does not cause an overflow. The lesson's `info_nce` is different: it uses PyTorch and reads the table in both directions. Here, use NumPy and only the direction in the formula.
 
 # %%
 def info_nce(Q, D, tau):
@@ -155,6 +155,8 @@ print("✓ Exercise 5")
 # 1. find the `probes` centers with the highest dot product with `q`,
 # 2. gather the row numbers from their lists,
 # 3. score only those rows of `X`, and return the row numbers of the best `k`.
+#
+# The lesson's `clustered_search` takes other arguments and also returns a count. Here, return only the row numbers.
 
 # %%
 def clustered_search(q, X, C, lists, k, probes):

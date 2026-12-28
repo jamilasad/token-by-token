@@ -192,7 +192,7 @@ print("✓ Exercise 5")
 # %% [markdown]
 # ## Exercise 6 · Find the bug
 #
-# Below are gradients that three colleagues wrote for $g(p) = \sum_i (p_i - i)^2$ with $i = 0, 1, 2, \dots$ Only one is right. Write `check(f, grad, p)`, which returns the relative difference
+# Below are gradients that three colleagues wrote for $g(p) = \sum_i (p_i - i)^2$ with $i = 0, 1, 2, \dots$ Only one is right. Write `check(f, grad, p)`, which returns the relative gap
 #
 # $$\frac{\lVert a - n \rVert}{\lVert a \rVert + \lVert n \rVert}$$
 #
@@ -241,7 +241,7 @@ print("✓ Exercise 6")
 #
 # An open task. The data below was made with $y = w x + b$ plus some noise, for a secret $w$ and $b$. Write
 #
-# - `loss(p)`: the mean squared error of the predictions $w x + b$, where `p` holds `[w, b]`,
+# - `loss(p)`: the mean squared error (the average of the squared misses) of the predictions $w x + b$, where `p` holds `[w, b]`,
 # - `grad_loss(p)`: its gradient, from the chain rule,
 # - `learn(steps, step_size)`: start at `[0, 0]`, repeatedly step against the gradient, and return the final `p`.
 #

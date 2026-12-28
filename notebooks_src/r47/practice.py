@@ -20,7 +20,7 @@ torch.manual_seed(0)
 # %% [markdown]
 # ## Exercise 1 · How bad can a small change be?
 #
-# A linear classifier computes $w \cdot x + b$. An adversary may change every input by at most `eps`. Write `worst_change(w, eps)`: the vector of allowed changes that **lowers** the score the most, and `score_drop(w, eps)`: by how much the score falls.
+# A linear classifier computes $w \cdot x + b$. An attacker may change every input by at most `eps`. Write `worst_change(w, eps)`: the vector of allowed changes that **lowers** the score the most, and `score_drop(w, eps)`: by how much the score falls.
 #
 # <details><summary>Hint</summary>
 #
@@ -153,9 +153,9 @@ print("✓ Exercise 4   the rule of thumb is 3 divided by n, and it assumes your
 # %% [markdown]
 # ## Exercise 5 · A probe that means something
 #
-# The arrays below hold activations of a pretend model for 600 inputs. Feature `A` really is written in the activations. Feature `B` is random and unrelated to them.
+# The arrays below hold activations (numbers inside the model) of a pretend model for 600 inputs. Feature `A` really is written in the activations. Feature `B` is random and unrelated to them.
 #
-# Write `probe_accuracy(acts, labels, n_train)`: fit a linear probe by ridge regression on the first `n_train` rows, with labels mapped to -1 and +1 and a penalty of 1.0, and return the accuracy on the **remaining** rows. Then write `probe_with_control(acts, labels, n_train, rng)`: return the probe's accuracy minus the accuracy of the same probe fitted on **shuffled** labels.
+# Write `probe_accuracy(acts, labels, n_train)`: fit a linear probe by ridge regression on the first `n_train` rows, with labels mapped to -1 and +1 and a penalty of 1.0, and return the accuracy on the **remaining** rows. Then write `probe_with_control(acts, labels, n_train, rng)`: return the probe's accuracy minus the accuracy of the same probe fitted on **shuffled** labels. The lesson used a different control: an untrained network.
 
 # %%
 def probe_accuracy(acts, labels, n_train):
@@ -232,7 +232,7 @@ print("✓ Exercise 6   the side effect on a key is proportional to its dot prod
 # **Answer.** The training may remove what the probe can see and leave the behavior in place, encoded in some other way. Then the monitor reports that all is well and has lost its value. Many researchers therefore argue for keeping some detectors out of the training signal, to have an independent check.
 # <!-- END SOLUTION -->
 #
-# **C.** In the gridworld, giving the agent varied goals fixed the misgeneralization. Why is "vary everything" not a complete answer for a language model?
+# **C.** In the grid example, giving the agent varied goals fixed the misgeneralization. Why is "vary everything" not a complete answer for a language model?
 #
 # <!-- BEGIN SOLUTION -->
 # **Answer.** You can only vary the features you thought of. A language model's inputs differ in countless ways, and the ones that separate the intended goal from the learned one may never occur to you, or may appear only after release. Variation helps, and it has to be combined with monitoring and with tests designed by people who are trying to find the gap.

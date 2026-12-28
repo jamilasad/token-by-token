@@ -18,7 +18,7 @@ import numpy as np
 # %% [markdown]
 # ## Exercise 1 · The cost of a conversation
 #
-# A chat model remembers nothing between calls (week 36), so every turn sends the whole conversation again. Write `conversation_cost(turns, system, user, reply, price_in, price_out)`:
+# A chat model remembers nothing between calls (week 39), so every turn sends the whole conversation again. Write `conversation_cost(turns, system, user, reply, price_in, price_out)`:
 #
 # - every call sends the `system` prompt, all earlier user messages and replies, and the new user message;
 # - every user message has `user` tokens and every reply has `reply` tokens;

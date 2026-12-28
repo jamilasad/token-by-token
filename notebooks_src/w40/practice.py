@@ -26,7 +26,7 @@ torch.manual_seed(0);
 #
 # Write `patchify(img, P)` for one NumPy image of shape `(H, W, C)`, where `H` and `W` are multiples of `P`. Return an array of shape `(H/P * W/P, P*P*C)`. Patches are read row by row, from the top left. Inside a patch, keep the order of `img[top:top+P, left:left+P].reshape(-1)`.
 #
-# Try to do it without a loop. A correct loop also passes.
+# Try to do it without a loop. A correct loop also passes. The `patchify` in the lesson notebook is different: it takes a batch with the channels first. Here you have one NumPy image with the channels last.
 #
 # <details><summary>Hint</summary>
 #
@@ -159,6 +159,8 @@ print("✓ Exercise 4")
 #
 # 1. Scale each phrasing to length 1, average over the phrasings, and scale the average to length 1 again.
 # 2. Return, for each image, the index of the class with the highest cosine similarity.
+#
+# The lesson's `zero_shot` takes a model and sentences. Here you get vectors.
 
 # %%
 def zero_shot(image_vecs, prompt_vecs):

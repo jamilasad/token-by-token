@@ -23,17 +23,43 @@
 </head>
 <body data-page="lesson" data-id="w22">
 <main id="main">
-<article class="lesson">
+<article class="lesson v2 say-plain">
 
 <header class="lesson-head">
   <h1>Decoding: from probabilities to text</h1>
-  <p class="lede">Your model from last week never wrote a word. It produced probabilities, and one line of code picked from them. That line has a large effect on what readers see. This week you learn the ways to pick, what each one gets wrong, and how to make the whole loop fast.</p>
+  <p class="lede">Your model from last week produced only probabilities. One line of code picked the words from them, and that line has a large effect on what readers see. This week you learn the ways to pick and their faults, and you make the whole loop fast.</p>
 </header>
 
+<section id="before">
+  <h2>Before you start</h2>
+  <p>This lesson uses five ideas from earlier weeks. <mark>Click one for a one-minute recap.</mark> It opens beside the lesson, so you keep your place.</p>
+  <ol id="prereq"></ol>
+</section>
+
 <section id="where">
-  <h2>Where we are</h2>
-  <p>In week 21 you trained a GPT and wrote a generation loop: crop, predict, sample, append. The model does the second move. Everything about the third move, choosing one token from a distribution, is a separate decision, made by code around the model. It is called <span class="term">decoding</span>. The same weights can sound dull, sensible or unhinged depending on it, and no training is involved in changing it.</p>
-  <p>We also left a debt. The loop feeds the whole text through the model again for every new token. The last part of this page pays it off. By the end of the week you will be able to:</p>
+  <h2>The plan for this week</h2>
+  <p>In <a data-recap="w21-5" href="w21-build-gpt.html#generate">week 21</a> you trained a GPT and wrote a loop that generates text. The loop has four moves: crop, predict, sample, append. The model does only the second one.</p>
+  <p>The third move chooses one token from a distribution. It is a separate decision, made by code around the model, and it is called <span class="term">decoding</span>.</p>
+  <p>The same weights can sound dull, sensible or confused. It depends on the decoding. <mark>No training is needed to change it.</mark></p>
+  <p>Last week also left a debt. The loop sends the whole text through the model again for every new token. The last section pays it off.</p>
+  <p>This week is one story with four stops:</p>
+  <ol class="storymap scene">
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M10 56h54" class="axis"/><rect x="14" y="14" width="12" height="42" rx="3" class="fo"/><rect x="31" y="32" width="12" height="24" rx="3" class="card"/><rect x="48" y="40" width="12" height="16" rx="3" class="card"/><path d="M107 25A16 16 0 1 0 110 39" class="se" fill="none" stroke-width="4" stroke-linecap="round"/><path d="M109 14v12h-12" class="se" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Take the largest</strong><span>Greedy decoding, and the circle it runs into.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M20 32L52 14M20 32L52 50M58 14h34M58 50L92 32M58 50L92 54" class="axis"/><circle cx="18" cy="32" r="8" class="fx"/><circle cx="56" cy="14" r="8" class="fo"/><circle cx="56" cy="50" r="8" class="fo"/><circle cx="98" cy="12" r="8" class="fo"/><circle cx="98" cy="33" r="8" class="fo"/><circle cx="98" cy="54" r="7" class="card"/></svg><strong>Keep several drafts</strong><span>Beam search, and why the most probable text is dull.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><path d="M8 56h104" class="axis"/><rect x="12" y="10" width="12" height="46" rx="3" class="fo"/><rect x="28" y="26" width="12" height="30" rx="3" class="fo"/><rect x="44" y="34" width="12" height="22" rx="3" class="fo"/><path d="M64 6v54" class="guide"/><rect x="72" y="48" width="8" height="8" rx="2" class="card"/><rect x="84" y="51" width="8" height="5" rx="2" class="card"/><rect x="96" y="53" width="8" height="3" rx="1" class="card"/></svg><strong>Draw, with care</strong><span>Sampling, its three controls, penalties and stopping.</span></li>
+    <li><svg class="pic" viewBox="0 0 120 64" aria-hidden="true"><g class="card"><rect x="36" y="6" width="11" height="11" rx="2"/><rect x="49" y="6" width="11" height="11" rx="2"/><rect x="62" y="6" width="11" height="11" rx="2"/><rect x="75" y="6" width="11" height="11" rx="2"/><rect x="36" y="19" width="11" height="11" rx="2"/><rect x="49" y="19" width="11" height="11" rx="2"/><rect x="62" y="19" width="11" height="11" rx="2"/><rect x="75" y="19" width="11" height="11" rx="2"/><rect x="36" y="32" width="11" height="11" rx="2"/><rect x="49" y="32" width="11" height="11" rx="2"/><rect x="62" y="32" width="11" height="11" rx="2"/><rect x="75" y="32" width="11" height="11" rx="2"/></g><g class="fb"><rect x="36" y="47" width="11" height="11" rx="2"/><rect x="49" y="47" width="11" height="11" rx="2"/><rect x="62" y="47" width="11" height="11" rx="2"/><rect x="75" y="47" width="11" height="11" rx="2"/></g><circle cx="24" cy="52.5" r="5.5" class="fx"/></svg><strong>Do not compute twice</strong><span>The key-value cache makes the loop fast.</span></li>
+  </ol>
+  <h3>Colors in this lesson</h3>
+  <p>The colors of weeks 17 to 21 go on. Each has one meaning: in the text, in the formulas and on every board.</p>
+  <ul class="points">
+    <li class="b">A <span class="k k-b">logit</span> is violet. It is the score of a candidate before softmax. In the last section, a score of attention is violet too.</li>
+    <li class="o">A <span class="k k-o">probability</span>, and a candidate that is kept, are green.</li>
+    <li class="x">The <span class="k k-x">token just written</span> is blue. It is the next input, and it asks the next query.</li>
+    <li class="t">A <span class="k k-t">stored key</span> is teal. A stored value is green, as in <a data-recap="w17-3" href="w17-self-attention.html#qkv">week 17</a>.</li>
+    <li class="e"><span class="k k-e">Rose</span> marks a mistake, and text that runs in a circle.</li>
+  </ul>
+  <p>A candidate that was removed is gray. A negative number has a minus sign, and its color stays the same.</p>
+  <p>By the end of the week you will be able to:</p>
   <ul class="objectives">
     <li>Explain why always taking the most probable token leads to loops.</li>
     <li>Run beam search by hand on a small tree, and say for which tasks it is the right tool.</li>
@@ -43,121 +69,266 @@
   </ul>
 </section>
 
-<section id="greedy">
+<section id="greedy" class="step" data-min="12">
   <h2>Greedy decoding and its loops</h2>
-  <p>Say the model has read “the cat sat on the” and returns a score for each candidate: 3.0 for “mat”, 2.4 for “floor”, 2.2 for “sofa”, and so on. These scores are the logits. Softmax turns them into probabilities: 0.41, 0.22, 0.18, …</p>
-  <p>The most direct rule is to take the largest every time. This is <span class="term">greedy decoding</span>. It is fast, and it is <span class="term">deterministic</span>: the same prompt always gives the same text. For short answers with one right solution it is often a good choice.</p>
-  <p>Over longer stretches it has a well-known failure. Take a small bigram model (week 12), counted from 20 short sentences about cats, dogs and gardens, and let it continue “we” greedily:</p>
-  <blockquote>we ran to the dog slept by the dog slept by the dog slept by the dog …</blockquote>
-  <p>After “dog” the most probable word is “slept”, then “by”, then “the”, then “dog”, and the circle is closed. Nothing in the rule can break it. Large models look at far more than one word and still do this in open-ended writing, for a related reason: once a phrase has appeared twice, a third time really is a likely continuation, and taking the likeliest token each time makes it a certainty.</p>
-  <p>Greedy decoding has a second weakness. It decides one token at a time and never looks ahead. A first word that seems slightly worse may lead to a much better sentence, and greedy decoding will never find out.</p>
+  <p class="why"><b>Why start here</b> Last week’s loop had four moves. The third one, choosing a token, is a decision of its own. We begin with the most direct choice.</p>
+  <p>Say the model has read “the cat sat on the”. It returns one score for each candidate. These scores are the <a data-recap="w05-3" href="w05-probability.html#softmax">logits</a>, and softmax turns them into probabilities.</p>
+  <p>The most direct rule is to take the largest one every time. This is <span class="term">greedy decoding</span>.</p>
+  <p>Watch the rule on one choice first. Then a very small model writes with it. That model is a <a data-recap="w12-2" href="w12-language-models.html#counting">bigram table</a>, counted from 20 short sentences about cats, dogs and gardens.</p>
+
+  <figure class="viz" id="v-greedy">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Always the largest.</strong> The chips are the text so far, and the last word written is blue. The bars show the probabilities for the next word, the largest first. A green frame marks the word that greedy decoding takes. If two words are level, the first in the alphabet is taken. The logits of the first step are made up. All other numbers are counted from the 20 sentences.</figcaption>
+  </figure>
+
+  <ul class="points">
+    <li class="o"><strong>It is fast, and it is <span class="term">deterministic</span>.</strong> The same prompt always gives the same text.</li>
+    <li class="o"><strong>It suits short answers</strong> with one right solution.</li>
+    <li class="e"><strong>It loops in long, open text.</strong> After “dog” comes “slept”, then “by”, then “the”, then “dog”. The circle is closed, and nothing in the rule can break it.</li>
+  </ul>
+  <p>Large models look at far more than one word. In open-ended writing they still do this, for a related reason. Once a phrase has appeared twice, a third time really is a likely continuation.</p>
+  <p>Taking the likeliest token each time then makes the repeat certain.</p>
+  <p>Greedy decoding has a second weakness. It decides one token at a time and <mark>never looks ahead</mark>. </p>
+  <p>A first word that seems slightly worse may lead to a much better sentence. Greedy decoding will never find out.</p>
+  <p class="keep"><b>Keep this</b> Greedy decoding always takes the most probable token. It gives the same text every time, and in long open text it tends to run in a circle.</p>
+  <div id="c1"></div>
 </section>
 
-<section id="beam">
+<section id="beam" class="step" data-min="16">
   <h2>Beam search: keep several drafts</h2>
-  <p>The second weakness has a classical remedy. Keep several unfinished drafts at once, called <span class="term">beams</span>. At every step, extend each draft by every possible next token, score all the results, and keep only the best \(B\). The number \(B\) is the <span class="term">beam width</span>. A draft’s score is the probability of the whole sequence, a product of the probabilities along the way. Products of many small numbers underflow, so in practice we add logarithms:</p>
-  <div class="math-block">\[ \text{score}(x_1, \dots, x_n) \;=\; \sum_{t} \log p(x_t \mid x_1, \dots, x_{t-1}) \]</div>
-  <p>With \(B = 1\) this is greedy decoding. Step through it on the bigram model.</p>
+  <p class="why"><b>Why now</b> Greedy decoding never looks ahead. The classical remedy is to keep several unfinished drafts at once.</p>
+  <p>The drafts are called <span class="term">beams</span>. At every step, beam search does three things:</p>
+  <ol class="walk">
+    <li><b>Extend.</b> Continue each draft with every possible next token.</li>
+    <li><b>Score.</b> Compute the probability of each whole draft.</li>
+    <li><b>Keep the best.</b> Keep only the \(B\) most probable drafts. The number \(B\) is the <span class="term">beam width</span>.</li>
+  </ol>
+  <p>The score of a draft is a product. Compute one before you see the search:</p>
+  <div id="t1"></div>
 
   <figure class="viz" id="v-beam">
     <div class="viz-stage"></div>
-    <figcaption><strong>Beam search on a real, tiny model.</strong> Each column is one step and lists the best candidates with the probability of the whole draft so far. Amber drafts are kept, green ones have reached a full stop and are finished, and gray ones are dropped. The model is a bigram table counted in this page from 20 short sentences. Change the beam width and step through again.</figcaption>
+    <figcaption><strong>Beam search on a real, tiny model.</strong> Each column is one step. It lists the best candidates, with the probability of the whole draft so far. Green drafts are kept. A solid green box has reached a full stop: that draft is finished. White frames mark the way to the best finished draft. Gray drafts are dropped. The number under a column’s name counts all its candidates, and at most five are drawn. The model is the bigram table from the first simulator.</figcaption>
   </figure>
 
-  <p>With width 1 and the prompt “we”, the search walks into the loop and never finishes. With width 2 it keeps “garden” beside “dog” for one step, and that is enough to find “we ran to the garden .” with probability 0.052. Then try “old”. Width 1 and 2 miss the best answer because its first word is tied with two others and falls off the list. Width 3 finds it: “old garden .”</p>
+  <p>With \(B = 1\) this is greedy decoding. With width 2 the search keeps “garden” beside “dog” for one step, and that is enough to finish a sentence.</p>
+  <p>Now the score as a formula. A product of many small numbers soon becomes <a data-recap="w12-4" href="w12-language-models.html#nll">too small to store</a>. So in practice we add logarithms:</p>
+  <div class="math-block">\[ \text{score}(x_1, \dots, x_n) = \sum_{t} \log \ko{p(x_t \mid x_1, \dots, x_{t-1})} \]</div>
+  <p>In words: take the probability of each token, given all tokens before it. Take the logarithm of each, and add them up. The order of the drafts stays the same.</p>
   <h3>When the most probable text is not the best text</h3>
-  <p>Look at what the search found. “old garden .” is short and says nothing. That is no accident. Every extra word multiplies the probability by a number below 1, so short texts win. Dividing the score by the length softens this, and translation systems do it routinely. But a deeper problem remains. People do not write the most probable sentence. A story in which each word is the expected one is a boring story, and text found by a wide beam tends to be bland and repetitive.</p>
-  <p>So the choice depends on the task. In translation or speech transcription there is close to one right answer, and searching for the most probable one helps. In open-ended writing and chat there are many good answers, and we do better to draw one of them.</p>
+  <p>Look at what the search found from “old”. The text “old garden .” is short and says nothing. That is no accident.</p>
+  <ul class="points">
+    <li><strong>Short texts win.</strong> Every extra word multiplies the probability by a number that is at most 1.</li>
+    <li><strong>Dividing by the length helps.</strong> Divide the score by the number of tokens, and long drafts can compete. This is <span class="term">length normalization</span>. Translation systems do it routinely.</li>
+    <li><strong>A deeper problem remains.</strong> People do not write the most probable sentence. A story in which each word is the expected one is a boring story.</li>
+  </ul>
+  <p>So text found by a wide beam tends to be bland and repetitive. <mark>The choice depends on the task.</mark></p>
+  <ul class="points">
+    <li><strong>Close to one right answer:</strong> translation, or turning speech into text. Searching for the most probable text helps.</li>
+    <li><strong>Many good answers:</strong> open-ended writing and chat. We do better to draw one of them.</li>
+  </ul>
+  <p class="keep"><b>Keep this</b> Beam search keeps the B most probable drafts at every step. It suits tasks with one right answer, and it makes open writing bland.</p>
+  <div id="c2"></div>
 </section>
 
-<section id="sampling">
+<section id="sampling" class="step" data-min="26">
   <h2>Sampling, and how to control it</h2>
-  <p><span class="term">Sampling</span> means drawing the next token at random, each with its own probability. Loops disappear, and every run gives a different text. The danger now lies at the other end. A real vocabulary has tens of thousands of tokens, and most are wrong at any given moment. Each has a tiny probability, but together they may hold, say, five percent. Then one token in twenty is drawn from the rubbish, and a single strange token can derail everything after it.</p>
-  <p>Three controls deal with this. Each changes the distribution before the draw. Try them in the figure while you read.</p>
+  <p class="why"><b>Why now</b> Where many answers are good, we do better to draw one. But then the unlikely tokens become dangerous.</p>
+  <p><a data-recap="w12-3" href="w12-language-models.html#sampling">Sampling</a> means drawing the next token at random, each with its own probability. A circle no longer holds the text for long, and every run gives a different text.</p>
+  <p>The danger now lies at the other end. A real vocabulary has tens of thousands of tokens, and most of them are wrong at any given moment.</p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 190" role="img" aria-label="A sketch of token probabilities, sorted. A few tall bars on the left, then a very long, very low tail.">
+      <path d="M16 142h408" class="axis"/>
+      <g class="fo"><rect x="22" y="24" width="20" height="118" rx="4"/><rect x="48" y="62" width="20" height="80" rx="4"/><rect x="74" y="86" width="20" height="56" rx="4"/><rect x="100" y="106" width="20" height="36" rx="4"/><rect x="126" y="120" width="20" height="22" rx="4"/></g>
+      <path d="M160 130C200 137 260 139 422 140L422 142L160 142Z" class="chip"/>
+      <path d="M153 14v136" class="guide"/>
+      <text x="84" y="170" text-anchor="middle" font-size="16" font-weight="700">a few likely tokens</text>
+      <text x="290" y="170" text-anchor="middle" font-size="16" font-weight="700">the tail</text>
+      <text x="290" y="70" text-anchor="middle" font-size="16" class="dim">tens of thousands of tokens,</text><text x="290" y="92" text-anchor="middle" font-size="16" class="dim">each with a tiny probability</text>
+    </svg>
+    <figcaption><strong>The tail (a sketch).</strong> Each token on the right is very unlikely. Together they may still hold, say, 5 percent. Then one token in twenty is drawn from the tail.</figcaption>
+  </figure>
+  <p>One strange token can spoil everything after it, because the model continues from it. Three controls deal with this. <mark>Each changes the distribution before the draw.</mark></p>
+  <p>The first control divides every logit by one number, the <span class="term">temperature</span>, before the softmax. Take one pair of words and compute it yourself:</p>
+  <div id="t2"></div>
 
   <figure class="viz" id="v-sample">
     <div class="viz-stage"></div>
-    <figcaption><strong>A sampling sandbox.</strong> Candidates for the word after “the cat sat on the”, with made-up logits. The outline is the probability after temperature; the filled bar is the final probability after top-k and top-p have removed words and the rest have been rescaled to sum to 1. Draw samples and compare the tally with the bars.</figcaption>
+    <figcaption><strong>Temperature, top-k, top-p.</strong> The board shows eight candidates for the word after “the cat sat on the”, with made-up logits. The dashed outline is the probability after temperature. The green bar is the final probability. Top-k and top-p have removed words by then, and the rest were rescaled to sum to 1. The column on the right counts the draws, or shows the running total that top-p uses. In the last step, “Clear” empties the counts.</figcaption>
   </figure>
 
   <h3>Temperature</h3>
-  <p>Divide every logit by a number \(T\), the <span class="term">temperature</span>, before the softmax:</p>
-  <div class="math-block">\[ p_i = \frac{e^{z_i / T}}{\sum_j e^{z_j / T}} \]</div>
-  <p>Below 1, the gaps between logits grow and the favorites gain. Above 1, the gaps shrink and the distribution flattens. As \(T\) approaches 0 you get greedy decoding, and for very large \(T\) every word is equally likely. A worked pair: “mat” has logit 3.0 and “roof” 1.5, a gap of 1.5, so “mat” is \(e^{1.5} \approx 4.5\) times as likely. At \(T = 0.5\) the gap doubles to 3, and the ratio becomes \(e^{3} \approx 20\). Temperature never removes a word and never changes the order.</p>
+  <p>The simulator divided every logit by the temperature. “mat” and “roof” have a gap of 1.5, so “mat” is \(e^{1.5} \approx 4.5\) times as likely. At \(T = 0.5\) the gap is 3, and the ratio is \(e^{3} \approx 20\).</p>
+  <p>Write \(\kb{z_i}\) for the logit of token \(i\), \(T\) for the temperature and \(\ko{p_i}\) for the probability:</p>
+  <div class="math-block">\[ \ko{p_i} = \frac{e^{\kb{z_i} / T}}{\sum_j e^{\kb{z_j} / T}} \]</div>
+  <ul class="points">
+    <li><strong>Below 1</strong> the gaps between logits grow, and the favorites gain. Near 0 you get greedy decoding.</li>
+    <li><strong>Above 1</strong> the gaps shrink, and the distribution becomes flatter. For a very large \(T\) every word is equally likely.</li>
+    <li><strong>Always:</strong> temperature removes no word and keeps the order.</li>
+  </ul>
   <h3>Top-k</h3>
-  <p><span class="term">Top-k</span> keeps the \(k\) most probable tokens, removes the others, and rescales. The tail is gone. The weakness is that \(k\) is fixed while situations differ. After “the capital of France is” one word makes sense, and with \(k = 50\) you still admit 49 others. After “my favorite food is” hundreds do, and you cut most of them off.</p>
+  <p><span class="term">Top-k</span> keeps the \(k\) most probable tokens, removes the others, and rescales. The tail is gone. Its weakness is that \(k\) is fixed, while situations differ.</p>
+  <div class="scenes">
+    <figure class="scene">
+      <svg viewBox="0 0 220 150" role="img" aria-label="A sketch: one very tall bar and seven tiny ones. The cut stands after the fourth bar, so three useless words are kept."><path d="M12 124h196" class="axis"/><rect x="18" y="20" width="16" height="104" rx="4" class="fo"/><g class="fo" opacity=".55"><rect x="42" y="118" width="16" height="6" rx="2"/><rect x="66" y="119" width="16" height="5" rx="2"/><rect x="90" y="120" width="16" height="4" rx="2"/></g><g class="card"><rect x="118" y="120" width="16" height="4" rx="2"/><rect x="142" y="121" width="16" height="3" rx="1"/><rect x="166" y="121" width="16" height="3" rx="1"/><rect x="190" y="121" width="16" height="3" rx="1"/></g><path d="M112 12v122" class="guide"/><text x="50" y="144" text-anchor="middle" font-size="13" font-weight="700">kept</text><text x="162" y="144" text-anchor="middle" font-size="13" class="dim">removed</text><text x="162" y="40" text-anchor="middle" font-size="13" class="dim">too many kept</text></svg>
+      <figcaption><strong>“the capital of France is”</strong> One word makes sense. With \(k = 50\) you still let 49 others in.</figcaption>
+    </figure>
+    <figure class="scene">
+      <svg viewBox="0 0 220 150" role="img" aria-label="A sketch: eight bars of nearly the same height. The cut stands after the fourth bar, so good words are removed."><path d="M12 124h196" class="axis"/><g class="fo"><rect x="18" y="64" width="16" height="60" rx="4"/><rect x="42" y="67" width="16" height="57" rx="4"/><rect x="66" y="70" width="16" height="54" rx="4"/><rect x="90" y="72" width="16" height="52" rx="4"/></g><g class="card"><rect x="118" y="74" width="16" height="50" rx="4"/><rect x="142" y="76" width="16" height="48" rx="4"/><rect x="166" y="78" width="16" height="46" rx="4"/><rect x="190" y="80" width="16" height="44" rx="4"/></g><path d="M112 12v122" class="guide"/><text x="50" y="144" text-anchor="middle" font-size="13" font-weight="700">kept</text><text x="162" y="144" text-anchor="middle" font-size="13" class="dim">removed</text><text x="167" y="40" text-anchor="middle" font-size="13" class="dim">good words lost</text></svg>
+      <figcaption><strong>“my favorite food is”</strong> Hundreds of words make sense. A fixed \(k\) cuts most of them off.</figcaption>
+    </figure>
+  </div>
   <h3>Top-p, or nucleus sampling</h3>
-  <p><span class="term">Top-p</span> adapts to the situation. Sort the tokens by probability, walk down the list, and stop as soon as the running total reaches \(p\). Keep those, the “nucleus”, and drop the rest. In our example the running totals are 0.405, 0.627, 0.809, … With \(p = 0.8\) the first two are not enough, so “sofa” is included and three words survive. When the model is sure, the nucleus may be a single word. When it is unsure, the nucleus grows.</p>
+  <p><span class="term">Top-p</span> adapts to the situation. It works on the sorted list:</p>
+  <ol class="walk">
+    <li><b>Sort</b> the tokens by probability.</li>
+    <li><b>Walk down</b> the list and add up the probabilities.</li>
+    <li><b>Stop</b> as soon as the running total reaches \(p\).</li>
+    <li><b>Keep</b> the tokens you passed. They are called the <span class="term">nucleus</span>. Drop the rest and rescale.</li>
+  </ol>
+  <p>In our example the running totals are 0.405, 0.627, 0.809 and so on. With \(p = 0.8\) the first two words are not enough. So “sofa” is included, and three words survive.</p>
+  <p>When the model is sure, the nucleus may be a single word. When it is unsure, the nucleus grows.</p>
+  <p>As code, this is five lines. One of them is easy to get wrong. Decide first what the mistake does:</p>
+  <div id="t3"></div>
+
+  <figure class="viz" id="v-topp">
+    <div class="viz-stage"></div>
+    <figcaption><strong>Top-p, line by line.</strong> The listing is the function <code>top_p</code>. To save room, the board writes <code>z</code> for <code>sorted_logits</code> and leaves out <code>dim=-1</code>. The amber line runs next, and the green line ran last. The candidates arrive in the order of the vocabulary, which is alphabetical here. The second run, “Without '- probs'”, leaves the subtraction out.</figcaption>
+  </figure>
+
 <pre><code class="language-python">def top_p(logits, p):
     sorted_logits, order = logits.sort(descending=True)
     probs  = torch.softmax(sorted_logits, dim=-1)
-    before = probs.cumsum(dim=-1) - probs             # total ahead of each token
+    # the total ahead of each token
+    before = probs.cumsum(dim=-1) - probs
     sorted_logits = sorted_logits.masked_fill(before &gt;= p, float("-inf"))
     return torch.empty_like(logits).scatter(-1, order, sorted_logits)</code></pre>
-  <p>A newer relative, <span class="term">min-p</span>, keeps every token whose probability is at least some fraction of the top token’s, for instance a tenth. It needs no sorting and also adapts to how sure the model is.</p>
-  <p>The controls combine, and the order matters. If temperature comes first, as here, a high temperature spreads probability into the tail and lets more words into the nucleus. In the sandbox, set top-p to 0.8 and raise the temperature: the number of surviving words goes up although \(p\) has not moved.</p>
+  <p>A newer relative is <span class="term">min-p</span>. It keeps every token whose probability is at least some fraction of the top token’s, for instance a tenth. It needs no sorting, and it also adapts to how sure the model is.</p>
+  <h3>The order of the controls</h3>
+  <p>The controls combine, and their order matters. Here temperature comes first. A high temperature moves probability into the tail, so more words are needed to reach \(p\).</p>
+  <p>The simulator showed it. With top-p at 0.8, three words survive at temperature 1, and five at temperature 2. <mark>The number \(p\) had not moved.</mark></p>
+  <p class="keep"><b>Keep this</b> Temperature reshapes the whole distribution and removes nothing. Top-k keeps a fixed number of tokens. Top-p keeps as many tokens as it takes to reach a total of p.</p>
+  <div id="c3"></div>
 </section>
 
-<section id="penalties">
+<section id="penalties" class="step" data-min="14">
   <h2>Penalties and stopping</h2>
-  <p>Some repetition survives sampling, so many systems also edit the logits of tokens that have already been written:</p>
-  <ul>
-    <li>A <span class="term">repetition penalty</span> makes any token that has appeared less likely, by a fixed factor on its logit, however often it appeared.</li>
-    <li>A <span class="term">frequency penalty</span> subtracts an amount for <em>each</em> earlier appearance, so the pressure grows with every repeat. Subtracting a fixed amount once is usually called a presence penalty.</li>
+  <p class="why"><b>Why now</b> Some repetition survives sampling. And whatever rule chooses the tokens, the loop must end somewhere.</p>
+  <h3>Penalties</h3>
+  <p>Many systems also change the <span class="k k-b">logits</span> of tokens that have already been written. There are three common ways:</p>
+  <ul class="points">
+    <li class="b">A <span class="term">repetition penalty</span> makes any token that has appeared less likely. It changes the logit by a fixed factor, however often the token appeared.</li>
+    <li class="b">A <span class="term">frequency penalty</span> subtracts an amount for <em>each</em> earlier appearance. So the pressure grows with every repeat.</li>
+    <li class="b">A <span class="term">presence penalty</span> subtracts a fixed amount once, if the token has appeared at all.</li>
   </ul>
-  <p>In the notebook, a frequency penalty of 0.3 is enough to pull the greedy loop apart. But penalties are blunt. They cannot tell a silly repeat from a necessary one, and good text repeats a lot: “the”, a person’s name, a variable in a program. Use small values, and none for code.</p>
-  <p>The loop must also end. Two rules work together. The model is trained with a special <span class="term">end token</span> (week 13), and when it produces that token, or a stop string chosen by the application, generation stops. And because the model may never do so, there is a hard limit on the number of new tokens. If an answer breaks off in the middle of a sentence, it probably hit the limit.</p>
+  <div id="t4"></div>
+  <p>In the notebook, a frequency penalty of 0.3 is enough to pull the greedy loop apart. But penalties are blunt tools. Good text repeats a lot: “the”, a person’s name, a variable in a program.</p>
+  <p><mark>Use small values, and none for code.</mark></p>
+  <h3>Stopping</h3>
+  <p>The loop must also end. Three rules work together:</p>
+  <ul class="points">
+    <li><strong>An <a data-recap="w13-5" href="w13-tokenization.html#quirks">end token</a>.</strong> The model is trained with this special token. When it produces it, generation stops.</li>
+    <li><strong>A stop string,</strong> chosen by the application. When it appears in the text, generation stops.</li>
+    <li><strong>A hard limit</strong> on the number of new tokens, because the model may never produce the other two.</li>
+  </ul>
+  <h3>Four strategies side by side</h3>
+  <p>Now let the small bigram model write with four strategies. Two numbers describe each text:</p>
+  <ul class="points">
+    <li><strong>Distinct triples:</strong> the share of three-word sequences that are not repeats. A circle has a low share.</li>
+    <li><strong>Average log p:</strong> the mean <a data-recap="w12-4" href="w12-language-models.html#nll">log probability</a> of the words. It says how likely the model finds its own text. Closer to 0 is more likely.</li>
+  </ul>
 
   <figure class="viz" id="v-strategies">
     <div class="viz-stage"></div>
-    <figcaption><strong>One prompt, four strategies.</strong> The bigram model from above continues your prompt by 18 words with each method, ignoring full stops. “Distinct triples” is the share of three-word sequences that are not repeats, and “average log p” says how likely the model finds its own text (closer to 0 is likelier). Press “Write again” and see which panels change.</figcaption>
+    <figcaption><strong>One prompt, four strategies.</strong> Each panel continues the prompt by 18 words and does not stop at a full stop. A word is rose when it ends a three-word sequence that already stood in the text. In the last step, choose the prompt, and press “Write again” to repeat all four.</figcaption>
   </figure>
 
-  <p>Two panels never change, because nothing in them is random. They are also the most repetitive, and beam search finds the text with the highest average log p, a dull one. The sampled panels are livelier and usually score lower. That trade is the heart of the matter: decoding settings choose a point between likely and varied. (The model has 25 words and gives most word pairs a probability of zero, so even free sampling stays locally sensible here. A large model has a long tail, and cutting it matters more.)</p>
+  <p>Two panels never change, because nothing in them is random. They are usually the most repetitive, too. Beam search finds the text with the highest average log p, and it is a dull one.</p>
+  <p>The sampled panels are livelier, and they usually score lower. <mark>Decoding settings choose a point between likely and varied.</mark></p>
+  <p>The small model has only 25 words and gives most word pairs a probability of zero. So even free sampling stays sensible here from word to word. A large model has a long tail, and cutting it matters more.</p>
   <table>
-    <thead><tr><th>Task</th><th>A reasonable start</th><th>Reason</th></tr></thead>
+    <thead><tr><th>Task</th><th>A reasonable start, and the reason</th></tr></thead>
     <tbody>
-      <tr><td>extracting fields, classifying, arithmetic</td><td>greedy, or temperature near 0</td><td>one right answer; repeatable output is easier to test</td></tr>
-      <tr><td>translation, transcription</td><td>beam search with length normalization, or greedy</td><td>close to one right answer</td></tr>
-      <tr><td>chat, explanations</td><td>temperature 0.7 to 1, top-p 0.9 to 0.95</td><td>natural variety without the tail</td></tr>
-      <tr><td>brainstorming, fiction</td><td>temperature around 1, several samples</td><td>variety is the product</td></tr>
+      <tr><td>Extracting fields, classifying, arithmetic</td><td><strong>Greedy, or a temperature near 0</strong><br>One right answer. Repeatable output is easier to test.</td></tr>
+      <tr><td>Translation, speech to text</td><td><strong>Beam search with length normalization, or greedy</strong><br>Close to one right answer.</td></tr>
+      <tr><td>Chat, explanations</td><td><strong>Temperature 0.7 to 1, top-p 0.9 to 0.95</strong><br>Natural variety without the tail.</td></tr>
+      <tr><td>Brainstorming, fiction</td><td><strong>Temperature around 1, several samples</strong><br>Variety is the goal.</td></tr>
     </tbody>
   </table>
-  <p>Treat these as starting points and measure on your own examples.</p>
+  <p>These are starting points. Measure on your own examples.</p>
+  <p class="keep"><b>Keep this</b> Decoding settings choose a point between likely and varied text. An end token and a hard limit stop the loop.</p>
+  <div id="c4"></div>
 </section>
 
-<section id="cache">
+<section id="cache" class="step" data-min="18">
   <h2>The key-value cache</h2>
-  <p>Now the debt from last week. To write token number 501, the simple loop pushes 500 tokens through the model. To write number 502, it pushes 501, and repeats nearly all of the work. What in that work is really new?</p>
-  <p>Remember the causal mask: a token sees only itself and what came before. So when a new token is added at the end, nothing changes for the earlier ones. Their vectors are the same as a moment ago, in every layer, and so are their keys and values. The new token needs three things: its own query, its own key and value, and the keys and values of everything before it. The last item can be stored. That store is the <span class="term">key-value cache</span>, or KV cache.</p>
-  <p>With the cache, each step feeds in a single token. In every layer, compute its \(q\), \(k\) and \(v\), append \(k\) and \(v\) to the cache, and compute one row of attention: the new query against all stored keys. The older queries are not needed, because their outputs were already used.</p>
+  <p class="why"><b>Why now</b> This is the debt of last week. For every new token, the whole text goes through the model again.</p>
+  <p>To write token number 501, the plain loop pushes 500 tokens through the model. To write number 502, it pushes 501, and repeats nearly all of the work. What in that work is really new?</p>
+  <div id="t5"></div>
 
   <figure class="viz" id="v-cache">
     <div class="viz-stage"></div>
-    <figcaption><strong>Work per token, with and without the cache.</strong> Each square is one attention score in one head of one layer. Amber squares are computed for the current token; green squares mark keys that are read from the cache. Without it, the full table is computed again at every step (as the usual code does, masked half included). The counters add up all scores computed so far.</figcaption>
+    <figcaption><strong>Work for each token, with and without the cache.</strong> Each square is one attention score in one head of one layer. A row belongs to the token that asks, and a column to the token whose key is read. Violet squares are computed now. Teal squares are stored keys, and green ones are stored values. The plain loop computes the full table at every step, with the masked half included, as the usual code does.</figcaption>
   </figure>
 
-  <p>Let it run to the end and compare the counters. For token \(t\), the plain loop computes \(t^2\) scores and the cached one computes \(t\). Added up over \(n\) tokens, that is about \(n^3/3\) against \(n^2/2\). The same saving applies to the feed-forward networks, which process one token in place of \(t\). In the notebook the cached loop writes 400 tokens several times faster on a small model, and the outputs are identical, token for token. The cache is not an approximation.</p>
-<pre><code class="language-python">def forward(self, x, cache=None):             # x: the prompt, or one new token
+  <p>Why is it allowed to keep old results? Remember the <a data-recap="w18-3" href="w18-multi-head-masking.html#causal">causal mask</a>: a token sees only itself and what came before.</p>
+  <ul class="points">
+    <li><strong>Nothing changes for the earlier tokens</strong> when a new one is added at the end. Their vectors are the same as a moment ago, in every layer. So their <a data-recap="w17-3" href="w17-self-attention.html#qkv">keys and values</a> are the same too.</li>
+    <li><strong>The new token needs three things.</strong> They are its own <span class="k k-x">query</span>, its own key and value, and all earlier keys and values.</li>
+    <li><strong>The last item can be stored.</strong> That store is the <span class="term">key-value cache</span>, or KV cache.</li>
+  </ul>
+  <p>With the cache, each step feeds in a single token. Every layer computes its \(\kx{q}\), \(\kt{k}\) and \(\ko{v}\), and appends \(\kt{k}\) and \(\ko{v}\) to the store. Then it computes one row of <a data-recap="w17-4" href="w17-self-attention.html#formula">attention</a>: the new query against all stored keys.</p>
+  <p>The older queries are not needed. Their outputs were already used.</p>
+  <h3>How much it saves</h3>
+  <p>With \(t\) tokens in the text, the plain loop computes \(t^2\) scores for the next one. The cached loop computes \(t\). Added up over \(n\) tokens:</p>
+  <div class="math-block">\[ {\text{plain: about } \frac{n^3}{3}} \qquad\allowbreak\qquad {\text{cached: about } \frac{n^2}{2}} \]</div>
+  <p>The feed-forward networks save in the same way. They process one token, not \(t\).</p>
+  <p>In the notebook the cached loop writes 400 tokens several times faster on a small model. The outputs are identical, token for token. <mark>The cache is not an approximation.</mark></p>
+  <h3>The cache as code</h3>
+  <p>Read the table first. It says what each line does.</p>
+  <table>
+    <thead><tr><th>Code</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>q, k, v = <wbr>self.q(x), <wbr>self.k(x), <wbr>self.v(x)</code></td><td>Makes query, key and value. Here <code>x</code> is the whole prompt the first time, and one new token after that.</td></tr>
+      <tr><td><code>k = <wbr>torch.cat(<wbr>[cache[0], k], <wbr>dim=1)</code></td><td>Puts the <span class="k k-t">stored keys</span> in front of the new key.</td></tr>
+      <tr><td><code>v = <wbr>torch.cat(<wbr>[cache[1], v], <wbr>dim=1)</code></td><td>Does the same for the <span class="k k-o">values</span>.</td></tr>
+      <tr><td><code>is_causal=<wbr>(cache is None)</code></td><td>Uses the causal mask only when the whole prompt goes in at once.</td></tr>
+      <tr><td><code>return z, <wbr>(k, v)</code></td><td>Returns the output, and the longer cache for the next step.</td></tr>
+    </tbody>
+  </table>
+<pre><code class="language-python">def forward(self, x, cache=None):
+    # x: the whole prompt, or one new token
     q, k, v = self.q(x), self.k(x), self.v(x)
     if cache is not None:
-        k = torch.cat([cache[0], k], dim=1)   # stored keys, then the new one
+        # the stored ones first, then the new one
+        k = torch.cat([cache[0], k], dim=1)
         v = torch.cat([cache[1], v], dim=1)
     z = F.scaled_dot_product_attention(q, k, v, is_causal=(cache is None))
-    return z, (k, v)                          # output, and the longer cache</code></pre>
-  <p>Two details cause most bugs. The new token’s <em>position</em> is the number of tokens already stored, not 0. And the causal mask is needed when the whole prompt goes in at once, but not for a single new token, since everything in the cache is its past.</p>
-  <p>The price is memory. The cache holds two vectors of size \(d\) per token and per layer. For a model with 32 layers and width 4,096, at 2 bytes per number, 8,000 tokens take \(2 \cdot 32 \cdot 4096 \cdot 8000 \cdot 2 \approx 4.2\) gigabytes, for one conversation. How to live with that is a large part of week 34.</p>
+    # the output, and the longer cache
+    return z, (k, v)</code></pre>
+  <p>Two details cause most bugs:</p>
+  <ul class="points">
+    <li><strong>The position.</strong> The position of the new token is the number of tokens already stored. It is not 0.</li>
+    <li><strong>The mask.</strong> The causal mask is needed when the whole prompt goes in at once. A single new token needs none, because everything in the cache is its past.</li>
+  </ul>
+  <h3>The price is memory</h3>
+  <p>The cache holds two vectors for each token and each layer: a key and a value. Write \(d\) for the size of each vector.</p>
+  <p>Take a model with 32 layers and \(d = 4{,}096\), at 2 bytes for each number. A text of 8,000 tokens then needs</p>
+  <div class="math-block">\[ 2 \cdot 32 \cdot 4{,}096 \cdot 8{,}000 \cdot 2 \;\approx\; 4.2 \text{ gigabytes} \]</div>
+  <p>That is the price of one conversation. How to live with it is a large part of week 34.</p>
+  <p class="keep"><b>Keep this</b> The key-value cache stores the keys and values of the text so far. A causal mask guarantees that they cannot change. The output is the same, each new token costs one row of attention, and memory is the price.</p>
+  <div id="c5"></div>
 </section>
 
 <section id="confusions">
   <h2>Common confusions</h2>
   <ul>
     <li><strong>“Temperature 0 makes the answer correct.”</strong> It makes the answer the model’s favorite. If the favorite is wrong, you get the same wrong answer every time.</li>
-    <li><strong>“Top-p 0.9 keeps 90 percent of the words.”</strong> It keeps the most probable words whose probabilities add up to 0.9. That may be one word or a thousand.</li>
-    <li><strong>“Beam search is greedy decoding, only better, so use it everywhere.”</strong> It is better at finding probable text. For open-ended writing, probable text is not what you want.</li>
-    <li><strong>“A higher temperature makes the model more creative.”</strong> It makes unlikely tokens more likely, good and bad alike. The model knows nothing new.</li>
-    <li><strong>“The KV cache stores the model’s answers.”</strong> It stores keys and values, the intermediate vectors of attention, for the text processed so far. The next-token distribution is still computed each time.</li>
-    <li><strong>“The cache changes the output a little.”</strong> Up to rounding, it is identical. If your outputs differ, look for a wrong position or a wrong mask.</li>
+    <li><strong>“Top-p 0.9 keeps 90 percent of the words.”</strong> It keeps the most probable words whose probabilities add up to 0.9. That may be one word or a thousand. In the simulator, top-p 0.8 kept three words of eight at temperature 1, and five at temperature 2.</li>
+    <li><strong>“Beam search is greedy decoding, only better, so use it everywhere.”</strong> It is better at finding probable text. From “old” it found “old garden .”, with probability 0.333. For open-ended writing, probable text is not what you want.</li>
+    <li><strong>“A higher temperature makes the model more creative.”</strong> It makes unlikely tokens more likely, good and bad alike. At temperature 2 the word “of” rose from 0.002 to 0.017. The model knows nothing new.</li>
+    <li><strong>“The KV cache stores the model’s answers.”</strong> It stores the keys and values of the text so far, the intermediate vectors of attention. The distribution of the next token is still computed each time.</li>
+    <li><strong>“The cache changes the output a little.”</strong> Up to rounding, the output is identical. If yours differs, look for a wrong position or a wrong mask.</li>
   </ul>
 </section>
 
@@ -166,24 +337,41 @@
   <div class="lenses">
     <div class="callout research">
       <span class="callout-title">Research lens</span>
-      <p>That the most probable text is poor text is a fact about models trained to predict, and it raises good questions. Should the training objective change, or the decoding? When you compare two models, fix the decoding settings first and report them, because a change of temperature can produce a larger difference than the change you are studying. Drawing many samples per question, and measuring how often they agree, is itself a research tool that returns in week 44.</p>
+      <p>The most probable text is poor text. That is a fact about models trained to predict, and it raises good questions. Should the training objective change, or the decoding?</p>
+      <p>When you compare two models, fix the decoding settings first and report them. A change of temperature can produce a larger difference than the change you are studying.</p>
+      <p>Drawing many samples for one question, and measuring how often they agree, is itself a research tool. It returns in week 44.</p>
     </div>
     <div class="callout industry">
       <span class="callout-title">Industry lens</span>
-      <p>Decoding settings are the cheapest thing to tune in a product: no training, no new prompt. Record them with every logged response, or you will not be able to reproduce a complaint. Expect small differences between runs even at temperature 0, since parallel hardware does not always add numbers in the same order. And remember that every open conversation occupies cache memory, which often limits how many users one machine can serve.</p>
+      <p>Decoding settings are the cheapest thing to tune in a product: no training, no new prompt. Record them with every logged response. Without them you cannot reproduce a complaint.</p>
+      <p>Expect small differences between runs even at temperature 0. Parallel hardware does not always add numbers in the same order.</p>
+      <p>Every open conversation occupies cache memory. That often limits how many users one machine can serve.</p>
     </div>
   </div>
 </section>
 
 <section id="recap" class="recap">
-  <h2>Recap</h2>
+  <h2>Recap: the page to keep</h2>
+  <p>Every method of the week, with its use:</p>
+  <table>
+    <thead><tr><th>Method</th><th>What it does, and when to use it</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Greedy</strong></td><td>Takes the largest probability.<br>Use it for short answers with one solution.</td></tr>
+      <tr><td><strong>Beam search</strong></td><td>Keeps the \(B\) most probable drafts.<br>Use it for translation, speech to text.</td></tr>
+      <tr><td><strong>Temperature</strong></td><td>Divides every logit by \(T\). Removes nothing.<br>Use it to set how varied the text is.</td></tr>
+      <tr><td><strong>Top-k</strong></td><td>Keeps the \(k\) most probable tokens.<br>Use it to cut the tail at a fixed place.</td></tr>
+      <tr><td><strong>Top-p</strong></td><td>Keeps tokens until their total reaches \(p\).<br>Use it to cut the tail where the model is sure or unsure.</td></tr>
+      <tr><td><strong>Penalties</strong></td><td>Lower the logits of tokens already written.<br>Use small values against repeats, and none for code.</td></tr>
+      <tr><td><strong>KV cache</strong></td><td>Stores old keys and values.<br>Use it in every generation loop. The price is memory.</td></tr>
+    </tbody>
+  </table>
   <ul>
-    <li>A model returns a distribution; decoding turns it into text, and can be changed without training.</li>
+    <li>A model returns a distribution. Decoding turns it into text, and can be changed without training.</li>
     <li>Greedy decoding is deterministic and tends to loop in long, open-ended text.</li>
-    <li>Beam search keeps the \(B\) best drafts, which suits tasks with one right answer and makes stories bland.</li>
-    <li>Temperature reshapes the whole distribution; top-k keeps a fixed number of tokens, and top-p keeps as many as it takes to reach a total of \(p\).</li>
-    <li>Penalties discourage repeats, bluntly; an end token and a length limit stop the loop.</li>
-    <li>The KV cache reuses keys and values that a causal mask guarantees cannot change: same output, one row of attention per token, more memory.</li>
+    <li>Beam search keeps the \(B\) best drafts. That suits tasks with one right answer and makes stories bland.</li>
+    <li>Temperature reshapes the whole distribution. Top-k keeps a fixed number of tokens. Top-p keeps as many as it takes to reach a total of \(p\).</li>
+    <li>Penalties discourage repeats, bluntly. An end token and a length limit stop the loop.</li>
+    <li>The KV cache reuses keys and values that a causal mask guarantees cannot change. The output is the same, each token costs one row of attention, and the price is memory.</li>
   </ul>
 </section>
 
@@ -198,11 +386,46 @@
 <script src="../assets/js/curriculum.js"></script>
 <script src="../assets/js/viz.js"></script>
 <script src="../assets/js/site.js"></script>
+<script src="../assets/js/recaps.js"></script>
+<script src="../assets/js/recaps/w05.js"></script>
+<script src="../assets/js/recaps/w12.js"></script>
+<script src="../assets/js/recaps/w13.js"></script>
+<script src="../assets/js/recaps/w17.js"></script>
+<script src="../assets/js/recaps/w18.js"></script>
+<script src="../assets/js/recaps/w21.js"></script>
 <script>
 (function () {
   'use strict';
   var C = VZ.colors;
-  /* the bigram model used by the beam figure and the strategies figure: the same 20 sentences as in the lesson notebook */
+
+  /* ---- The colour key of this lesson (weeks 17 to 21, with one line added) ----
+     a logit, and a score of attention: violet.  a probability, a candidate that is kept: green.
+     the token just written, and its query: blue.  a stored key: teal.  a stored value: green.
+     a mistake, and text that runs in a circle: rose.  a candidate that was removed: dim ink. */
+  var LOG = C.violet, PRB = C.green, NOW = C.blue, KEY = C.teal, VAL = C.green, BAD = C.rose;
+
+  /* numbers with a real minus sign */
+  function nd(v, d) { var t = VZ.fmt(Math.abs(v), d); return (v < 0 && +t !== 0 ? '−' : '') + t; }
+  function n1(v) { return nd(v, 1); } function n2(v) { return nd(v, 2); } function n3(v) { return nd(v, 3); }
+  function eB(t) { return '<em class="m-b">' + t + '</em>'; } function eO(t) { return '<em class="m-o">' + t + '</em>'; }
+  function eX(t) { return '<em class="m-x">' + t + '</em>'; } function eT(t) { return '<em class="m-t">' + t + '</em>'; }
+  function eE(t) { return '<em class="m-e">' + t + '</em>'; }
+  function group(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  /* A line of arithmetic made of coloured pieces: [[text, colour, weight], ...]. It breaks before a piece
+     that does not fit. Returns the y of its last line. */
+  function flow(ctx, parts, x, y, maxW, size, alpha) {
+    var cx = x, cy = y, sz = size || 12.5, lh = Math.round(sz * 1.5);
+    parts.forEach(function (p) {
+      if (p[0] === '' || p[0] == null) return;
+      var str = p[0], o = { size: sz, mono: true, color: p[1] || C.ink, weight: p[2] || 500, alpha: alpha }, w = VZ.measure(ctx, str, o);
+      if (cx > x + 1 && cx + w > x + maxW) { cx = x; cy += lh; str = str.replace(/^\s+/, ''); w = VZ.measure(ctx, str, o); }
+      VZ.text(ctx, str, cx, cy, o); cx += w;
+    });
+    return cy;
+  }
+
+  /* the bigram model used by the greedy, beam and strategies boards: the same 20 sentences as in the lesson notebook */
   var CORPUS = ('the cat sat on the mat . the cat saw the dog . the dog ran to the door . the dog sat by the fire . a bird sat on the roof . the bird saw a cat . the cat ran to the garden . a dog slept by the door . ' +
     'the old dog slept on the mat . the old cat slept by the fire . a small bird sang in the garden . the small cat saw a small bird . we saw the dog in the garden . we sat by the fire . the rain fell on the roof . ' +
     'the rain fell on the garden . a cat slept in the garden . the dog saw the rain . we ran to the old garden . the bird sang by the door .').split(' ');
@@ -211,9 +434,89 @@
     var cnt = {}; for (var i = 0; i + 1 < CORPUS.length; i++) { var a = CORPUS[i], m = cnt[a] || (cnt[a] = {}); m[CORPUS[i + 1]] = (m[CORPUS[i + 1]] || 0) + 1; }
     Object.keys(cnt).forEach(function (a) { var ks = Object.keys(cnt[a]).sort(), t = VZ.sum(ks.map(function (k) { return cnt[a][k]; })); NEXT[a] = ks.map(function (k) { return { w: k, p: cnt[a][k] / t }; }); });
   })();
-  function group(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  /* the eight candidates after "the cat sat on the", with made-up logits */
+  var W = ['mat', 'floor', 'sofa', 'roof', 'table', 'moon', 'idea', 'of'], Z = [3.0, 2.4, 2.2, 1.5, 1.2, 0.2, -1.0, -2.5], P1 = VZ.softmax(Z);
+  function largest(d) { return d.reduce(function (a, b) { return b.p > a.p + 1e-12 ? b : a; }); }   /* of a tie, the first in the alphabet */
 
-  /* ---------------------------------------------------------------- figure 1: beam search */
+  /* ================================================================ 1. greedy decoding */
+  (function () {
+    var N = 18;
+    function chain(prompt) { var w = [prompt]; for (var i = 0; i < N; i++) w.push(largest(NEXT[w[w.length - 1]]).w); return w; }
+    var CH = {}; ['we', 'the', 'a', 'old'].forEach(function (p) { CH[p] = chain(p); });
+    function entry(w) { for (var i = 0; i < w.length; i++) if (w.indexOf(w[i], i + 1) > 0) return i; return w.length; }   /* the first word that comes back */
+    function round(w) { var i = entry(w); return w.indexOf(w[i], i + 1) - i; }                                              /* words in one round of the circle */
+    var AT = [0.2, 2, 3.5, 4.6, 5.5, 6.3], SP = [1, 0.9, 0.7, 0.6, 0.5, 0.5];
+    /* which choice is on the board: d = its number, r = seconds since it began, f = its speed */
+    function choice(st, t) {
+      var k = st.step, i;
+      if (k === 1) return { d: 0, r: t, f: 1 };
+      if (k === 2) { for (i = 5; i > 0 && t < AT[i]; i--) {} return { d: 1 + i, r: t - AT[i], f: SP[i] }; }
+      if (k === 3) return { d: 7, r: st.pick == null ? -1 : t, f: 1 };
+      if (k === 4) { i = Math.min(N - 9, Math.floor(t / 0.42)); return { d: 8 + i, r: t - i * 0.42, f: 0.28 }; }
+      return { d: N - 1, r: 99, f: 1 };
+    }
+    var S0 = { prompt: 'we', ans: 0 };
+    VZ.stage('#v-greedy', {
+      title: 'Always the largest', height: 304, state: { prompt: 'we', ans: 0 },
+      controls: [
+        { type: 'steps', steps: [
+          { set: S0, dur: 4.4, say: 'After “the cat sat on the” the model gives every candidate a ' + eB('logit') + ': 3.0 for “mat”, 2.4 for “floor”, 2.2 for “sofa”. Softmax makes ' + eO('probabilities') + ': ' + P1.slice(0, 3).map(n2).join(', ') + ' and so on. <b>Greedy decoding takes “mat”.</b>' },
+          { set: S0, dur: 1.8, say: 'Now a model small enough to read: the table of word pairs. The prompt is “we”. After “we” it gives “ran”, “sat” and “saw” ' + eO(n2(NEXT.we[0].p)) + ' each. They are level, so the first in the alphabet is taken: ' + eX('ran') + '.' },
+          { set: S0, dur: 7.4, say: '<b>One word at a time.</b> After “ran” comes “to”, then “the”. After “the”, the words “dog” and “garden” are level at ' + eO(n2(largest(NEXT.the).p)) + ', and “dog” is taken. Then come “slept”, “by” and “the”.' },
+          { set: S0, say: 'Greedy decoding has written “we ran to the dog slept by the”. The last word is “the”, for the second time. <b>Which word comes next?</b>',
+            ask: { options: ['garden', 'dog', 'the full stop'], answer: 1, dur: 1.8,
+              why: '<b>dog.</b> The table has not changed, and it looks only at the last word. After “the” the largest is “dog” again, with ' + eO(n2(largest(NEXT.the).p)) + '. “garden” is level, but “dog” is first in the alphabet. The circle is closed.' } },
+          { set: S0, dur: 4.9, say: '<b>The circle runs.</b> The ' + eE('rose words') + ' come back again and again. Each choice is the same as one round earlier. Nothing in the rule can break the circle.' },
+          { say: function (st) {
+            var n = round(CH[st.prompt]);
+            if (st.ans === n) return '<b>Found it: ' + n + ' words.</b> They are “the”, “dog”, “slept” and “by”. Now try the other prompts. Every one of the four ends in this same circle.';
+            if (st.ans) return '<b>Not ' + st.ans + '.</b> Start at one “dog” and count until the word before the next “dog”. <b>How many words has one round of the circle?</b>';
+            return '<b>Your turn.</b> The prompt is “' + st.prompt + '”. Look at the ' + eE('rose words') + '. <b>How many words has one round of the circle?</b> Choose the number.';
+          } }
+        ] },
+        { type: 'seg', key: 'ans', label: 'In one round', options: [2, 3, 4, 5].map(function (i) { return [i, String(i)]; }), from: 5 },
+        { type: 'seg', key: 'prompt', label: 'Prompt', options: ['we', 'the', 'a', 'old'], from: 5 }
+      ],
+      reset: function (st) { st.ans = 0; },
+      watch: function (st, s) {
+        if (st.step === 0) return [['candidates', '8'], ['largest', 'mat, ' + n2(P1[0]), 'o']];
+        var c = choice(st, s.stepT), w = CH[st.prompt], done = c.r > 1.1 * c.f, b = largest(NEXT[w[c.d]]);
+        return [['last word', w[c.d + (done ? 1 : 0)], 'x'], ['largest after “' + w[c.d] + '”', c.r < 0 ? '?' : b.w + ', ' + n2(b.p), 'o']];
+      },
+      draw: function (ctx, s, st) {
+        var k = st.step, t = s.stepT, nw = s.w < 620, c = k ? choice(st, t) : null, w = k ? CH[st.prompt] : 'the cat sat on the mat'.split(' ');
+        var n = k ? c.d + 1 + (c.r > 1.1 * c.f ? 1 : 0) : 5 + (t > 3.7 ? 1 : 0), end = k === 0 ? 6 : [0, 2, 8, 9, N + 1, N + 1][k], from = k >= 4 ? entry(w) : 99;
+        var opt = { size: 13, h: 26, padX: 8, gap: 5, maxW: s.w - 28 };
+        VZ.text(ctx, 'the text so far', 14, 13, { size: 11.5, color: C.dim });
+        var room = VZ.chips(ctx, w.slice(0, end), 14, 24, Object.assign({ dry: true }, opt)).height;   /* the room the text needs at the end of the step */
+        VZ.chips(ctx, w.slice(0, n), 14, 24, Object.assign({ fill: function (i) { return i === n - 1 ? NOW : i >= from ? VZ.mix(C.panel, BAD, 0.45) : C.panel; } }, opt));
+        var y0 = 24 + room + 36, lx = 66, rh = k ? 26 : (nw ? 23 : 24);
+        function row(i, word, p, grow, win, x0) {
+          var y = y0 + i * rh, bw = s.w - x0 - 66;
+          VZ.text(ctx, word, lx - 6, y + 10, { size: 13, mono: true, align: 'right', weight: win ? 700 : 500 });
+          VZ.rrect(ctx, x0, y, Math.max(2, bw * p * grow), 20, 4, { fill: PRB, alpha: win ? 1 : 0.55 });
+          if (grow > 0.6) VZ.text(ctx, n2(p), x0 + bw * p * grow + 8, y + 10, { size: 12, mono: true, color: win ? PRB : C.dim, weight: win ? 700 : 500 });
+          if (win) VZ.rrect(ctx, 6, y - 2, s.w - 12, 24, 6, { stroke: PRB, width: 1.75 });
+        }
+        if (!k) {
+          VZ.text(ctx, 'logit', lx + 20, y0 - 13, { size: 11.5, color: LOG, align: 'center', weight: 700 }); VZ.text(ctx, 'probability', lx + 52, y0 - 13, { size: 11.5, color: PRB, weight: 700 });
+          W.forEach(function (x, i) {
+            var a = VZ.prog(t, 0.3, 0.2 + i * 0.12), g = VZ.prog(t, 0.5, 1.6 + i * 0.15);
+            row(i, x, P1[i], g, i === 0 && t > 3.3, lx + 52);
+            VZ.text(ctx, n1(Z[i]), lx + 20, y0 + i * rh + 10, { size: 12.5, mono: true, align: 'center', color: LOG, weight: 700, alpha: a });
+          });
+          return;
+        }
+        VZ.text(ctx, 'the next word after “' + w[c.d] + '”: probability', 14, y0 - 14, { size: 11.5, color: C.dim });
+        if (c.r < 0) { VZ.text(ctx, '?', s.w / 2, y0 + 60, { size: 34, weight: 700, color: C.dim, align: 'center' }); return; }
+        var list = NEXT[w[c.d]].slice().sort(function (a, b) { return b.p - a.p; }), fit = Math.min(6, Math.floor((s.h - 18 - y0) / rh)), g = VZ.prog(c.r, 0.6 * c.f, 0.15 * c.f);
+        list.slice(0, fit).forEach(function (q, i) { row(i, q.w, q.p, g, i === 0 && c.r > 0.9 * c.f, lx); });
+        if (list.length > fit) VZ.text(ctx, 'and ' + (list.length - fit) + ' more words', lx, y0 + fit * rh + 6, { size: 11.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ================================================================ 2. beam search */
   (function () {
     var STEPS = 6, cache = {};
     function run(prompt, B) {
@@ -228,90 +531,285 @@
       }
       return (cache[key] = cols);
     }
+    function upto(st) { return [0, 1, 2, 4, st.pick == null ? 4 : 5, 6, 6, 6][st.step]; }
+    function finished(cols, u) { var out = []; for (var i = 0; i <= u; i++) cols[i].nodes.forEach(function (n, j) { if (n.kept && n.w === '.') out.push({ n: n, i: i, j: j }); }); return out.sort(function (a, b) { return b.n.p - a.n.p; }); }
+    var GOAL = 'we ran to the door .';
+    function finds(p, B, text) { return finished(run(p, B), STEPS).some(function (f) { return f.n.words.join(' ') === text; }); }
+    var BEST = [1, 2, 3, 4].filter(function (B) { return finds('we', B, GOAL); })[0], X2 = run('we', 2), O2 = finished(run('old', 2), 6)[0].n, O3 = finished(run('old', 3), 6)[0].n;
+    var WE = { prompt: 'we', B: 2 };
     VZ.stage('#v-beam', {
-      height: function (w) { return w < 620 ? 430 : 410; },
-      state: { step: 0, B: 2, prompt: 'we' },
+      title: 'Beam search on a tiny model', height: function (w) { return w < 620 ? 394 : 392; }, state: { B: 2, prompt: 'we' },
       controls: [
-        { type: 'steps', key: 'step', captions: ['Start with the prompt as the only draft.', 'Step 1: extend the draft by every possible next word, score, keep the best B.', 'Step 2: extend each kept draft again. The number under a word is the probability of its whole draft.', 'Step 3: a word with only one possible successor continues without any loss of probability.', 'Step 4: a word such as “the” has many successors, so the list of candidates is long and most are dropped.', 'Step 5: a draft that reaches the full stop is finished and leaves the search. The others go on.', 'Step 6: the search goes on until all beams are finished or a length limit is reached.'] },
-        { type: 'seg', key: 'B', label: 'Beam width', options: [[1, '1 (greedy)'], [2, '2'], [3, '3'], [4, '4']] },
-        { type: 'seg', key: 'prompt', label: 'Prompt', options: ['we', 'old'] }
+        { type: 'steps', steps: [
+          { set: WE, say: 'The prompt is “we”, and it is the only draft. Its probability is 1. The <b>beam width is 2</b>: after every step we keep the two most probable drafts.' },
+          { set: WE, dur: 1.8, say: '<b>Step 1: extend.</b> Three words can follow “we”, each with ' + eO(n3(X2[1].nodes[0].p)) + '. We keep two of them. The three are level, so we keep the first two: ' + eO('ran') + ' and ' + eO('sat') + '.' },
+          { set: WE, dur: 3.4, say: '<b>Step 2: extend each kept draft.</b> “we ran to” has 0.333 × 1.00 = ' + eO(n3(X2[2].nodes[0].p)) + '. “we sat by” has 0.333 × 0.50 = ' + eO(n3(X2[2].nodes[1].p)) + '. “we sat on” is level with it, but there is room for only two.' },
+          { set: WE, dur: 3.2, say: '<b>Steps 3 and 4.</b> “the” follows for certain. Then ' + X2[4].total + ' candidates compete. The best two are ' + eO('we ran to the dog') + ' and ' + eO('we ran to the garden') + ', with ' + eO(n3(X2[4].nodes[0].p)) + ' each.' },
+          { set: WE, say: 'With width 1, the search ran into the circle and never ended. Width 2 kept “garden” beside “dog” for one step. <b>Is that enough to finish a sentence?</b>',
+            ask: { options: ['No, “dog” wins again', 'Yes'], answer: 1, dur: 1.6,
+              why: '<b>Yes.</b> After “garden” the full stop follows for certain. So “we ran to the garden .” is finished, with probability ' + eO(n3(finished(X2, 5)[0].n.p)) + '. Greedy decoding dropped “garden” and never saw it.' } },
+          { set: { prompt: 'old', B: 2 }, dur: 5, say: '<b>Another prompt: “old”,</b> still with width 2. The search finishes “' + O2.words.join(' ') + '” with probability ' + eO(n3(O2.p)) + '. In step 1 the word “garden” was dropped: it was level with two others.' },
+          { set: { prompt: 'old', B: 3 }, dur: 5, say: '<b>Width 3</b> keeps “garden” and finds “' + O3.words.join(' ') + '” with ' + eO(n3(O3.p)) + '. That is about ' + Math.round(O3.p / O2.p) + ' times as probable. And it says nothing.' },
+          { set: WE, say: function (st) {
+            if (st.prompt !== 'we') return 'With “old” and width ' + st.B + ', the best finished draft is ' + (finished(run('old', st.B), 6).length ? '“' + finished(run('old', st.B), 6)[0].n.words.join(' ') + '”' : 'none at all') + '. The task is about “we”. <b>Choose the prompt “we” again.</b>';
+            if (st.B === BEST) return '<b>Found it: width ' + BEST + '.</b> In step 4 it keeps “door” as the fourth draft, and in step 5 “' + GOAL + '” is finished with ' + eO(n3(finished(run('we', st.B), 6)[1].n.p)) + '. A wider beam finds more, and costs more work.';
+            return '<b>Your turn.</b> Width ' + st.B + ' finishes ' + (finished(run('we', st.B), 6).length ? 'one sentence' : 'no sentence') + '. <b>What is the smallest width that also finishes “' + GOAL + '”?</b> Look for “door” in step 4.';
+          } }
+        ] },
+        { type: 'seg', key: 'B', label: 'Beam width', options: [[1, '1'], [2, '2'], [3, '3'], [4, '4']], from: 7 },
+        { type: 'seg', key: 'prompt', label: 'Prompt', options: ['we', 'old'], from: 7 }
       ],
+      watch: function (st) {
+        var f = finished(run(st.prompt, st.B), upto(st)), ask = st.step === 4 && st.pick == null;
+        return [['beam width', String(st.B)], ['finished drafts', ask ? '?' : String(f.length)], ['best finished', ask ? '?' : f.length ? n3(f[0].n.p) : 'none', f.length && !ask ? 'o' : null]];
+      },
       draw: function (ctx, s, st) {
-        var cols = run(st.prompt, st.B), nar = s.w < 620, cw = (s.w - 12) / (STEPS + 1), bw = Math.min(88, cw - (nar ? 3 : 26)), bh = nar ? 38 : 40, top = 56, gap = nar ? 52 : 54, k = VZ.prog(s.stepT, 0.5, 0.05), pos = [];
-        cols.forEach(function (c, i) { pos.push(c.nodes.map(function (_, j) { return { x: 6 + i * cw + (cw - bw) / 2, y: top + j * gap }; })); });
-        /* which nodes lie on the best path so far */
-        var last = cols[st.step], fin = null, live = null;
-        for (var i = 0; i <= st.step; i++) cols[i].nodes.forEach(function (n) { if (n.kept && n.w === '.' && (!fin || n.p > fin.p + 1e-12)) fin = n; });
-        last.nodes.forEach(function (n) { if (n.kept && n.w !== '.' && !live) live = n; });
-        for (i = 1; i <= st.step; i++) cols[i].nodes.forEach(function (n, j) { var a = pos[i - 1][n.parent], b = pos[i][j]; VZ.line(ctx, a.x + bw, a.y + bh / 2, b.x, b.y + bh / 2, { color: n.kept ? (n.w === '.' ? C.green : C.amber) : C.axis, width: n.kept ? 2.5 : 1, alpha: (i === st.step ? k : 1) * (n.kept ? 1 : 0.6) }); });
-        for (i = 0; i <= st.step; i++) {
-          var al = i === st.step ? k : 1;
-          VZ.text(ctx, i ? (nar ? String(i) : 'step ' + i) : (nar ? '0' : 'prompt'), pos[i][0] ? pos[i][0].x + bw / 2 : 6 + (i + 0.5) * cw, 14, { size: 12, color: C.dim, align: 'center' });
-          if (i) VZ.text(ctx, cols[i].total ? (nar ? String(cols[i].total) : cols[i].total + (cols[i].total === 1 ? ' option' : ' options')) : 'done', 6 + (i + 0.5) * cw, 32, { size: 11.5, color: C.faint, align: 'center' });
-          cols[i].nodes.forEach(function (n, j) {
-            var q = pos[i][j], col = n.kept ? (n.w === '.' ? C.green : C.amber) : C.axis;
-            VZ.rrect(ctx, q.x, q.y, bw, bh, 6, { fill: n.kept ? VZ.mix(C.panel, col, 0.25) : C.panel, stroke: col, width: n.kept ? 2 : 1, alpha: al * (n.kept ? 1 : 0.65) });
-            VZ.text(ctx, n.w, q.x + bw / 2, q.y + 13, { size: nar ? 11 : 13, mono: true, weight: 600, align: 'center', color: n.kept ? C.ink : C.dim, alpha: al });
-            VZ.text(ctx, i ? VZ.fmt(n.p, nar ? 3 : 4) : '1', q.x + bw / 2, q.y + 28, { size: 11, mono: true, align: 'center', color: C.dim, alpha: al });
-          });
-          if (cols[i].total > 5) VZ.text(ctx, '+' + (cols[i].total - 5), pos[i][0].x + bw / 2, top + 5 * gap - 2, { size: 11, color: C.faint, align: 'center' });
+        var cols = run(st.prompt, st.B), nar = s.w < 620, k = st.step, t = s.stepT, u = upto(st), cw = (s.w - 12) / (STEPS + 1), bw = Math.min(92, cw - (nar ? 3 : 26)), bh = 38, top = 48, gap = nar ? 50 : 51, i;
+        function when(i, j) {   /* how far a candidate is drawn: 0..1 */
+          if (k === 1 && i === 1) return VZ.prog(t, 0.4, 0.2 + j * 0.3);
+          if (k === 2 && i === 2) return VZ.prog(t, 0.5, 0.3 + j * 0.9);
+          if (k === 3 && i >= 3) return VZ.prog(t, 0.4, i === 3 ? 0.2 + j * 0.3 : 1.4 + j * 0.2);
+          if (k === 4 && i === 5) return VZ.prog(t, 0.5, 0.2 + j * 0.15);
+          if ((k === 5 || k === 6) && i) return VZ.prog(t, 0.4, i * 0.7 - 0.4);
+          return 1;
         }
-        var y = s.h - (nar ? 74 : 56), f = function (n) { return '“' + n.words.join(' ') + '”, probability ' + VZ.fmt(n.p, 4); };
-        if (st.step === 0) VZ.wrap(ctx, 'Press Next to extend the prompt “' + st.prompt + '”.', 14, y, s.w - 28, { size: 13, color: C.dim });
-        else { y += VZ.wrap(ctx, fin ? 'Best finished: ' + f(fin) : 'Nothing finished yet.', 14, y, s.w - 28, { size: 12.5, color: fin ? C.green : C.dim, weight: 600 }); if (live) VZ.wrap(ctx, 'Best draft: ' + f(live), 14, y + 2, s.w - 28, { size: 12.5, color: C.amber }); else VZ.text(ctx, 'All beams are finished.', 14, y + 10, { size: 12.5, color: C.dim }); }
-      }
-    });
-  })();
-
-  /* ---------------------------------------------------------------- figure 2: sampling sandbox */
-  (function () {
-    var W = ['mat', 'floor', 'sofa', 'roof', 'table', 'moon', 'idea', 'of'], Z = [3.0, 2.4, 2.2, 1.5, 1.2, 0.2, -1.0, -2.5], rnd = VZ.rng(12), shown = null;
-    function calc(st) {
-      var p = VZ.softmax(Z, st.T), kept = p.map(function (_, i) { return i < st.k; }), q = p.map(function (v, i) { return kept[i] ? v : 0; }), t = VZ.sum(q), cum = 0, why = p.map(function (_, i) { return kept[i] ? '' : 'top-k'; });
-      q = q.map(function (v) { return v / t; });
-      q.forEach(function (v, i) { if (!kept[i]) return; if (cum >= st.p - 1e-9) { kept[i] = false; why[i] = 'top-p'; } cum += v; });
-      var u = VZ.sum(q.filter(function (_, i) { return kept[i]; }));
-      return { p: p, q: q.map(function (v, i) { return kept[i] ? v / u : 0; }), why: why, n: kept.filter(Boolean).length };
-    }
-    function clear(st) { st.tally = W.map(function () { return 0; }); st.last = -1; }
-    function drawN(st, n) { var r = calc(st); for (var i = 0; i < n; i++) { st.last = VZ.sample(r.q, rnd()); while (r.q[st.last] === 0) st.last--; st.tally[st.last] += 1; } }
-    VZ.stage('#v-sample', {
-      height: function (w) { return w < 620 ? 420 : 390; },
-      state: { T: 1, k: 8, p: 1, tally: W.map(function () { return 0; }), last: -1 },
-      controls: [
-        { type: 'slider', key: 'T', label: 'Temperature', min: 0.1, max: 3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); } },
-        { type: 'slider', key: 'k', label: 'Top-k', min: 1, max: 8, step: 1, value: 8, fmt: function (v) { return v === 8 ? 'all' : String(v); } },
-        { type: 'slider', key: 'p', label: 'Top-p', min: 0.05, max: 1, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); } },
-        { type: 'button', label: 'Draw one', primary: true, onClick: function (st) { drawN(st, 1); } },
-        { type: 'button', label: 'Draw 100', onClick: function (st) { drawN(st, 100); } },
-        { type: 'button', label: 'Clear', onClick: function (st) { clear(st); } }
-      ],
-      onChange: function (key, v, st) { clear(st); },
-      draw: function (ctx, s, st) {
-        var r = calc(st), nar = s.w < 620, lx = nar ? 58 : 76, tw = nar ? 46 : 160, vw = 52, bw = s.w - lx - tw - vw - 22, y0 = 66, rh = 36, tot = VZ.sum(st.tally), mxT = Math.max(1, VZ.max(st.tally));
-        if (!shown) shown = r.q.slice(); shown = shown.map(function (v, i) { return VZ.follow(v, r.q[i], s, 12); });
-        VZ.text(ctx, 'the cat sat on the …', 14, 20, { size: nar ? 14 : 15, mono: true, weight: 600 });
-        VZ.text(ctx, r.n + (nar ? ' of 8 words left' : ' of 8 words can be drawn'), s.w - 14, 20, { size: nar ? 11.5 : 13, align: 'right', color: C.amber, weight: 600 });
-        VZ.text(ctx, 'final probability', lx, 48, { size: 11.5, color: C.dim }); VZ.text(ctx, nar ? 'drawn' : 'drawn (' + tot + ' in total)', s.w - tw - 6, 48, { size: 11.5, color: C.dim });
-        W.forEach(function (w, i) {
-          var y = y0 + i * rh, on = r.q[i] > 0, cy = y + 13;
-          if (i === st.last) VZ.rrect(ctx, 6, y - 3, s.w - 12, 32, 6, { fill: VZ.mix(C.bg, C.green, 0.16) });
-          VZ.text(ctx, w, lx - 8, cy, { size: 13, mono: true, align: 'right', weight: 600, color: on ? C.ink : C.faint });
-          VZ.rrect(ctx, lx, y, Math.max(2, bw * shown[i]), 26, 4, { fill: on ? C.amber : C.panel });
-          VZ.rrect(ctx, lx, y, Math.max(2, bw * r.p[i]), 26, 4, { stroke: on ? C.ink : C.axis, width: 1.2, dash: [3, 3] });
-          var ex = lx + bw * Math.max(shown[i], r.p[i]) + 8;
-          VZ.text(ctx, on ? VZ.fmt(r.q[i], 3) : (nar ? r.why[i] : 'cut by ' + r.why[i]), ex, cy, { size: 11.5, mono: on, color: on ? C.dim : C.rose });
-          if (!nar) VZ.rrect(ctx, s.w - tw - 6, y + 4, Math.max(st.tally[i] ? 2 : 0, (tw - 52) * st.tally[i] / mxT), 18, 3, { fill: C.green });
-          VZ.text(ctx, String(st.tally[i]), s.w - 14, cy, { size: 12.5, mono: true, align: 'right', color: st.tally[i] ? C.green : C.faint });
+        function at(i, j) { return { x: 6 + i * cw + (cw - bw) / 2, y: top + j * gap }; }
+        var fin = finished(cols, u), onBest = {};
+        if (fin.length) { var ci = fin[0].i, cj = fin[0].j; while (ci >= 0 && cj >= 0) { onBest[ci + '_' + cj] = 1; cj = cols[ci].nodes[cj].parent; ci--; } }
+        for (i = 1; i <= u; i++) cols[i].nodes.forEach(function (n, j) {
+          var a = at(i - 1, n.parent), b = at(i, j), p = when(i, j); if (p <= 0) return;
+          var x1 = a.x + bw, y1 = a.y + bh / 2, y2 = b.y + bh / 2;
+          VZ.line(ctx, x1, y1, VZ.lerp(x1, b.x, p), VZ.lerp(y1, y2, p), { color: n.kept ? PRB : C.axis, width: onBest[i + '_' + j] ? 4 : n.kept ? 2 : 1, alpha: n.kept ? 1 : 0.7 });
         });
-        VZ.wrap(ctx, st.last >= 0 ? 'Last draw: “' + W[st.last] + '”.' + (tot >= 100 ? ' Compare the tally with the bars: they agree better the more you draw.' : '') : 'Dashed outline: after temperature. Filled bar: after the cuts.', 14, y0 + 8 * rh + 6, s.w - 28, { size: 12.5, color: st.last >= 0 ? C.green : C.dim });
+        for (i = 0; i <= STEPS; i++) {
+          var seen = i <= u, x = 6 + (i + 0.5) * cw;
+          VZ.text(ctx, i ? (nar ? String(i) : 'step ' + i) : (nar ? 'start' : 'prompt'), x, 13, { size: 12, color: seen ? C.ink : C.faint, align: 'center', weight: seen ? 700 : 500 });
+          if (!seen) continue;
+          if (i && when(i, 0) > 0) VZ.text(ctx, nar ? String(cols[i].total) : cols[i].total + (cols[i].total === 1 ? ' option' : ' options'), x, 31, { size: 11.5, color: C.dim, align: 'center' });
+          cols[i].nodes.forEach(function (n, j) {
+            var q = at(i, j), p = when(i, j), full = n.kept && n.w === '.', fill = full ? PRB : n.kept ? VZ.mix(C.panel, PRB, 0.22) : C.panel, ink = full ? VZ.on(PRB) : n.kept ? C.ink : C.dim;
+            VZ.rrect(ctx, q.x, q.y, bw, bh, 6, { fill: fill, stroke: fin.length && onBest[i + '_' + j] ? C.ink : n.kept ? PRB : C.axis, width: n.kept ? 2 : 1, alpha: p });
+            VZ.text(ctx, n.w, q.x + bw / 2, q.y + 12, { size: nar ? 11 : 13, mono: true, weight: 700, align: 'center', color: ink, alpha: p });
+            VZ.text(ctx, i ? n3(n.p) : '1', q.x + bw / 2, q.y + 27, { size: 11, mono: true, align: 'center', color: full ? ink : n.kept ? PRB : C.dim, alpha: p });
+          });
+          if (cols[i].total > 5) VZ.text(ctx, '+' + (cols[i].total - 5) + (nar ? '' : ' more'), x, top + 5 * gap + 1, { size: 11, color: C.dim, align: 'center', alpha: when(i, 4) });
+        }
+        /* the arithmetic of the step, or the best drafts */
+        var y = top + 5 * gap + 28, mw = s.w - 28, sz = nar ? 12 : 13, nodes = cols[u].nodes;
+        function calc(text, parts, res, delay) { y = flow(ctx, [[text + ': ', C.dim]].concat(parts.map(function (p, i) { return [(i ? ' × ' : '') + p, C.ink]; })).concat([[' = ', C.dim], [res, PRB, 700]]), 14, y, mw, sz, VZ.prog(t, 0.4, delay)) + 21; }
+        if (k === 0) flow(ctx, [['one draft: ', C.dim], ['we', C.ink, 700]], 14, y, mw, sz);
+        else if (k === 1) calc('we ran', ['1', '0.333'], n3(nodes[0].p), 0.5);
+        else if (k === 2) { calc('we ran to', ['0.333', '1.00'], n3(nodes[0].p), 0.6); calc('we sat by', ['0.333', '0.50'], n3(nodes[1].p), 1.5); }
+        else if (k === 3 || (k === 4 && st.pick == null)) { calc('we ran to the dog', ['0.333', '1.00', '0.156'], n3(nodes[0].p), k === 3 ? 1.6 : -1); }
+        else {
+          var live = nodes.filter(function (n) { return n.kept && n.w !== '.'; })[0], dl = k === 4 ? 0.7 : k === 7 ? -1 : 4;
+          y = flow(ctx, fin.length ? [['finished: ', C.dim]].concat(fin[0].n.words.map(function (w, i) { return [(i ? ' ' : '') + w, PRB, 700]; })).concat([['  ' + n3(fin[0].n.p), PRB]]) : [['nothing is finished', C.dim]], 14, y, mw, sz, VZ.prog(t, 0.4, dl)) + 21;
+          if (k === 7 && fin[1]) flow(ctx, [['finished: ', C.dim]].concat(fin[1].n.words.map(function (w, i) { return [(i ? ' ' : '') + w, PRB, 700]; })).concat([['  ' + n3(fin[1].n.p), PRB]]), 14, y, mw, sz);
+          else if (live) flow(ctx, [['open: ', C.dim]].concat(live.words.map(function (w, i) { return [(i ? ' ' : '') + w, C.ink]; })).concat([['  ' + n3(live.p), C.dim]]), 14, y, mw, sz, VZ.prog(t, 0.4, dl + 0.3));
+        }
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 3: strategies side by side */
+  /* ================================================================ 3. temperature, top-k, top-p */
   (function () {
-    var N = 18, NAMES = ['Greedy', 'Beam search, width 4', 'Sampling, T = 1', 'Top-p 0.7'], COL = [C.blue, C.violet, C.amber, C.green];
+    var US = (function () { var r = VZ.rng(12), out = []; for (var i = 0; i < 4000; i++) out.push(r()); return out; })();   /* one fixed row of random numbers for all draws */
+    function calc(T, k, pp) {
+      var p = VZ.softmax(Z, T), kept = p.map(function (_, i) { return i < k; }), q = p.map(function (v, i) { return kept[i] ? v : 0; }), t = VZ.sum(q), cum = 0, why = p.map(function (_, i) { return kept[i] ? '' : 'top-k'; }), run = [];
+      q = q.map(function (v) { return v / t; });
+      q.forEach(function (v, i) { if (!kept[i]) return; if (cum >= pp - 1e-9) { kept[i] = false; why[i] = 'top-p'; } cum += v; run[i] = cum; });
+      var u = VZ.sum(q.filter(function (_, i) { return kept[i]; }));
+      return { p: p, q: q.map(function (v, i) { return kept[i] ? v / u : 0; }), why: why, kept: kept, run: run, n: kept.filter(Boolean).length };
+    }
+    function draws(st, n) {   /* the first n draws with the controls as they stand: { tally, last } */
+      var r = calc(st.T, st.k, st.p), tally = W.map(function () { return 0; }), last = -1;
+      for (var i = 0; i < n; i++) { last = VZ.sample(r.q, US[(st.off + i) % US.length]); while (r.q[last] === 0) last--; tally[last] += 1; }
+      return { tally: tally, last: last };
+    }
+    var S0 = { T: 1, k: 8, p: 1, off: 0, n: 0 };
+    function S(o) { return Object.assign({}, S0, o, { n: o.n || 0 }); }
+    /* when each part of a step happens, in seconds: heat = the temperature moves, walk = the running total,
+       cut = words are removed, scale = the rest is rescaled */
+    var PLAN = { 2: { heat: [0.3, 1.4] }, 3: { heat: [0.3, 1.4] }, 4: { cut: 0.5, scale: 1.5 }, 5: { walk: [0.4, 0.8], cut: 3, scale: 4 }, 6: { heat: [0.2, 1], walk: [1.5, 0.5], cut: 4.2, scale: 5 } };
+    var D1 = calc(1, 8, 1), DH = calc(0.5, 8, 1), D2 = calc(2, 8, 1), K3 = calc(1, 3, 1), N8 = calc(1, 8, 0.8), N82 = calc(2, 8, 0.8), H100 = draws(S0, 100);
+    function count(st, s) { return st.step === 1 ? Math.floor(100 * VZ.lin(s.stepT, 3, 0.4)) : st.n; }
+    VZ.stage('#v-sample', {
+      title: 'Temperature, top-k, top-p', height: function (w) { return w < 620 ? 338 : 352; }, state: S0,
+      controls: [
+        { type: 'steps', steps: [
+          { set: S({}), say: 'Eight candidates and their ' + eO('probabilities') + '. “mat” leads with ' + eO(n3(P1[0])) + '. The three least likely words, “moon”, “idea” and “of”, hold ' + eO(n3(P1[5] + P1[6] + P1[7])) + ' together. They are the tail of this small example.' },
+          { set: S({ n: 100 }), dur: 3.8, say: '<b>Draw 100 times.</b> The ' + eX('counts') + ' follow the bars: “mat” came ' + H100.tally[0] + ' times, “floor” ' + H100.tally[1] + ' times. And ' + VZ.sum(H100.tally.slice(5)) + ' draws landed in the tail, on “moon” or “idea”.' },
+          { set: S({ T: 0.5 }), dur: 2, say: '<b>Temperature 0.5.</b> Every logit is divided by 0.5, so the gaps double. The favorite gains: ' + DH.p.slice(0, 3).map(n3).join(', ') + '. “mat” was ' + n1(D1.p[0] / D1.p[3]) + ' times as likely as “roof”. Now it is ' + Math.round(DH.p[0] / DH.p[3]) + ' times.' },
+          { set: S({}), say: 'Back at temperature 1. Look at “of”, the least likely word, with ' + eO(n3(D1.p[7])) + '. Now the temperature goes up to 2. <b>What happens to “of”?</b>',
+            ask: { options: ['It is removed', 'Nothing', 'It becomes more likely'], answer: 2, dur: 2, set: { T: 2 },
+              why: '<b>It becomes more likely:</b> ' + eO(n3(D2.p[7])) + ', not ' + n3(D1.p[7]) + '. The gaps are halved, so the small ones gain and “mat” falls to ' + eO(n3(D2.p[0])) + '. Temperature removes no word and keeps the order.' } },
+          { set: S({ k: 3 }), dur: 2.6, say: '<b>Top-k with k = 3,</b> at temperature 1. The three most probable words stay, and five are removed. The rest is rescaled to sum to 1: ' + eO(K3.q.slice(0, 3).map(n3).join(', ')) + '. The tail is gone.' },
+          { set: S({ p: 0.8 }), dur: 5.2, say: '<b>Top-p with p = 0.8.</b> Walk down the list and add: ' + eO(N8.run.slice(0, 3).map(n3).join(', ')) + '. Two words are not enough. The third one passes 0.8, so ' + N8.n + ' words are needed. The others are removed.' },
+          { set: S({ p: 0.8 }), say: 'Top-p stays at 0.8, and ' + N8.n + ' words survive. Now the temperature goes up to 2. <b>How many words survive then?</b>',
+            ask: { options: ['More than three', 'Three, as before', 'Fewer than three'], answer: 0, dur: 6, set: { T: 2 },
+              why: '<b>More: ' + N82.n + ' words.</b> The distribution is flatter, so the running total grows slowly: ' + eO(N82.run.slice(0, N82.n).map(n3).join(', ')) + '. It takes ' + N82.n + ' words to reach 0.8. The number p had not moved.' } },
+          { set: S({}), say: function (st) {
+            var r = calc(st.T, st.k, st.p), d = draws(st, st.n), tail = st.n ? ' Last draw: ' + eX(W[d.last]) + '.' : '';
+            if (Math.abs(st.T - 1) > 1e-6 || st.k !== 8) return 'Temperature ' + n2(st.T) + ', top-k ' + (st.k === 8 ? 'all' : st.k) + ', top-p ' + n2(st.p) + ': <b>' + r.n + (r.n === 1 ? ' word survives' : ' words survive') + '.</b>' + tail + ' For the task, put the temperature back to 1 and top-k to “all”.';
+            if (Math.abs(st.p - 0.4) < 1e-6) return '<b>Found it: 0.40.</b> “mat” alone has ' + eO(n3(P1[0])) + ', and that already reaches 0.40. At 0.45 a second word is needed. Now every draw gives “mat”.' + tail;
+            return '<b>Your turn.</b> Leave the temperature at 1 and top-k at “all”. <b>What is the largest top-p that leaves exactly one word?</b> Now ' + (r.n === 1 ? 'one word survives, but a larger top-p can do it too.' : r.n + ' words survive.') + tail;
+          } }
+        ] },
+        { type: 'button', label: 'Draw one', primary: true, onClick: function (st) { st.n += 1; }, from: 7 },
+        { type: 'button', label: 'Draw 100', onClick: function (st) { st.n += 100; }, from: 7 },
+        { type: 'button', label: 'Clear', onClick: function (st) { st.off = (st.off + st.n) % US.length; st.n = 0; }, from: 7 },
+        { type: 'slider', key: 'T', label: 'Temperature', min: 0.1, max: 3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); }, from: 7 },
+        { type: 'slider', key: 'k', label: 'Top-k', min: 1, max: 8, step: 1, value: 8, fmt: function (v) { return v === 8 ? 'all' : String(v); }, from: 7 },
+        { type: 'slider', key: 'p', label: 'Top-p', min: 0.05, max: 1, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); }, from: 7 }
+      ],
+      onChange: function (key, v, st) { if (key === 'T' || key === 'k' || key === 'p') { st.off = 0; st.n = 0; } },
+      watch: function (st) {
+        var r = calc(st.T, st.k, st.p);
+        return [['temperature', n2(st.T)], ['top-k', st.k === 8 ? 'all' : String(st.k)], ['top-p', n2(st.p)], ['words left', r.n + ' of 8', 'o']];
+      },
+      draw: function (ctx, s, st) {
+        var k = st.step, t = s.stepT, nar = s.w < 620, r = calc(st.T, st.k, st.p), waits = (k === 3 || k === 6) && st.pick == null, pl = waits ? {} : (PLAN[k] || {});
+        var lx = nar ? 56 : 76, tw = nar ? 50 : 170, vw = nar ? 80 : 110, bw = (s.w - lx - tw - vw) / 0.64, y0 = 54, rh = nar ? 32 : 34;
+        var heat = pl.heat ? VZ.prog(t, pl.heat[1], pl.heat[0]) : 1, cut = pl.cut != null ? VZ.prog(t, 0.6, pl.cut) : 1, sc = pl.scale != null ? VZ.prog(t, 0.8, pl.scale) : 1, totals = k === 5 || k === 6;
+        var big = VZ.max(r.q) > 0.64 ? 0.64 / VZ.max(r.q) : 1; bw *= pl.heat || pl.cut != null ? Math.min(1, big) : big;   /* one word alone has probability 1: the scale makes room for it */
+        var d = draws(st, count(st, s)), mx = Math.max(1, VZ.max(d.tally));
+        VZ.text(ctx, 'the cat sat on the …', 14, 15, { size: nar ? 13 : 14, mono: true, weight: 700 });
+        VZ.text(ctx, 'probability', lx, 39, { size: 11.5, color: PRB, weight: 700 });
+        VZ.text(ctx, totals ? 'total' : 'drawn', s.w - 14, 39, { size: 11.5, color: totals ? C.dim : NOW, weight: 700, align: 'right' });
+        W.forEach(function (w, i) {
+          var y = y0 + i * rh, cy = y + 13, on = r.kept[i], p = VZ.lerp(D1.p[i], r.p[i], heat), v = on ? VZ.lerp(p, r.q[i], sc) : p * (1 - cut), gone = !on && cut >= 1;
+          if (d.last === i) VZ.rrect(ctx, 6, y - 3, s.w - 12, 32, 6, { fill: VZ.mix(C.bg, NOW, 0.22) });
+          VZ.text(ctx, w, lx - 8, cy, { size: 13, mono: true, align: 'right', weight: 600, color: gone ? C.dim : C.ink });
+          if (!gone) VZ.rrect(ctx, lx, y + 1, Math.max(2, bw * v), 24, 4, { fill: PRB, alpha: on ? 1 : 1 - 0.6 * cut });
+          VZ.rrect(ctx, lx, y + 1, Math.max(2, bw * p), 24, 4, { stroke: gone ? C.dim : C.ink, width: 1.2, dash: [3, 3] });
+          VZ.text(ctx, gone ? 'cut by ' + r.why[i] : n3(v), lx + bw * Math.max(v, p) + 8, cy, { size: 11.5, mono: !gone, color: gone ? C.dim : PRB, weight: gone ? 500 : 700 });
+          if (totals) {   /* the running total, written while we walk down the list; it stops at the word that reaches p */
+            var a = pl.walk ? VZ.prog(t, 0.3, pl.walk[0] + i * pl.walk[1]) : 1;
+            if (on && a > 0) VZ.text(ctx, n3(r.run[i]), s.w - 14, cy, { size: 12.5, mono: true, align: 'right', weight: 700, color: r.run[i] >= st.p ? PRB : C.ink, alpha: a });
+          } else {
+            if (!nar) VZ.rrect(ctx, s.w - tw - 6, y + 5, Math.max(d.tally[i] ? 2 : 0, (tw - 52) * d.tally[i] / mx), 16, 3, { fill: NOW });
+            VZ.text(ctx, String(d.tally[i]), s.w - 14, cy, { size: 12.5, mono: true, align: 'right', color: d.tally[i] ? NOW : C.dim, weight: 700 });
+          }
+        });
+        VZ.text(ctx, 'dashed outline: after temperature', 14, y0 + 8 * rh + 8, { size: 11.5, color: C.dim });
+      }
+    });
+  })();
+
+  /* ================================================================ 4. top-p, line by line */
+  (function () {
+    /* the candidates in the order of the vocabulary (here: the alphabet), as a model returns them */
+    var VOC = W.map(function (w, i) { return [w, Z[i]]; }).sort(function (a, b) { return a[0] < b[0] ? -1 : 1; }), LG = VOC.map(function (v) { return v[1]; });
+    /* one function for both runs: nosub leaves out "- probs" */
+    function topP(logits, p, nosub) {
+      var order = VZ.range(logits.length).sort(function (a, b) { return logits[b] - logits[a]; }), z = order.map(function (i) { return logits[i]; }), ex = z.map(Math.exp), tot = VZ.sum(ex), run = 0;
+      var probs = ex.map(function (v) { return v / tot; }), before = probs.map(function (v) { run += v; return nosub ? run : run - v; });
+      var cut = z.map(function (v, i) { return before[i] >= p ? -Infinity : v; }), out = []; order.forEach(function (o, i) { out[o] = cut[i]; });
+      var e2 = cut.map(Math.exp), t2 = VZ.sum(e2);   /* the next softmax: with every logit at minus infinity it divides 0 by 0 */
+      return { order: order, z: z, probs: probs, before: before, cut: cut, out: out, sum: t2, fin: e2.map(function (v) { return v / t2; }), n: cut.filter(function (v) { return v > -Infinity; }).length };
+    }
+    var GOOD = ['z, order = logits.sort(descending=True)', 'probs = softmax(z)', 'before = cumsum(probs) - probs', 'z = z.masked_fill(before >= p, -inf)', 'return empty_like(z).scatter(order, z)'];
+    var BADL = GOOD.slice(); BADL[2] = 'before = cumsum(probs)';
+    var G = topP(LG, 0.4), B = topP(LG, 0.4, true), B8 = topP(LG, 0.8, true), G8 = topP(LG, 0.8), FOUR = VZ.range(20).map(function (i) { return (i + 1) * 0.05; }).filter(function (p) { return topP(LG, +p.toFixed(2)).n === 4; });
+    var nan = B.fin.every(function (v) { return isNaN(v); }) ? 'nan' : n3(B.fin[0]);
+    function word(n) { return n + (n === 1 ? ' word' : ' words'); }
+    var P4 = { p: 0.4 };
+    VZ.stage('#v-topp', {
+      title: 'Top-p, line by line', height: function (w) { return w < 330 ? 432 : w < 620 ? 392 : w < 780 ? 400 : 278; }, state: P4,
+      runs: [['ok', 'The lines as written'], ['nosub', 'Without \'- probs\'', 'broken']],
+      controls: [
+        { type: 'steps', steps: {
+          ok: [
+            { set: P4, say: 'The function gets eight ' + eB('logits') + ', in the order of the vocabulary, and <b>top-p is 0.4</b>. It returns the same list, with the removed ones set to −∞. The amber line runs next.' },
+            { set: P4, dur: 1.8, say: '<b>Line 1 sorts</b> the logits, the largest first. It also returns “order”: the place where each one stood. The last line will need it.' },
+            { set: P4, dur: 2, say: '<b>Line 2</b> is softmax. The sorted list now has its ' + eO('probabilities') + ': ' + G.probs.slice(0, 3).map(n3).join(', ') + ' and so on.' },
+            { set: P4, dur: 5.4, say: '<b>Line 3</b> computes the total <b>ahead</b> of each token. “cumsum” is the running total with the token itself, so its own probability is taken away again. For “floor”: ' + n3(G.before[2]) + ' − ' + n3(G.probs[1]) + ' = ' + n3(G.before[1]) + '.' },
+            { set: P4, say: '“mat” has the probability ' + eO(n3(G.probs[0])) + ', and the total ahead of it is ' + n3(G.before[0]) + '. <b>Line 4</b> removes every token whose “before” is at least 0.4. <b>How many words stay?</b>',
+              ask: { options: ['1', '2', '0'], answer: 0, dur: 2,
+                why: '<b>One: “mat”.</b> Its “before” is ' + n3(G.before[0]) + ', which is under 0.4, so it stays. “floor” has ' + n3(G.before[1]) + ', and it goes. The first token always stays, because nothing stands ahead of it.' } },
+            { set: P4, dur: 1.8, say: '<b>Line 5</b> uses “order” to put every logit back in its old place. “mat” keeps its ' + eB('3.0') + '. The others are −∞, and softmax turns −∞ into 0. So only “mat” can be drawn.' },
+            { set: P4, say: function (st) {
+              var r = topP(LG, st.p);
+              return r.n === 4 ? '<b>Found it: ' + n2(st.p) + '.</b> “roof” has ' + n3(r.before[3]) + ' ahead of it, which is under ' + n2(st.p) + '. “table” has ' + n3(r.before[4]) + ', which is over it. So four words stay.'
+                : '<b>Your turn.</b> At top-p ' + n2(st.p) + ', ' + word(r.n) + (r.n === 1 ? ' stays' : ' stay') + '. Read the column “before”, then move the slider. <b>Which top-p keeps exactly four words?</b>';
+            } }
+          ],
+          nosub: [
+            { set: P4, say: '<b>This run has one mistake.</b> Line 3 has lost its ' + eE('- probs') + '. Top-p is 0.4 as before. Lines 1 and 2 have run and gave the same numbers. Line 3 runs next.' },
+            { set: P4, dur: 3.4, say: '<b>Line 3, with the mistake.</b> Now “before” is the running total <b>with</b> the token itself. The first number is ' + eE(n3(B.before[0])) + ', not ' + n3(G.before[0]) + '.' },
+            { set: P4, dur: 2, say: '<b>Line 4</b> removes every token with at least 0.4. The first one has ' + eE(n3(B.before[0])) + ', so “mat” goes too. <b>' + B.n + ' words are left.</b> At top-p 0.8 the mistake is easy to miss: ' + B8.n + ' words stay, not ' + G8.n + '.' },
+            { set: P4, dur: 2.2, say: '<b>The next softmax fails.</b> e to the power −∞ is 0, so all eight numbers are 0, and their sum is ' + B.sum + '. Then 0 ÷ 0 is ' + eE('not a number') + ' (nan). There is nothing to draw from. The run stops here.' },
+            { set: P4, dur: 2, say: '<b>What went wrong:</b> the token itself was counted as if it stood ahead of itself. <b>The fix is on the board.</b> With the subtraction, “mat” has ' + eO(n3(G.before[0])) + ' ahead of it. ' + eO(word(G.n)) + ' stays, not ' + eE('none') + '.' }
+          ]
+        } },
+        { type: 'slider', key: 'p', label: 'Top-p', min: 0.05, max: 1, step: 0.05, value: 0.4, fmt: function (v) { return v.toFixed(2); }, from: 6, when: function (st) { return st.run === 'ok'; } }
+      ],
+      watch: function (st) {
+        var bad = st.run === 'nosub', k = st.step, fix = bad && k === 4, r = topP(LG, +(+st.p).toFixed(2), bad && !fix), known = bad ? k >= 2 : k > 4 || (k === 4 && st.pick != null);
+        return [['top-p', n2(st.p)], ['words kept', known ? r.n + ' of 8' : '?', known ? (r.n ? 'o' : 'e') : null]].concat(bad && k >= 3 ? [['next softmax', fix ? 'works' : nan, fix ? 'o' : 'e']] : []);
+      },
+      draw: function (ctx, s, st) {
+        var nw = s.w < 780, bad = st.run === 'nosub', k = st.step, t = s.stepT, fix = bad && k === 4, r = topP(LG, +(+st.p).toFixed(2), bad && !fix), picked = st.pick != null;
+        var tiny = s.w < 330;   /* the narrowest phone */
+        var LB = { x: tiny ? 4 : 14, y: 12, w: tiny ? s.w - 8 : nw ? Math.min(s.w - 28, 380) : 340 }, lr = tiny ? 30 : 22, lh = 5 * lr + 14;
+        var pc = bad ? [2, 3, -1, -1, -1][k] : [0, 1, 2, 3, picked ? 4 : 3, -1, -1][k], last = bad ? [1, 2, 3, 3, -1][k] : [-1, 0, 1, 2, picked ? 3 : 2, 4, 4][k];
+        var code = bad && !fix ? BADL : GOOD, word3 = fix ? 'fixed' : 'mistake', draws = VZ.text;
+        if (tiny) {   /* narrowest board: no spaces around the outer "=" and after the last comma, and the mark stands under its code line */
+          code = code.map(function (c) { return c.replace('order = logits', 'order=logits').replace('(order, z)', '(order,z)'); });
+          VZ.text = function (c, str, x, y, o) { return draws(c, str, x, str === word3 ? y + 16 : y, o); };
+        }
+        VZ.listing(ctx, LB, code, { pc: pc, last: last, rowH: lr, size: tiny ? 11 : nw && s.w < 400 ? 11.4 : 12.5, marks: bad ? { 2: word3 } : null });
+        VZ.text = draws;
+        var X = nw ? 14 : 384, TW = s.w - X - 14, hy = nw ? lh + 26 : 16, y0 = hy + 14, rh = nw ? 22 : 25;
+        var cx = [0.155, 0.31, 0.5, 0.695, 0.895].map(function (f) { return X + f * TW; });
+        /* how much of each column is there: lines 1 to 5 fill them one after the other */
+        function col(line, i, slow) { var at = bad ? [9, 9, 1, 2, 9][line - 1] : line; if (bad && line < 3) return 1; if (!bad && line === 4 && k === 4) return picked ? VZ.prog(t, 0.3, 0.3 + i * 0.15) : 0; return k > at ? 1 : k < at ? 0 : VZ.prog(t, 0.35, 0.3 + i * slow); }
+        var sorted = bad || k > 1 ? 1 : k === 1 ? VZ.prog(t, 1.2, 0.3) : 0; if (!bad && k === 5) sorted = 1 - VZ.prog(t, 1.2, 0.3);
+        var heads = [['word', C.dim], ['logit', LOG], [bad && k === 3 ? 'softmax' : 'probs', PRB], ['before', C.ink], [fix ? 'fixed' : 'kept?', fix ? PRB : C.dim]];
+        heads.forEach(function (h, j) { VZ.text(ctx, h[0], cx[j], hy, { size: 11.5, weight: 700, color: h[1], align: j ? 'center' : 'right' }); });
+        r.order.forEach(function (o, i) {
+          var y = y0 + VZ.lerp(o, i, sorted) * rh + rh / 2, c4 = col(4, i, 0.12), out = !fix && r.cut[i] === -Infinity && c4 > 0.5, keep = !fix && !out && c4 > 0.5;
+          VZ.rrect(ctx, X, y - rh / 2 + 1, TW, rh - 2, 4, { fill: keep ? VZ.mix(C.panel, PRB, 0.25) : C.panel, alpha: out ? 0.45 : 0.9 });
+          VZ.text(ctx, VOC[o][0], cx[0], y, { size: 12.5, mono: true, align: 'right', weight: 600, color: out ? C.dim : C.ink });
+          VZ.text(ctx, out ? '−∞' : n1(r.z[i]), cx[1], y, { size: 12.5, mono: true, align: 'center', color: out ? C.dim : LOG, weight: 700 });
+          var a2 = col(2, i, 0.15), a3 = col(3, i, bad ? 0.3 : 0.55), base = { size: 12.5, mono: true, align: 'center' };
+          if (bad && k === 3) VZ.text(ctx, nan, cx[2], y, Object.assign({ color: BAD, weight: 700, alpha: VZ.prog(t, 0.3, 0.4 + i * 0.15) }, base));
+          else VZ.text(ctx, n3(r.probs[i]), cx[2], y, Object.assign({ color: out ? C.dim : PRB, alpha: a2 }, base));
+          var wrong = bad && !fix;
+          if (fix) {   /* both versions side by side */
+            VZ.text(ctx, n3(B.before[i]), cx[3], y, Object.assign({ color: BAD }, base));
+            VZ.text(ctx, n3(G.before[i]), cx[4], y, Object.assign({ color: G.before[i] < 0.4 ? PRB : C.dim, weight: G.before[i] < 0.4 ? 700 : 500, alpha: VZ.prog(t, 0.3, 0.3 + i * 0.15) }, base));
+            return;
+          }
+          VZ.text(ctx, n3(r.before[i]), cx[3], y, Object.assign({ color: wrong ? BAD : out ? C.dim : C.ink, alpha: a3 }, base));
+          if (c4 > 0) VZ.text(ctx, out ? 'removed' : 'stays', cx[4], y, { size: 11, align: 'center', color: out ? C.dim : PRB, weight: out ? 500 : 700, alpha: c4 });
+        });
+        /* the arithmetic of the line that ran */
+        var ax = 14, ay = nw ? y0 + 8 * rh + 18 : lh + 34, aw = nw ? s.w - 28 : 344, parts = null;
+        if (!bad) {
+          if (k === 0) parts = tiny ? [['8 logits, in the order', C.dim], [' of the vocabulary', C.dim]] : [['8 logits, in the order of the vocabulary', C.dim]];
+          if (k === 1) parts = [['order: the old place of each logit', C.dim]];
+          if (k === 2) parts = [['the eight probabilities sum to 1', C.dim]];
+          if (k === 3) { var j = Math.min(7, Math.max(0, Math.floor((t - 0.3) / 0.55))); if (t > 90) j = 1; parts = [[W[j] + ': ', C.dim], [n3(G.before[j] + G.probs[j]), C.ink], [' − ' + n3(G.probs[j]), PRB], [' = ', C.dim], [n3(G.before[j]), C.ink, 700], [' ahead of it', C.dim]]; }
+          if (k === 4) parts = [['removed if ', C.dim], ['before ≥ 0.4', C.ink, 700]];
+          if (k === 5) parts = [['back in the order of the vocabulary', C.dim]];
+          if (k === 6) parts = [['stays if ', C.dim], ['before < ' + n2(st.p), C.ink, 700]];
+        } else {
+          if (k === 0) parts = [['mat has ' + n3(B.probs[0]) + ' alone', C.dim]];
+          if (k === 1) parts = [['mat: ', C.dim], [n3(B.before[0]), BAD, 700], [', and nothing is taken away', C.dim]];
+          if (k === 2) parts = [[n3(B.before[0]) + ' ≥ 0.4', BAD, 700], [': mat is removed too', C.dim]];
+          if (k === 3) parts = [['0 ÷ 0 = ', C.ink], ['not a number', BAD, 700]];
+          if (k === 4) parts = [['words kept: ', C.dim], [B.n + ' with the mistake', BAD, 700], [', ', C.dim], [G.n + ' with the fix', PRB, 700]];
+        }
+        if (parts) flow(ctx, parts, ax, ay, aw, nw ? 12 : 13);
+      }
+    });
+    if (FOUR.length !== 1 && window.console) console.error('v-topp: the task needs one answer, found ' + FOUR.length);
+  })();
+
+  /* ================================================================ 5. four strategies side by side */
+  (function () {
+    var N = 18, NAMES = ['Greedy', 'Beam search, width 4', 'Sampling, T = 1', 'Top-p 0.7'];
     function pick(d, mode, r) {
       if (mode === 0) return d.reduce(function (a, b) { return b.p > a.p + 1e-12 ? b : a; });
       var q = d.slice().sort(function (a, b) { return b.p - a.p; });
@@ -328,72 +826,195 @@
       st.out = NAMES.map(function (_, m) { var w = [st.prompt]; if (m === 1) w = beam(st.prompt); else for (var i = 0; i < N; i++) w.push(pick(NEXT[w[w.length - 1]], m, r).w); return w; });
       st.stat = st.out.map(function (w) { var seen = {}, tri = w.length - 2, lp = 0; for (var i = 0; i < tri; i++) seen[w.slice(i, i + 3).join(' ')] = 1; for (i = 0; i + 1 < w.length; i++) lp += Math.log(NEXT[w[i]].filter(function (q) { return q.w === w[i + 1]; })[0].p); return [Object.keys(seen).length / tri, lp / (w.length - 1)]; });
     }
+    /* a word is a repeat when the three words that end with it already stood in the text */
+    function repeats(w) { var seen = {}; return w.map(function (_, i) { if (i < 2) return false; var key = w.slice(i - 2, i + 1).join(' '), r = !!seen[key]; seen[key] = 1; return r; }); }
+    function pct(st, m) { return Math.round(st.stat[m][0] * 100) + '%'; }
+    function lp(st, m) { return n2(st.stat[m][1]); }
+    var S1 = { prompt: 'the', seed: 1, ans: 0 }, START = Object.assign({}, S1); make(START);   /* the narration reads the texts before the first draw */
     VZ.stage('#v-strategies', {
-      height: function (w) { return w < 620 ? 610 : 370; },
-      state: { prompt: 'the', seed: 1 },
+      title: 'One prompt, four strategies', height: function (w) { return w < 620 ? 500 : 336; }, state: START,
       controls: [
-        { type: 'seg', key: 'prompt', label: 'Prompt', options: ['the', 'we', 'a'] },
-        { type: 'button', label: 'Write again', primary: true, onClick: function (st) { st.seed += 1; make(st); } }
+        { type: 'steps', steps: [
+          { set: S1, dur: 3.2, say: function (st) { return '<b>Greedy decoding</b> from “the” writes 18 words. It runs in the ' + eE('circle') + ' you know. Only ' + pct(st, 0) + ' of its three-word sequences are not repeats.'; } },
+          { set: S1, dur: 3.2, say: function (st) { return '<b>Beam search</b> with width 4 looks for the most probable text of 18 words. It finds another ' + eE('circle') + ', and an even shorter one. Its share of distinct triples is ' + pct(st, 1) + '.'; } },
+          { set: S1, dur: 3.2, say: function (st) { return '<b>Sampling at temperature 1</b> draws each word by chance. It starts with “' + st.out[2].slice(0, 6).join(' ') + '”. The text moves on: ' + pct(st, 2) + ' of its triples are distinct.'; } },
+          { set: S1, dur: 3.2, say: function (st) { return '<b>Top-p 0.7</b> also draws, but only from the likely words. It starts with “' + st.out[3].slice(0, 6).join(' ') + '”. Its share is ' + pct(st, 3) + ', between the circles and free sampling.'; } },
+          { set: S1, say: 'All four have written. Now we press “Write again”, with the same prompt. <b>Which panels will change?</b>',
+            ask: { options: ['All four', 'Only the two that draw by chance', 'None'], answer: 1, dur: 3, set: { seed: 2 },
+              why: '<b>Only the two that draw by chance.</b> Sampling and top-p wrote a new text. Greedy decoding and beam search did not change a word, because nothing in them is random.' } },
+          { set: S1, say: function (st) {
+            var best = VZ.argmax(st.stat.map(function (x) { return x[1]; }));
+            if (st.ans === best + 1) return '<b>Found it: ' + NAMES[best].toLowerCase() + '.</b> Its average log p is ' + eO(lp(st, best)) + ', the closest to 0. ' + (st.stat.every(function (x) { return x[0] >= st.stat[best][0]; }) ? 'And it repeats itself most: ' : 'Its share of distinct triples is ') + pct(st, best) + (st.stat.every(function (x) { return x[0] >= st.stat[best][0]; }) ? ' distinct triples.' : ', and it ends in a circle too.') + ' The likeliest text is not the best one.';
+            if (st.ans) return '<b>Not that one.</b> Its average log p is ' + lp(st, st.ans - 1) + ', and another panel is closer to 0. <b>Which method wrote the text that the model itself finds most likely?</b>';
+            return '<b>Your turn.</b> Each panel now shows its average log p. Closer to 0 is more likely. <b>Which method wrote the text that the model itself finds most likely?</b> Then try another prompt.';
+          } }
+        ] },
+        { type: 'button', label: 'Write again', primary: true, onClick: function (st) { st.seed += 1; make(st); }, from: 5 },
+        { type: 'seg', key: 'ans', label: 'Answer', options: [[1, 'Greedy'], [2, 'Beam'], [3, 'T = 1'], [4, 'Top-p']], from: 5 },
+        { type: 'seg', key: 'prompt', label: 'Prompt', options: ['the', 'we', 'a'], from: 5 }
       ],
-      init: function (st) { make(st); },
-      onChange: function (k, v, st) { make(st); },
+      reset: function (st) { st.ans = 0; make(st); },
+      onChange: function (k, v, st) { if (k === 'prompt' || k === 'seed') make(st); },
+      watch: function (st) { var k = st.step; return [['prompt', st.prompt, 'x']].concat(k < 5 ? [['distinct', VZ.range(4).map(function (m) { return m <= k ? pct(st, m) : '…'; }).join(', ')]] : [['log p', VZ.range(4).map(function (m) { return lp(st, m); }).join(', '), 'o']]); },
       draw: function (ctx, s, st) {
-        var nar = s.w < 620, cols = nar ? 1 : 2, pw = (s.w - 14 * (cols + 1)) / cols, ph = (s.h - 14 * (4 / cols + 1)) / (4 / cols);
+        var nar = s.w < 620, k = st.step, t = s.stepT, cols = nar ? 1 : 2, g = nar ? 8 : 12, pw = (s.w - g * (cols + 1)) / cols, ph = (s.h - g * (4 / cols + 1)) / (4 / cols), again = k === 4 && st.pick != null;
         NAMES.forEach(function (nm, m) {
-          var x = 14 + (m % cols) * (pw + 14), y = 14 + Math.floor(m / cols) * (ph + 14);
-          VZ.rrect(ctx, x, y, pw, ph, 9, { fill: '#121A2B', stroke: C.grid }); VZ.rrect(ctx, x, y + 10, 4, 20, 2, { fill: COL[m] });
-          VZ.text(ctx, nm, x + 14, y + 20, { size: 13.5, weight: 600, color: COL[m] });
-          VZ.text(ctx, m < 2 ? 'fixed' : 'random', x + pw - 12, y + 20, { size: 11.5, color: C.dim, align: 'right' });
-          VZ.wrap(ctx, st.out[m].join(' '), x + 14, y + 38, pw - 28, { size: nar ? 12 : 13.5, mono: true, lh: nar ? 17 : 21 });
-          VZ.text(ctx, 'distinct triples ' + Math.round(st.stat[m][0] * 100) + '%', x + 14, y + ph - 14, { size: 11.5, color: C.dim });
-          VZ.text(ctx, 'average log p ' + VZ.fmt(st.stat[m][1], 2).replace('-', '−'), x + pw - 12, y + ph - 14, { size: 11.5, color: C.dim, align: 'right' });
+          var x = g + (m % cols) * (pw + g), y = g + Math.floor(m / cols) * (ph + g), on = m <= k, w = st.out[m], rep = repeats(w), pad = nar ? 10 : 14;
+          var n = m === k && k < 4 ? 1 + Math.floor(18 * VZ.lin(t, 2.7, 0.2)) : again && m > 1 ? 1 + Math.floor(18 * VZ.lin(t, 2.5, 0.2)) : 19;
+          VZ.rrect(ctx, x, y, pw, ph, 9, { fill: C.panel, alpha: on ? 0.75 : 0.3 });
+          VZ.text(ctx, nm, x + pad, y + 17, { size: 13, weight: 700, color: on ? C.ink : C.dim });
+          if (!on) return;
+          if (k > 4 || again) VZ.text(ctx, m < 2 ? 'fixed' : 'by chance', x + pw - pad, y + 17, { size: 11.5, color: C.dim, align: 'right' });
+          flow(ctx, w.slice(0, n).map(function (v, i) { return [(i ? ' ' : '') + v, i === 0 ? NOW : rep[i] ? BAD : C.ink, i === 0 ? 700 : 500]; }), x + pad, y + 40, pw - 2 * pad, nar ? 12 : 13.5);
+          if (n < 19) return;
+          VZ.text(ctx, 'distinct triples ' + pct(st, m), x + pad, y + ph - 12, { size: 11.5, color: C.dim });
+          if (k === 5) VZ.text(ctx, 'average log p ' + lp(st, m), x + pw - pad, y + ph - 12, { size: 11.5, color: PRB, weight: 700, align: 'right' });
         });
       }
     });
   })();
 
-  /* ---------------------------------------------------------------- figure 4: the KV cache */
+  /* ================================================================ 6. the key-value cache */
   (function () {
-    var N = 16;
+    var N = 16, TX = ['the', 'cat', 'sat', 'on', 'the'];
     function sq(t) { return t * (t + 1) * (2 * t + 1) / 6; }
     function tri(t) { return t * (t + 1) / 2; }
+    var FIRST = VZ.range(N).map(function (i) { return i + 1; }).filter(function (t) { return sq(t) > 1000; })[0];
+    var MEM = [['a key and a value', 2], ['layers', 32], ['numbers in each', 4096], ['bytes for each number', 2], ['tokens', 8000]];
+    function now(st, s) { return st.step < 3 ? 5 : st.step === 3 ? 16 : st.step === 4 ? 1 + Math.floor(15 * VZ.lin(s.stepT, 5, 0.3)) : st.t; }
+    var T5 = { t: 5 };
     VZ.stage('#v-cache', {
-      height: function (w) { return w < 620 ? 560 : 430; },
-      animate: true,
-      state: { t: 1, clock: 0 },
+      title: 'Work for each token, with and without the cache', height: function (w) { return w < 620 ? 304 : 352; }, state: { t: 5 },
       controls: [
-        { type: 'slider', key: 't', label: 'Token being generated', min: 1, max: N, step: 1, value: 1, fmt: function (v) { return String(v); } }
+        { type: 'steps', steps: [
+          { set: T5, dur: 2.6, say: '<b>The plain loop.</b> The text has 5 tokens, and ' + eX('the') + ' was written last. To choose the next one, the loop computes the whole table: 5 × 5 = ' + eB('25 scores') + '. A moment ago, with 4 tokens, it computed 16 of them already.' },
+          { set: T5, dur: 1.6, say: '<b>Were those 16 needed again?</b> The causal mask lets a token see only itself and what came before. So the new token changes nothing for the earlier ones. The framed 16 are the same as before, and so are the keys and values.' },
+          { set: T5, dur: 3, say: '<b>So store them.</b> The new token brings its own ' + eX('query') + ', key and value. It reads the 4 ' + eT('stored keys') + ' and its own key. That is one row: ' + eB('5 scores') + ', not 25.' },
+          { set: { t: 16 }, say: 'The text has grown to 16 tokens. <b>How many scores does each loop compute to choose the next one?</b> First the plain loop, then the loop with the cache.',
+            ask: { options: ['16 and 16', '256 and 1', '256 and 16'], answer: 2, dur: 1.8,
+              why: '<b>256 and 16.</b> The plain loop fills the whole table, 16 × 16. With the cache only the last row is new: one query against 16 keys.' } },
+          { set: { t: 16 }, dur: 5.8, say: '<b>Add it up,</b> from a text of 1 token to one of 16. The plain loop has computed ' + eB(group(sq(N))) + ' scores in all, and the cached loop ' + eB(group(tri(N))) + '. The gap keeps growing with the text.' },
+          { set: { t: 16 }, dur: 4.4, say: '<b>The price is memory.</b> The cache holds a key and a value for every token, in every layer. In the example of the text that makes about ' + eT('4.2 gigabytes') + ', for one conversation.' },
+          { set: { t: 1 }, say: function (st) {
+            var a = sq(st.t);
+            if (st.t === FIRST) return '<b>Found it: ' + FIRST + ' tokens.</b> The plain loop has now computed ' + eB(group(a)) + ' scores in all. With 13 tokens it was ' + group(sq(FIRST - 1)) + '. The cached loop is only at ' + eB(group(tri(st.t))) + '.';
+            return '<b>Your turn.</b> With ' + st.t + (st.t === 1 ? ' token' : ' tokens') + ' in the text, the plain loop has computed ' + eB(group(a)) + (a === 1 ? ' score' : ' scores') + ' in all. <b>At which length does it first pass 1,000?</b>' + (st.t > FIRST ? ' It passed 1,000 earlier.' : '');
+          } }
+        ] },
+        { type: 'slider', key: 't', label: 'Tokens in the text', min: 1, max: N, step: 1, value: 5, fmt: function (v) { return String(v); }, from: 6 }
       ],
-      onChange: function (k, v, st, stage) { st.clock = 0; if (k === 't' && stage.S.playing) stage.pause(); },
-      tick: function (s, st, stage) { st.clock += s.dt; var hold = st.t === N ? 3 : 0.7; if (st.clock > hold) { st.clock = 0; stage.set({ t: st.t === N ? 1 : st.t + 1 }); } },
+      watch: function (st, s) {
+        var k = st.step, t = now(st, s), hide = k === 3 && st.pick == null;
+        if (k === 5) return [['one token', '524,288 bytes'], ['8,000 tokens', '4.2 gigabytes', 't']];
+        if (k < 3) return [['tokens', '5', 'x'], ['plain loop', '25 scores', 'b'], ['with the cache', k < 2 ? '?' : '5 scores', k < 2 ? null : 'b']];
+        return [['tokens', String(t), 'x'], [k === 3 ? 'plain loop' : 'plain, in all', hide ? '?' : group(k === 3 ? t * t : sq(t)), 'b'], [k === 3 ? 'with the cache' : 'cached, in all', hide ? '?' : group(k === 3 ? t : tri(t)), 'b']];
+      },
       draw: function (ctx, s, st) {
-        var nar = s.w < 620, t = st.t, half = s.w / 2, g = Math.min(half - (nar ? 22 : 60), nar ? 160 : 226), c = g / N, top = 52;
-        ['Without cache', 'With KV cache'].forEach(function (nm, m) {
-          var x = m * half + (half - g) / 2, cen = m * half + half / 2;
-          VZ.text(ctx, nm, cen, 18, { size: 14, weight: 600, align: 'center', color: m ? C.green : C.rose });
-          VZ.text(ctx, 'keys →', x, 40, { size: 11, color: C.faint });
-          for (var i = 0; i < N; i++) for (var j = 0; j < N; j++) {
-            var f = C.panel, inT = i < t && j < t;
-            if (m === 0 && inT) f = C.amber;
-            if (m === 1 && inT) f = i === t - 1 ? C.amber : VZ.mix(C.panel, C.blue, 0.12);
-            ctx.fillStyle = f; ctx.fillRect(x + j * c + 0.7, top + i * c + 0.7, c - 1.4, c - 1.4);
+        var nar = s.w < 620, k = st.step, t = s.stepT, half = s.w / 2, i, j;
+        if (k === 5) {   /* the memory, one factor after the other */
+          var run = 1, rh = nar ? 40 : 46, x1 = nar ? 14 : s.w * 0.14, x2 = nar ? s.w * 0.62 : s.w * 0.56, x3 = s.w - (nar ? 14 : s.w * 0.14);
+          VZ.text(ctx, 'multiplied so far', x3, 16, { size: 11.5, color: C.dim, align: 'right' });
+          MEM.forEach(function (m, i) {
+            run *= m[1]; var y = 48 + i * rh, a = VZ.prog(t, 0.4, 0.2 + i * 0.7);
+            VZ.rrect(ctx, x1 - 6, y - rh / 2 + 3, x3 - x1 + 12, rh - 6, 6, { fill: C.panel, alpha: 0.8 });
+            VZ.text(ctx, (i ? '× ' : '') + m[0], x1 + 4, y, { size: nar ? 12 : 13.5 });
+            VZ.text(ctx, group(m[1]), x2, y, { size: nar ? 12.5 : 14, mono: true, align: 'right', weight: 700, color: KEY });
+            VZ.text(ctx, group(run), x3 - 2, y, { size: nar ? 12 : 13.5, mono: true, align: 'right', alpha: a });
+          });
+          VZ.text(ctx, 'bytes: about 4.2 gigabytes', x3, 48 + 5 * rh + 4, { size: 13.5, weight: 700, align: 'right', color: KEY, alpha: VZ.prog(t, 0.4, 3.8) });
+          return;
+        }
+        var small = k < 3, n = small ? 5 : N, tt = now(st, s), lab = small ? 34 : 0, hide = k === 3 && st.pick == null;
+        var g = Math.min(half - lab - (nar ? 14 : 60), nar ? 156 : 200), c = g / n, top = 56;
+        function cell(x, i, j, fill, a, stroke) { VZ.rrect(ctx, x + j * c + 0.7, top + i * c + 0.7, c - 1.4, c - 1.4, small ? 3 : 1, { fill: fill, alpha: a == null ? 1 : a, stroke: stroke }); }
+        function side(m, title) {
+          var x = m * half + (half - g + lab) / 2; VZ.text(ctx, title, m * half + half / 2, 15, { size: nar ? 12.5 : 14, weight: 700, align: 'center' });
+          VZ.text(ctx, 'keys →', x, small ? 48 - 14 : 45, { size: 11, color: C.dim });
+          return x;
+        }
+        function words(x, m, len) {
+          for (var i = 0; i < len; i++) {
+            var hot = i === 4;
+            VZ.text(ctx, TX[i], x - 6, top + (i + 0.5) * c, { size: 11.5, mono: true, align: 'right', color: hot ? NOW : C.dim, weight: hot ? 700 : 500 });
+            VZ.text(ctx, TX[i], x + (i + 0.5) * c, 48, { size: 11, mono: true, align: 'center', color: C.dim });
           }
-          var y = top + g + 12;
-          if (m === 1) { for (j = 0; j < t; j++) { ctx.fillStyle = j < t - 1 ? C.green : C.amber; ctx.fillRect(x + j * c + 0.7, y, c - 1.4, 8); } VZ.text(ctx, 'cache: ' + (t - 1) + ' stored, 1 new', cen, y + 20, { size: 11.5, color: C.dim, align: 'center' }); }
-          else VZ.text(ctx, 'nothing is stored', cen, y + 20, { size: 11.5, color: C.dim, align: 'center' });
-          VZ.text(ctx, 'this token: ' + (m ? t : t * t), cen, y + 42, { size: nar ? 13 : 14, mono: true, align: 'center', color: C.amber, weight: 600 });
-          VZ.text(ctx, 'so far: ' + group(m ? tri(t) : sq(t)), cen, y + 62, { size: nar ? 13 : 14, mono: true, align: 'center', color: C.ink, weight: 600 });
-        });
-        var py = top + g + 92, B = { x: nar ? 2 : 30, y: py, w: s.w - (nar ? 8 : 60), h: s.h - py - 4 };
-        if (nar || B.h > 90) {
-          var P = VZ.plot(ctx, B, { xmin: 1, xmax: N, ymin: 0, ymax: 260, xlabel: 'token number', ylabel: nar ? 'scores' : null, yticks: nar ? [0, 100, 200] : [0, 250], xticks: [1, 4, 8, 12, 16] }), xs = VZ.range(N).map(function (i) { return i + 1; });
-          VZ.curve(ctx, P, xs, xs.map(function (v) { return v * v; }), { color: C.rose }); VZ.curve(ctx, P, xs, xs, { color: C.green });
-          VZ.circle(ctx, P.X(t), P.Y(t * t), 5, { fill: C.rose }); VZ.circle(ctx, P.X(t), P.Y(t), 5, { fill: C.green });
-          VZ.text(ctx, 'scores per token:  t²  against  t', P.x + 10, P.y + 14, { size: 11.5, color: C.dim });
-        } else VZ.text(ctx, 'After ' + t + (t === 1 ? ' token: ' : ' tokens: ') + VZ.fmt(sq(t) / tri(t), 1) + ' times as many scores without the cache. The ratio keeps growing.', s.w / 2, py + 16, { size: 13.5, align: 'center', color: C.dim });
+        }
+        function foot(m, big, sub, col) { var cen = m * half + half / 2, y = top + g + (small && k < 2 ? 40 : 58); VZ.text(ctx, big, cen, y, { size: nar ? 13 : 14.5, mono: true, align: 'center', color: col || LOG, weight: 700 }); if (sub) VZ.text(ctx, sub, cen, y + 20, { size: nar ? 11.5 : 12.5, align: 'center', color: C.dim }); }
+
+        if (k < 2) {   /* a moment ago, and now: the same table with one more row and column */
+          var a0 = side(0, 'a moment ago'), a1 = side(1, 'now');
+          words(a0, 0, 4); words(a1, 1, 5);
+          for (i = 0; i < 5; i++) for (j = 0; j < 5; j++) {
+            var old = i < 4 && j < 4, order = i * 5 + j, p = k === 0 ? VZ.prog(t, 0.2, 0.9 + order * 0.055) : 1, fresh = i === 4;
+            cell(a0, i, j, old ? LOG : C.panel, old ? (k === 0 ? VZ.prog(t, 0.2, 0.1 + (i * 4 + j) * 0.03) : 1) : 0.35);
+            cell(a1, i, j, p > 0 ? LOG : C.panel, p > 0 ? (k === 1 && !fresh ? 1 - 0.6 * VZ.prog(t, 0.6, 0.6) : p) : 0.5);
+            if (k === 1 && !fresh && j > i) VZ.text(ctx, '×', a1 + (j + 0.5) * c, top + (i + 0.5) * c, { size: 13, align: 'center', color: C.ink, alpha: VZ.prog(t, 0.5, 0.2) });
+          }
+          if (k === 1) [a0, a1].forEach(function (x) { VZ.rrect(ctx, x - 1, top - 1, 4 * c + 2, 4 * c + 2, 5, { stroke: C.ink, width: 2.5, alpha: VZ.prog(t, 0.5, 0.2) }); });
+          foot(0, '16 scores', k ? 'framed: these 16' : '4 tokens'); foot(1, k ? '5 useful scores' : '25 scores', k ? '× hidden by the mask' : '5 tokens');
+          return;
+        }
+        var b0 = side(0, 'plain loop'), b1 = side(1, 'with the cache');
+        if (small) { words(b0, 0, 5); words(b1, 1, 5); }
+        for (i = 0; i < n; i++) for (j = 0; j < n; j++) {
+          var inn = i < tt && j < tt, mine = i === tt - 1 && j < tt, q = k === 2 ? VZ.prog(t, 0.3, 1.2 + j * 0.25) : k === 3 ? VZ.prog(t, 0.3, 0.2 + (i + j) * 0.03) : 1;
+          cell(b0, i, j, inn && !hide ? LOG : C.panel, inn && !hide && k === 3 ? Math.max(0.3, q) : inn ? 1 : 0.5);
+          cell(b1, i, j, mine && !hide && q > 0 ? LOG : C.panel, mine && !hide && q > 0 ? q : inn ? 1 : 0.5);
+        }
+        /* the store: a teal square for every key, a green one for every value; the last pair is new */
+        var sy = top + g + 8, sh = small ? 13 : 9;
+        for (j = 0; j < tt; j++) {
+          var nk = j === tt - 1, sa = k === 2 ? (nk ? VZ.prog(t, 0.3, 0.7) : VZ.prog(t, 0.3, 0.1 + j * 0.1)) : 1;
+          VZ.rrect(ctx, b1 + j * c + 0.7, sy, c - 1.4, sh, 2, { fill: KEY, alpha: sa, stroke: nk ? C.ink : null, width: 1.25 });
+          VZ.rrect(ctx, b1 + j * c + 0.7, sy + sh + 3, c - 1.4, sh, 2, { fill: VAL, alpha: sa, stroke: nk ? C.ink : null, width: 1.25 });
+        }
+        if (small) { VZ.text(ctx, 'keys', b1 - 6, sy + sh / 2, { size: 11, color: KEY, align: 'right', weight: 700 }); VZ.text(ctx, 'values', b1 - 6, sy + sh * 1.5 + 3, { size: 11, color: VAL, align: 'right', weight: 700 }); }
+        VZ.text(ctx, 'nothing is stored', b0 + g / 2, sy + sh, { size: 11.5, color: C.dim, align: 'center' });
+        foot(0, hide ? '? scores' : tt * tt + (tt === 1 ? ' score' : ' scores'), k >= 4 ? 'in all: ' + group(sq(tt)) : 'for one new token', hide ? C.dim : LOG);
+        foot(1, hide ? '? scores' : tt + (tt === 1 ? ' score' : ' scores'), k >= 4 ? 'in all: ' + group(tri(tt)) : 'for one new token', hide ? C.dim : LOG);
       }
     });
   })();
+
+  /* ================================================================ questions */
+  TBT.prereqs('#prereq', ['w21-5', 'w12-3', 'w05-3', 'w18-3', 'w17-3']);
+
+  TBT.turn('#t1', {
+    q: '<p>A draft’s probability is the product of the probabilities of its words. Take the draft “we ran to the garden .”. Its five steps have 0.33, 1.00, 1.00, 0.16 and 1.00. <strong>What is the probability of the whole draft?</strong></p>',
+    answer: '<p><strong>About 0.05.</strong> Only two factors are not 1, and 0.33 × 0.16 is about 0.05.</p><p>A further word can never make it larger. So short drafts have an advantage. The simulator computes this draft in view.</p>'
+  });
+  TBT.turn('#t2', {
+    q: '<p>“mat” has the logit 3.0 and “roof” has 1.5. The gap is 1.5, so “mat” is \\(e^{1.5} \\approx 4.5\\) times as likely. Now both logits are divided by 0.5. <strong>What is the gap now? Is “mat” more or less ahead?</strong></p>',
+    answer: '<p><strong>The gap is 3.0, and “mat” is more ahead.</strong> The logits become 6.0 and 3.0. Now “mat” is \\(e^{3} \\approx 20\\) times as likely.</p><p>A temperature under 1 widens every gap. The simulator shows it for all eight words.</p>'
+  });
+  TBT.turn('#t3', {
+    q: '<p>Top-p is 0.4. The most probable token alone has 0.405. Someone removes every token whose running total, <strong>with the token itself</strong>, is at least 0.4. <strong>Which tokens are left?</strong></p>',
+    answer: '<p><strong>None.</strong> The first total is already 0.405, so even the most probable token is removed.</p><p>The right rule looks at the total <strong>ahead</strong> of each token. For the first one that is 0.</p><p><a class="btn" href="#v-topp" data-run="nosub">Watch it in the simulator</a></p>'
+  });
+  TBT.turn('#t4', {
+    q: '<p>A frequency penalty subtracts 0.3 from the logit of a token for each time it has already been written. The word “the” has been written 3 times. <strong>How much is taken from its logit? Is that good for a text that needs “the” often?</strong></p>',
+    answer: '<p><strong>0.9, and no.</strong> The penalty is 3 × 0.3. It cannot tell a silly repeat from a necessary one.</p>'
+  });
+  TBT.turn('#t5', {
+    q: '<p>The text has 500 tokens. The plain loop runs all of them through the model to write token 501. In one head, every token gets a score for every token. <strong>How many scores is that? How many of them belong to the newest token?</strong></p>',
+    answer: '<p><strong>250,000, and only 500.</strong> The table has 500 rows of 500 scores, and the newest token has one row.</p><p>All other rows were computed a moment ago. The simulator shows it with 5 tokens.</p>'
+  });
+
+  TBT.check('#c1', { q: 'Two candidates have the probabilities 0.40 and 0.22. You run greedy decoding 100 times on the same prompt. How often is the second one chosen?',
+    options: ['22 times', 'About 35 times', 'Never', '40 times'], answer: 2,
+    why: 'Greedy decoding takes the largest one every time, so the first candidate is chosen 100 times. About 22 times is what sampling would give.' });
+  TBT.check('#c2', { q: 'Draft A has the probabilities 0.5 and 0.5 for its two words. Draft B has 0.4, 0.9 and 0.9 for its three words. Which draft is more probable?',
+    options: ['A, with 0.25', 'B, with 0.32', 'They are equal', 'A, with 1.0'], answer: 1,
+    why: 'Multiply along each draft. A has 0.5 × 0.5 = 0.25, and B has 0.4 × 0.9 × 0.9 = 0.32. Greedy decoding would have started with A, because 0.5 is more than 0.4.' });
+  TBT.check('#c3', { q: 'Two tokens have the logits 3 and 1. How many times as likely is the first at temperature 2?',
+    options: ['7.4 times', '55 times', '3 times', '2.7 times'], answer: 3,
+    why: 'Dividing by 2 gives 1.5 and 0.5, a gap of 1, and \\(e^{1} \\approx 2.7\\). Without temperature the gap is 2, and the first is \\(e^{2} \\approx 7.4\\) times as likely. Multiplying by 2 in place of dividing would give \\(e^{4} \\approx 55\\).' });
+  TBT.check('#c4', { q: 'An answer breaks off in the middle of a sentence. What is the most likely reason?',
+    options: ['The limit on new tokens was reached', 'The temperature was 0', 'Top-p was too small', 'A frequency penalty was set'], answer: 0,
+    why: 'The hard limit stops the loop wherever the text stands. Temperature, top-p and penalties change which token is chosen. They do not end the loop.' });
+  TBT.check('#c5', { q: 'A text has 200 tokens. For the next token, how many attention scores does one head compute without the cache, and with it?',
+    options: ['200 and 1', '400 and 200', '40,000 and 200', '40,000 and 40,000'], answer: 2,
+    why: 'The plain loop fills the whole table, 200 × 200 = 40,000. With the cache, one query meets 200 keys: 200 scores. The new token still has to look at every earlier key, so 1 is too few.' });
 
   /* ---------------------------------------------------------------- checkpoint */
   TBT.quiz('#quiz', [

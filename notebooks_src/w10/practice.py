@@ -21,7 +21,7 @@ _ = torch.manual_seed(0)
 # %% [markdown]
 # ## Exercise 1 · Standardize the columns
 #
-# Given a float tensor `x` of shape `(n, d)`, return a tensor of the same shape in which every column has mean 0 and standard deviation 1. Use no loops. Use `unbiased=False` when you compute the standard deviation.
+# Given a float tensor `x` of shape `(n, d)`, return a tensor of the same shape in which every column has mean 0 and standard deviation 1. Use no loops. Use `unbiased=False` when you compute the standard deviation. The call `x.std(dim=0, unbiased=False)` gives the standard deviation of each column: the typical distance of its numbers from their mean.
 #
 # <details><summary>Hint</summary>
 #

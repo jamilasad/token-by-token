@@ -40,6 +40,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 - `assets/vendor/katex/` is KaTeX 0.16.11, copyright Khan Academy and other contributors, under the
   MIT License. Its license file is in that folder.
+- `assets/fonts/` holds the typefaces Inter (copyright The Inter Project Authors) and JetBrains Mono (copyright
+  The JetBrains Mono Project Authors), both under the SIL Open Font License 1.1. Their license texts are in
+  that folder.
 - The videos, books, courses and papers linked from the Sources page and from each lesson's
   "Go deeper" list belong to their authors. They are linked, not included, and are not covered by
   this license.

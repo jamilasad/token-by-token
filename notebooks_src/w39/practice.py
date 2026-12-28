@@ -28,7 +28,7 @@ import numpy as np
 # - each argument that is not in the schema;
 # - each argument whose value has the wrong type. In Python `True` is also an `int`, so reject a boolean where an `int` is expected.
 #
-# Every message must contain the name of the argument concerned.
+# Every message must contain the name of the argument concerned. The lesson's `validate` writes each type as a word, such as `"integer"`. Here `type` is a Python type, such as `int`.
 #
 # <details><summary>Hint</summary>
 #
@@ -69,6 +69,8 @@ print("✓ Exercise 1")
 # - `{"error": message}` if the tool does not exist (the message must list the **available tool names**), if validation finds problems, or if the function raises an exception (include the text of the exception).
 #
 # This function must never raise.
+#
+# The lesson's `execute` is different: it returns the value itself. Here, return `{"result": value}`, and each tool is a dictionary.
 
 # %%
 def execute(call, tools):
@@ -111,6 +113,8 @@ print("✓ Exercise 2")
 # - If there is no tool call, return `(content, messages)`.
 # - Otherwise execute the call and append `{"role": "tool", "content": json.dumps(outcome)}`.
 # - After `max_steps` model calls without an answer, return `("Stopped: step limit reached.", messages)`.
+#
+# In the lesson, `model` also gets the tools. Here it gets only the messages.
 
 # %%
 def run_agent(task, tools, model, max_steps=8):
