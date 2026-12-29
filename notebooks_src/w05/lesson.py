@@ -715,6 +715,8 @@ print("mat against sofa:", round(shifted[0] / shifted[1], 2))
 # ### A mistake: large scores
 #
 # The scores are now 1002, 1001, 1000 and 999. The gaps are the same as before. Which chances should come out? And what might go wrong on a computer?
+#
+# One new word: `with` opens a block. Here NumPy shows no warnings inside the block, and at its end the warnings come back.
 
 # %%
 # CORE: softmax written exactly like the formula.
@@ -728,7 +730,7 @@ with np.errstate(over="ignore", invalid="ignore"):     # hide the warnings here
     print("chances:", naive_softmax(big))
 
 # %% [markdown]
-# `inf` means infinity. `nan` means "not a number". NumPy shows no error here. It only prints a warning, which this cell hides. The word `with` opens a block. Inside the block the warnings are off, and at its end they come back.
+# `inf` means infinity. `nan` means "not a number". NumPy shows no error here. It only prints a warning, which this cell hides.
 #
 # The computer cannot store numbers of any size. The limit lies between these two.
 

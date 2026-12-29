@@ -425,6 +425,8 @@ print("bytes in total:", big.numel() * big.element_size())
 # **Notice:** about 8 million bytes for one tensor of this shape.
 #
 # A **GPU** is a chip that does many small sums at the same time. `cuda` is the name for an NVIDIA GPU, and `mps` for the GPU of a newer Mac.
+#
+# The next line makes two one-line decisions (week 1), one inside the other: `cuda` if there is one, else `mps` if there is one, else `cpu`.
 
 # %%
 # CORE: choose a device.
@@ -435,8 +437,6 @@ x = torch.ones(3).to("cpu")                      # .to(device) would move it
 print(x.device)
 
 # %% [markdown]
-# These are two one-line decisions (week 1), one inside the other: `cuda` if there is one, else `mps` if there is one, else `cpu`.
-#
 # **Notice:** your machine can print `cpu`, `cuda` or `mps`. This notebook stays on the CPU, which is enough for small models.
 #
 # Two tensors in one operation must be on the same device. If one is on a GPU and one on the CPU, you get an error. The message often begins with `Expected all tensors to be on the same device`, but its words differ between machines. The cure is `.to(device)`.

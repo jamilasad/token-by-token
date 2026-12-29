@@ -663,6 +663,8 @@ except ValueError as err:
 # The remedy: during training, batch norm also keeps a **running average** of the means and variances. It is a slow, updated memory of what it saw. Later it uses these stored values.
 #
 # PyTorch gives the new batch a weight of 0.1. For the stored variance it divides by $N - 1$.
+#
+# One new method name: `__call__`. It lets you use an object like a function, so `bn(x)` runs the lines of this method.
 
 # %%
 # CORE: batch norm with a memory (one definition).
@@ -825,6 +827,8 @@ draw_spiral(X, T, "400 training points")
 
 # %% [markdown]
 # Now 24 hidden layers of 48 units. The class has one switch for each repair.
+#
+# In `[self.first, *self.blocks]` the star puts all items of `self.blocks` into the new list, one by one.
 
 # %%
 # CORE: a deep network with three switches (one definition).
@@ -858,6 +862,14 @@ class DeepMLP(nn.Module):
 # | `[self.first, *self.blocks]` | The star puts all items of `self.blocks` into the new list, one by one. |
 # | `fc(norm(x))` | Switch 2: layer norm before the linear layer. |
 # | `x + h if self.residual else h` | Switch 3: the shortcut. |
+#
+# Two stars belong to named inputs. They do opposite things in a `def` and in a call.
+#
+# | Line | What it does |
+# |---|---|
+# | `def train(..., **switches):` | Collects all other named inputs in a dictionary called `switches`. |
+# | `train(kaiming=True)` | Now `switches` is `{"kaiming": True}`. |
+# | `DeepMLP(**switches)` | Hands the dictionary over as named inputs, here as `DeepMLP(kaiming=True)`. |
 
 # %%
 # CORE: 200 training steps, and each block's gradient size at step 1 (one definition).
@@ -878,14 +890,6 @@ def train(steps=200, lr=1e-3, **switches):
     return losses, first_grads
 
 # %% [markdown]
-# Two stars belong to named inputs. They do opposite things in a `def` and in a call.
-#
-# | Line | What it does |
-# |---|---|
-# | `def train(..., **switches):` | Collects all other named inputs in a dictionary called `switches`. |
-# | `train(kaiming=True)` | Now `switches` is `{"kaiming": True}`. |
-# | `DeepMLP(**switches)` | Hands the dictionary over as named inputs, here as `DeepMLP(kaiming=True)`. |
-#
 # `binary_cross_entropy_with_logits` is the loss for two classes. It takes the raw score of the network. A **gradient size** here is the length of all gradients of one weight table.
 
 # %%

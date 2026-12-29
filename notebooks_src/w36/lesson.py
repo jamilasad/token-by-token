@@ -505,6 +505,8 @@ print(build_prompt("The screen stays black after the update.", system, LABELS,
 # 3. If the allowed labels appear nowhere, it uses its own words.
 # 4. When it guesses, it leans towards the label of the **last** example.
 # 5. Asked for JSON, it sometimes adds chatter or a type mistake. Clear instructions make this rarer.
+#
+# One form is new. In `def _luck(self, *parts)` the star collects any number of inputs into one tuple, called `parts`.
 
 # %%
 # CORE: the stand-in with luck. Read the five habits above first.
@@ -564,7 +566,7 @@ class MockLLM:
 # %% [markdown]
 # | Code | What it does |
 # |---|---|
-# | `_luck(...)` | Turns a prompt into a fixed "random" number. `*parts` collects any number of inputs into one tuple. |
+# | `_luck(...)` | Turns a prompt into a fixed "random" number. |
 # | `truth`, `hard` | The right label, and whether two topics appear. |
 # | `shown` | The labels of the examples in the prompt. |
 # | `p_right` | 0.96 for easy messages. For hard ones, 0.40 plus 0.09 per example. |

@@ -537,6 +537,9 @@ print("identical:", torch.allclose(a[0], b[2], atol=1e-6))
 draw_sentences([["dog", "bites", "man", "bites"], ["man", "dog", "bites", "bites"]],
                "The last word sees the same three words before it")
 
+# %% [markdown]
+# `torch.triu(table, 1)` keeps the triangle above the diagonal, and sets every other cell to 0 or `False`. These are the later tokens.
+
 # %%
 # CORE: the same layer with the causal mask of week 18.
 def causal_attention(x):

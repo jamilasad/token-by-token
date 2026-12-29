@@ -1378,6 +1378,8 @@ print("gradient through plain rounding:", w_demo.grad.tolist())
 #
 # The **straight-through estimator** rounds in the forward pass.
 # In the backward pass it lets the gradient through unchanged, as if rounding were not there.
+#
+# `@staticmethod` marks a function of the class that needs no `self`.
 
 # %%
 # CORE: round forward, pass the gradient backward (one definition).
@@ -1390,8 +1392,6 @@ class RoundSTE(torch.autograd.Function):
         return grad                        # backward: pretend nothing was rounded
 
 # %% [markdown]
-# `@staticmethod` marks a function of the class that needs no `self`.
-#
 # Now the same two weights as before, with this rounding.
 
 # %%

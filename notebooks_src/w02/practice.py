@@ -162,6 +162,8 @@ print("✓ Exercise 4")
 #
 # $$d_{ij} = \sqrt{(x_i - x_j)^2 + (y_i - y_j)^2}$$
 #
+# The sign $\sqrt{\;}$ is the square root: the number that gives this when it is multiplied by itself. `np.sqrt` computes it.
+#
 # No loops: use broadcasting.
 #
 # <details><summary>Hint</summary>

@@ -681,6 +681,8 @@ draw_weights(weights.tolist())
 # Every step is an addition. So the output is the input plus what all sub-layers added.
 #
 # We record each addition and add them up ourselves.
+#
+# A line with two `=` signs stores one result in two places. Here the result gets a short name such as `a`, and it also becomes an entry of `contributions`.
 
 # %%
 # CORE: three blocks, and a record of every addition.
@@ -695,8 +697,6 @@ for i, b in enumerate(blocks):
 
 # %% [markdown]
 # **Notice:** `contributions` holds the input and six additions.
-#
-# A line with two `=` signs stores one result in two places. Here the result gets the short name `a`, and it becomes an entry of `contributions`.
 
 # %%
 # CORE: compare the sum with the stack itself.

@@ -769,14 +769,15 @@ best = counts.argmax(axis=1)              # (3,) positions 0 to 3
 totals = counts.sum(axis=1)               # (3,)
 print(best)
 
+# %% [markdown]
+# `zip` walks through several collections side by side: each round takes one item from every one of them. `{t:>6}` puts the name at the right end of six places. `!r` prints the word with its quotes.
+
 # %%
 # CORE: one line of report for each text.
 for t, total, i in zip(texts, totals, best):
     print(f"{t:>6}: {total} counted words, most common is {words[i]!r}")
 
 # %% [markdown]
-# `zip` walks through several collections side by side. `{t:>6}` puts the name at the right end of six places. `!r` prints the word with its quotes.
-#
 # ### Three axes
 #
 # This block is a small model of text inside a model. It holds 2 texts, 5 tokens each, and 3 numbers per token.

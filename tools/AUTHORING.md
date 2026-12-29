@@ -744,6 +744,9 @@ Python, an idea or a sign of mathematics, and a method of statistics.
   where it first appears, in one sentence or a line-by-line table, and then added to the list, or it is replaced
   by a form that is on it. A core cell never uses a name that only a picture cell defines: move the line that
   defines it into the core cell, or say in one sentence what the helper gives.
+- **Before, not after.** One sentence in front of the code cell says what a new form does. The line-by-line table
+  after the cell may repeat it, but it is never the first place. In a formula, a new sign is read aloud in the
+  sentence before it or right below it.
 - **Mathematics and statistics.** Weeks 3, 4 and 5 teach the base. A later week links back with a recap, and the
   recap must really cover the thing. A sign that the reader has not met is read aloud once ("the sign ∈ means: is
   in") and added to "Signs and letters" in the glossary (`assets/js/signs.js`). A letter that gets a second job

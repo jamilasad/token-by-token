@@ -388,6 +388,8 @@ print("real:     ", round(f(1.01) - f(1.0), 6))
 # **Why now:** you found one slope at one point. Every point has its own.
 #
 # Forward steps look on one side only. A better estimate steps to **both** sides. It is called the **central difference**. The run is then $2h$.
+#
+# The step `h` gets a default. `1e-5` is a short way to write a very small number, 0.00001: the 1 stands at the fifth place after the point.
 
 # %%
 # CORE: step to both sides, divide by the whole distance.

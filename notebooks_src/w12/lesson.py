@@ -581,6 +581,9 @@ x_held, y_held = pairs(held_names)
 print("training pairs:", len(x), "  held-back pairs:", len(x_held))
 print(train_names[0], "->", [chars[a] + chars[b] for a, b in zip(x[:9], y[:9])])
 
+# %% [markdown]
+# `topk(5)` finds the 5 largest numbers. It gives two things: `.values` holds the numbers, and `.indices` holds their places.
+
 # %%
 # CORE: count the training pairs, as before.
 N = torch.zeros(V, V)
@@ -601,6 +604,8 @@ draw_heatmap(N, chars)
 # **Notice:** the dot row shows how names begin. The dot column shows how they end, most often in "y", "e", "d" and "n".
 #
 # After "q" comes "u" every time. Many cells are empty.
+#
+# The star in `zip(*...)` hands the items of a list over as separate inputs (week 8). So `zip` gets two lists, and it gives pairs.
 
 # %%
 # CORE: divide each row by its sum, and read two rows.
@@ -952,6 +957,8 @@ print("pairs in the training names:", f"{len(x):,d}")
 # **Notice:** 1,823 pairs cannot fill millions of cells. With 50,000 words there are 2.5 billion possible pairs.
 #
 # An n-gram model looks at the last n − 1 characters. A dictionary holds one `Counter` for each such beginning.
+#
+# `defaultdict(Counter)` is a dictionary that makes an empty `Counter` by itself when a new key is asked for. So no line has to check whether the key is already there.
 
 # %%
 # CORE: one n-gram model, for any n. This is one definition.
@@ -1001,7 +1008,7 @@ class NGram:
 # | Code | What it does |
 # |---|---|
 # | `__init__` | Counts what followed each beginning of n − 1 characters. |
-# | `defaultdict(Counter)` | A dictionary that makes an empty `Counter` by itself when a new beginning is asked for. So no line has to check whether the beginning is already there. |
+# | `defaultdict(Counter)` | The table. A new beginning gets an empty `Counter` by itself. |
 # | `split` | Cuts names into pairs of (beginning, next character). |
 # | `prob` | Add-k smoothing, for one next character. |
 # | `perplexity` | e to the average surprise. |

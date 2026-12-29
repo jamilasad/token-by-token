@@ -697,6 +697,8 @@ draw_backward(found, "All six gradients")
 # **Notice:** each box needed two things only: its own gradient and its local slopes. No box needed the whole formula. Read the result as a sentence: when `a` rises by one unit, `L` rises at the rate 12.
 #
 # **Check with a nudge.** The next function nudges one input at a time. We will use it all week.
+#
+# The star in `f(*up)` is new. It hands over the items of the list `up` as separate inputs, as if you had written `f(up[0], up[1])` and so on.
 
 # %%
 # CORE: gradients by nudging, for a function with several inputs.

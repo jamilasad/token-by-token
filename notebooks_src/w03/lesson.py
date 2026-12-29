@@ -1053,6 +1053,8 @@ draw_amounts(words, amount)
 # **Notice:** water words are positive and "loan" and "cash" are negative. "bank" is near the middle, a little on the money side.
 #
 # Now subtract from every word its shadow on this direction. What will happen to the cosine of "river" and "loan"?
+#
+# `amount[:, None]` adds an axis of size 1. The 8 numbers become a column with the shape (8, 1), so every row of `E` gets its own amount.
 
 # %%
 # CORE: remove the direction from every word.

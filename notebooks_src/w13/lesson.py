@@ -375,6 +375,19 @@ draw_rows([("the boats", [_dot(c) for c in "the boats"], BLUE, ids)])
 # ### A word tokenizer
 #
 # It is the same table with words as keys. A missing word becomes `[UNK]`, for "unknown". The word is lost.
+#
+# `re.findall(pattern, text)` gives a list of all pieces of the text that fit a **search pattern**. The pattern says what one piece may look like. It has signs of its own. Ours is `r"[\w']+|[^\w\s]"`:
+#
+# | Sign | What it means |
+# |---|---|
+# | `r"..."` | A text in which Python leaves every backslash alone. |
+# | `\w` | One letter, digit or underscore. |
+# | `\s` | One space, tab or line break. |
+# | `[...]` | One character from the list inside. `[\w']` is a letter, a digit or an apostrophe. |
+# | `[^...]` | One character that is **not** in the list. `[^\w\s]` is, for example, a punctuation mark. |
+# | `+` | One or more of the thing before it. |
+#
+# The bar in the middle of the pattern means "or". So a piece is a run of letters, digits and apostrophes, or else one punctuation mark.
 
 # %%
 # CORE: a word tokenizer.
@@ -395,19 +408,6 @@ def word_encode(text):
 # | `re.findall(...)` | Cuts a text into words and punctuation marks. |
 # | `["[UNK]"] + ...` | Entry 0 stands for every unknown word. |
 # | `word_to_id.get(w, 0)` | The number of the word, or 0 if it is missing. |
-#
-# **The signs of the pattern.** The text inside `re.findall` is a search pattern. It says what one piece may look like.
-#
-# | Sign | What it means |
-# |---|---|
-# | `r"..."` | A text in which Python leaves every backslash alone. |
-# | `\w` | One letter, digit or underscore. |
-# | `\s` | One space, tab or line break. |
-# | `[...]` | One character from the list inside. `[\w']` is a letter, a digit or an apostrophe. |
-# | `[^...]` | One character that is **not** in the list. `[^\w\s]` is, for example, a punctuation mark. |
-# | `+` | One or more of the thing before it. |
-#
-# The bar in the middle of the pattern means "or". So a piece is a run of letters, digits and apostrophes, or else one punctuation mark.
 
 # %%
 # CORE: two sentences.

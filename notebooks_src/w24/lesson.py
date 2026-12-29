@@ -306,6 +306,8 @@ print("Drawing tools are ready.")
 # We also need a way to know that our copy is right.
 #
 # A **configuration** is a short list of sizes. Five numbers describe GPT-2.
+#
+# `@dataclass` writes the `__init__` of a class for you. A line such as `n_layer: int = 12` gives a name, its type and its default.
 
 # %%
 # CORE: the five numbers. The defaults are GPT-2 small.
@@ -325,9 +327,6 @@ class GPTConfig:
 # | `n_layer` | number of blocks | 12 |
 # | `n_head` | attention heads in each block | 12 |
 # | `d_model` | width: numbers for each token | 768 |
-#
-# `@dataclass` writes the `__init__` for you.
-# The line `n_layer: int = 12` gives a name, its type and its default.
 #
 # We train a **tiny** copy. It has the same structure and smaller sizes.
 
