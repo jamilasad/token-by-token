@@ -247,7 +247,7 @@ print("✓ 7  BM25")
 #
 # <details><summary>Hint</summary>
 #
-# Progress runs from 0 to 1: `(step - warmup) / (total - warmup)`. The factor $\frac{1}{2}(1 + \cos(\pi \cdot \text{progress}))$ falls from 1 to 0.
+# Progress runs from 0 to 1: `(step - warmup) / (total - warmup)`. The factor $\frac{1}{2}(1 + \cos(\pi \cdot \text{progress}))$ falls from 1 to 0, because π is half a turn (week 3): the cosine goes from 1 to −1.
 #
 # </details>
 

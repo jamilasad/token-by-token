@@ -693,6 +693,8 @@ for s in (0, 39, 250, 499):
 # %% [markdown]
 # The rate rises until step 39. Then it falls to a small value at the last step.
 #
+# The number π is half a turn (week 3). While `part` goes from 0 to 1, the angle goes from 0° to 180°, and its cosine falls from 1 to −1.
+#
 # **Say first:** what are the five actions of one training step (week 21)?
 
 # %%
@@ -905,6 +907,8 @@ for _ in range(3):
 #
 # We test facts that the model must take from the prompt. First we look at the training documents.
 #
+# `pair_counts` stands with the drawing tools. It gives a table with one row for each name and one column for each city or drink. Each number says in how many documents the two stand together.
+#
 # Before you run it: did each name appear with each city in training?
 
 # %%
@@ -1035,6 +1039,8 @@ for fact in test_facts:
 # A test that only asks "does it run?" would pass it.
 #
 # Why does it survive? Attention can also look at the token's own position. Then a part of the token's own information still passes through.
+#
+# `own_weight` stands with the drawing tools too. It gives the average attention weight that a token puts on itself, over all blocks and heads.
 #
 # Before you run it: which model puts more attention weight on the token itself?
 

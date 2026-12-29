@@ -559,6 +559,38 @@
     var count = document.querySelector('[data-gloss-count]'); if (count) count.textContent = items.length;
   };
 
+  /* --------------------------------------------------------------- signs and letters, forms of Python
+     Two small reference lists, drawn from data like the glossary: assets/js/signs.js (how to read a sign, and
+     the letters with several jobs) and assets/js/pyref.js (the forms of Python that the notebooks use). Each row
+     names the week that explains it. */
+  function weekLink(id) { var w = CO.byId[id]; return w ? ' <a href="' + lessonHref(w) + '">' + CO.label(w) + '</a>' : ''; }
+  function ticks(t) { return esc(t).replace(/`([^`]+)`/g, '<code>$1</code>'); }
+  TBT.renderSigns = function (root) {
+    root = document.querySelector(root); var S = window.SIGNS; if (!root || !S) return;
+    var html = '<dl class="gloss signs">' + (S.signs || []).map(function (g) {
+      return '<div><dt>\\(' + esc(g.sign) + '\\)</dt><dd><b>' + esc(g.say) + ':</b> ' + ticks(g.means) + '.' + weekLink(g.week) + '</dd></div>';
+    }).join('') + '</dl>';
+    if ((S.letters || []).length) html += '<h3>One letter, several jobs</h3><dl class="gloss signs">' + S.letters.map(function (g) {
+      return '<div><dt>\\(' + esc(g.letter) + '\\)</dt><dd><ul>' + g.jobs.map(function (j) { return '<li>' + ticks(j.job) + weekLink(j.week) + '</li>'; }).join('') + '</ul></dd></div>';
+    }).join('') + '</dl>';
+    root.innerHTML = html; TBT.math(root);
+  };
+  TBT.renderPyRef = function (root, input) {
+    root = document.querySelector(root); input = document.querySelector(input); var P = window.PYREF; if (!root || !P) return;
+    function draw() {
+      var q = (input && input.value || '').trim().toLowerCase();
+      var html = (P.groups || []).map(function (g) {
+        var rows = g.rows.filter(function (r) { return !q || (r.form + ' ' + r.means + ' ' + (r.example || '')).toLowerCase().indexOf(q) >= 0; });
+        return rows.length ? '<h2>' + esc(g.title) + '</h2><dl class="gloss pyref">' + rows.map(function (r) {
+          return '<div><dt><code>' + esc(r.form) + '</code></dt><dd>' + ticks(r.means) + weekLink(r.week) + (r.example ? '<code class="ex">' + esc(r.example) + '</code>' : '') + '</dd></div>';
+        }).join('') + '</dl>' : '';
+      }).join('');
+      root.innerHTML = html || '<p class="empty">No form matches “' + esc(q) + '”.</p>';
+    }
+    if (input) input.addEventListener('input', draw); draw();
+    var count = document.querySelector('[data-pyref-count]'); if (count) count.textContent = (P.groups || []).reduce(function (n, g) { return n + g.rows.length; }, 0);
+  };
+
   /* --------------------------------------------------------------- movement
      A lesson page moves a little, to show order and to answer the reader. This only adds and removes classes;
      the animations are at the end of site.css ("movement"), and the rules are in tools/AUTHORING.md.

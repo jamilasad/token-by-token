@@ -814,6 +814,8 @@ for y0 in [0.0, 1e-6, 0.1]:
 # **Why now:** one exact step needs all the data. That is too expensive.
 #
 # Our data are the 64 points of the lesson page. We fit a line $wx + b$ to them. `w` is the slope of the line, and `b` is its **intercept**, its height at $x = 0$.
+#
+# Two helpers from the drawing cell make the random numbers of the lesson page. `page_random(21)` gives a function, here called `u`. `page_normal(u)` gives one number from the bell curve.
 
 # %%
 # CORE: make the 64 points of the lesson page.

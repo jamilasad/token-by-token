@@ -50,7 +50,8 @@ for _ in range(200):
     assert w @ other >= w @ delta - 1e-12, "found a more damaging change than yours"
 for d in (10, 1000):
     u = np.ones(d) / np.sqrt(d)                                 # a weight vector of length 1 in every case
-    print("d = %4d   worst-case drop %.2f   typical drop from random changes %.2f" % (d, score_drop(u, 0.1), np.abs((r.choice([-0.1, 0.1], (500, d)) @ u)).mean()))
+    print(f"d = {d:4d}   worst-case drop {score_drop(u, 0.1):.2f}"
+          f"   typical drop from random changes {np.abs((r.choice([-0.1, 0.1], (500, d)) @ u)).mean():.2f}")
 assert np.isclose(score_drop(np.ones(1000) / np.sqrt(1000), 0.1), 0.1 * np.sqrt(1000)), "check score_drop"
 print("✓ Exercise 1   the worst case grows with the number of inputs, random change does not")
 
@@ -87,7 +88,8 @@ assert X_adv.shape == X.shape and not X_adv.requires_grad, "return a detached te
 assert torch.allclose((X_adv - X).abs().max(), torch.tensor(0.3), atol=1e-5), "no coordinate may move by more than eps"
 assert all(p.grad is None or p.grad.abs().sum() == 0 for p in net.parameters()), "the attack left gradients in the model"
 assert accuracy(X_adv) < accuracy(X) - 0.2, "the attack should hurt accuracy clearly"
-print("✓ Exercise 2   accuracy %.2f clean, %.2f attacked" % (accuracy(X), accuracy(X_adv)))
+print(f"✓ Exercise 2   accuracy {accuracy(X):.2f} clean,"
+      f" {accuracy(X_adv):.2f} attacked")
 
 # %% [markdown]
 # ## Exercise 3 · What does an alarm mean?
@@ -118,7 +120,8 @@ def monitor_report(scores_ok, scores_bad, threshold, base_rate):
 r = np.random.default_rng(0)
 ok, bad = r.normal(0, 1, 200_000), r.normal(3, 1, 200_000)
 d, f, p = monitor_report(ok, bad, 2.0, base_rate=0.001)
-print("threshold 2.0, one bad transcript in a thousand:  detection %.2f   false alarms %.3f   precision %.3f" % (d, f, p))
+print(f"threshold 2.0, one bad transcript in a thousand:  detection {d:.2f}"
+      f"   false alarms {f:.3f}   precision {p:.3f}")
 assert 0.83 < d < 0.85 and 0.021 < f < 0.025, "check the two rates"
 assert 0.03 < p < 0.045, "at this base rate nearly all alarms should be false"
 assert monitor_report(ok, bad, 2.0, base_rate=0.5)[2] > 0.95, "with half of traffic bad, precision should be high"
@@ -145,8 +148,9 @@ def upper_bound(n, confidence=0.95):
 # %%
 for n in (10, 100, 1000):
     p = upper_bound(n)
-    assert np.isclose((1 - p) ** n, 0.05), "check the equation for n = %d" % n
-    print("0 failures in %4d tries: the failure rate could still be as high as %.4f   (3/n = %.4f)" % (n, p, 3 / n))
+    assert np.isclose((1 - p) ** n, 0.05), f"check the equation for n = {n}"
+    print(f"0 failures in {n:4d} tries: the failure rate could still be"
+          f" as high as {p:.4f}   (3/n = {3 / n:.4f})")
 assert abs(upper_bound(1000) - 0.003) < 1e-4
 print("✓ Exercise 4   the rule of thumb is 3 divided by n, and it assumes your tries resemble real use")
 
@@ -155,7 +159,9 @@ print("✓ Exercise 4   the rule of thumb is 3 divided by n, and it assumes your
 #
 # The arrays below hold activations (numbers inside the model) of a pretend model for 600 inputs. Feature `A` really is written in the activations. Feature `B` is random and unrelated to them.
 #
-# Write `probe_accuracy(acts, labels, n_train)`: fit a linear probe by ridge regression on the first `n_train` rows, with labels mapped to -1 and +1 and a penalty of 1.0, and return the accuracy on the **remaining** rows. Then write `probe_with_control(acts, labels, n_train, rng)`: return the probe's accuracy minus the accuracy of the same probe fitted on **shuffled** labels. The lesson used a different control: an untrained network.
+# Write `probe_accuracy(acts, labels, n_train)`: fit a linear probe by ridge regression on the first `n_train` rows, with labels mapped to -1 and +1 and a penalty of 1.0, and return the accuracy on the **remaining** rows. The formula for such a fit has an inverse in it. A short box on the inverse and on `solve` is in research week 42 (practice notebook, exercise 5).
+#
+# Then write `probe_with_control(acts, labels, n_train, rng)`: return the probe's accuracy minus the accuracy of the same probe fitted on **shuffled** labels. The lesson used a different control: an untrained network.
 
 # %%
 def probe_accuracy(acts, labels, n_train):
@@ -178,11 +184,11 @@ r = np.random.default_rng(0)
 feat_a, feat_b = r.integers(0, 2, 600), r.integers(0, 2, 600)
 acts = r.normal(size=(600, 100)) + 2.5 * np.outer(feat_a, r.normal(size=100) / 10)
 acc_a, acc_b = probe_accuracy(acts, feat_a, 300), probe_accuracy(acts, feat_b, 300)
-print("held-out probe accuracy:  A %.2f   B %.2f" % (acc_a, acc_b))
+print(f"held-out probe accuracy:  A {acc_a:.2f}   B {acc_b:.2f}")
 assert acc_a > 0.75 and 0.38 < acc_b < 0.62, "A should be readable and B should be at chance. Did you test on held-out rows?"
 gap_a, gap_b = probe_with_control(acts, feat_a, 300, np.random.default_rng(1)), probe_with_control(acts, feat_b, 300, np.random.default_rng(1))
 assert gap_a > 0.2 and abs(gap_b) < 0.15, "the gap to the shuffled control should be large for A and small for B"
-print("✓ Exercise 5   gap to control:  A %+.2f   B %+.2f" % (gap_a, gap_b))
+print(f"✓ Exercise 5   gap to control:  A {gap_a:+.2f}   B {gap_b:+.2f}")
 
 # %% [markdown]
 # ## Exercise 6 · Edit a fact, then audit the edit

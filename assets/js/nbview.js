@@ -49,7 +49,8 @@
       if (/^>\s?/.test(l)) { var bq = []; while (i < lines.length && /^>\s?/.test(lines[i])) bq.push(lines[i++].replace(/^>\s?/, '')); out.push('<blockquote>' + md(bq.join('\n')) + '</blockquote>'); continue; }
       if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) { var ls = listAt(i, /^(\s*)/.exec(l)[1].length); out.push(ls.html); i = ls.next; continue; }
       if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1])) {
-        var row = function (x) { return x.trim().replace(/^\||\|$/g, '').split('|').map(function (c) { return c.trim(); }); };
+        /* a bar with a backslash in front (\|) belongs to the cell: it does not end it */
+        var row = function (x) { return x.trim().replace(/\\\|/g, '\u0001').replace(/^\||\|$/g, '').split('|').map(function (c) { return c.trim().replace(/\u0001/g, '|'); }); };
         var th = row(l), t = '<div class="table-scroll"><table><thead><tr>' + th.map(function (c) { return '<th>' + inline(c) + '</th>'; }).join('') + '</tr></thead><tbody>'; i += 2;
         while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { t += '<tr>' + row(lines[i]).map(function (c) { return '<td>' + inline(c) + '</td>'; }).join('') + '</tr>'; i++; }
         out.push(t + '</tbody></table></div>'); continue;
@@ -67,6 +68,7 @@
     var html = '<div class="nb-top"><div><p class="eyebrow"><a href="' + TBT.lessonHref(w) + '">' + CO.label(w) + ': ' + esc(w.title) + '</a></p>' +
       '<nav class="nb-tabs" aria-label="Notebooks for this week">' + ['lesson', 'practice', 'solutions'].map(function (k) { return '<a href="viewer.html?nb=' + id + '/' + k + '"' + (k === kind ? ' aria-current="page"' : '') + '>' + names[k] + '</a>'; }).join('') + '</nav></div>' +
       '<span class="nb-actions">' + (TBT.colab(id, kind) ? '<a class="btn primary" href="' + TBT.colab(id, kind) + '" rel="noopener">Open in Colab</a>' : '') + '<a class="btn" href="notebooks/' + id + '/' + kind + '.ipynb" download>Download .ipynb</a></span></div>';
+    html += '<p class="nb-help">A form of Python that you do not know? Look it up in <a href="python.html">the Python you meet in this course</a>.</p>';
     if (kind === 'practice') html += '<p class="callout key"><span class="callout-title">This one is meant to be run</span>Reading a practice notebook teaches little. ' + (TBT.colab(id, kind) ? 'Open it in Colab, or download it and open it in Jupyter, and' : 'Download it, open it in Jupyter and') + ' replace each <code>raise NotImplementedError</code> with your own code until the check cells pass.</p>';
     (nbj.cells || []).forEach(function (c) {
       var src = Array.isArray(c.source) ? c.source.join('') : (c.source || '');

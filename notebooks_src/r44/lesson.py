@@ -612,7 +612,9 @@ print(f"p = 0.6, 41 votes: {majority(0.6, 41):.2f}")
 print(f"p = 0.4, 41 votes: {majority(0.4, 41):.2f}")
 
 # %% [markdown]
-# For three votes the sum is $3 \times 0.6^2 \times 0.4 + 0.6^3 = 0.432 + 0.216 = 0.648$. Voting helps when $p$ is over one half and hurts when it is under.
+# For three votes the sum is $3 \times 0.6^2 \times 0.4 + 0.6^3 = 0.432 + 0.216 = 0.648$. The first 3 counts the ways in which two of three votes are right: right-right-wrong, right-wrong-right and wrong-right-right. In the code, `math.comb(3, 2)` gives this 3.
+#
+# Voting helps when $p$ is over one half and hurts when it is under.
 #
 # Real wrong answers often differ. **Predict:** keep $p = 0.4$, but spread the wrong answers over 5 values. What does a vote of 41 do now?
 
@@ -644,8 +646,11 @@ for wrong in [1, 2, 3, 9]:
 # Our puzzle: which of these numbers add up to the target?
 
 # %%
-# PICTURE: the puzzle. Only draws.
+# CORE: the puzzle: six numbers and a target.
 NUMBERS, TARGET = [26, 19, 13, 9, 4, 3], 29
+
+# %%
+# PICTURE: the puzzle. Only draws.
 draw_rows([NUMBERS, [TARGET]], ["numbers", "target"], "Which numbers add up to 29?",
           marks=[{}, {0: AMBER}])
 
@@ -851,6 +856,7 @@ ways = [("one chain", single, N),
 # %%
 # CORE: print the table.
 for name, acc, tokens in ways:
+    # chr(10) is a line break: some names have one, and here it becomes a space
     print(f"{name.replace(chr(10), ' '):<24} right {acc:.2f}   tokens {tokens:.0f}")
 
 # %%

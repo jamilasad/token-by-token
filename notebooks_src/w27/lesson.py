@@ -910,6 +910,8 @@ draw_options(options, totals, means)
 #
 # For programs there is a better judge than similar text: run them.
 # Three answers to "return the median of a list" follow.
+# The **median** is the value in the middle, after sorting.
+# With an even number of values it lies halfway between the middle two.
 # Real harnesses run such code in a closed **sandbox** with a time limit.
 
 # %%
@@ -997,7 +999,10 @@ draw_hills([("100 questions", d100), ("400 questions", d400)])
 #
 # $$SE = \sqrt{\frac{p(1-p)}{n}}$$
 #
+# Here $p(1-p)$ is the variance of one right-or-wrong answer (week 5).
+#
 # The range $p \pm 1.96 \, SE$ is an approximate **95% confidence interval**.
+# The number 1.96 comes from the bell curve of week 5.
 # If we repeat the whole test many times, about 95% of such intervals hold the truth.
 # For 80% on 500 questions, $SE = \sqrt{0.8 \times 0.2 / 500} = 0.018$.
 
@@ -1022,6 +1027,9 @@ for n in [100, 500, 2000]:
           f"formula {math.sqrt(0.8 * 0.2 / n):.4f}   95% in {lo:.3f} to {hi:.3f}")
 
 # %% [markdown]
+# `rng.binomial(n, 0.80, size=20000)` runs 20,000 tests of `n` questions and counts the right answers.
+# `np.percentile` gives the two ends of the middle 95%.
+#
 # The measured spread and the formula agree. The spread falls as $n$ grows.
 #
 # How many questions give an interval of plus or minus 2 points at 80%?

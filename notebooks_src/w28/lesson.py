@@ -1288,7 +1288,8 @@ for (title, xy), w in zip(maps, lines):
     right = (np.c_[xy, np.ones(32)] @ w > 0) == (is_bad == 1)
     wrong = [a for a, ok, l in zip(pos + neg, right, labeled) if not ok and not l]
     print(f"{title:28s} {right[~labeled].sum():2d} of 22 right.  wrong: {wrong}")
-print("line in the pretrained map: %.2fx %+.2fy %+.2f = 0" % tuple(lines[1]))
+w_x, w_y, w_1 = lines[1]
+print(f"line in the pretrained map: {w_x:.2f}x {w_y:+.2f}y {w_1:+.2f} = 0")
 
 # %%
 # PICTURE: this cell only draws. Look at the figure, not the code.
@@ -1616,6 +1617,7 @@ show("weighted loss", metrics(predict(weighted, rare_test)[0], rare_test[2]))
 #
 # There is a second tool that needs no new training: move the threshold.
 # First look at the scores of the plain model.
+# The **median** is the middle one: half of the scores are lower, and half are higher.
 
 # %%
 # CORE: the plain model's scores.

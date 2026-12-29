@@ -326,6 +326,9 @@ class GPTConfig:
 # | `n_head` | attention heads in each block | 12 |
 # | `d_model` | width: numbers for each token | 768 |
 #
+# `@dataclass` writes the `__init__` for you.
+# The line `n_layer: int = 12` gives a name, its type and its default.
+#
 # We train a **tiny** copy. It has the same structure and smaller sizes.
 
 # %%
@@ -731,6 +734,8 @@ print(f"10,000 tokens and width 100 save {10_000 * 100:,}")
 # Each block adds two vectors to the residual stream. So 12 blocks add 24 vectors.
 #
 # Take random vectors of 400 numbers, each with spread 1. Add them one after the other.
+#
+# `page_random(4)` gives the random numbers of the lesson page. `random.normal()` draws the next one.
 #
 # **Guess first:** after 24 additions, is the spread about 1, about 5 or about 24?
 

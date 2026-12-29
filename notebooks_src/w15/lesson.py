@@ -357,7 +357,7 @@ draw_names(names)
 
 # %%
 # CORE: give every symbol a number. The dot is number 0.
-symbols = ["."] + [chr(ord("a") + i) for i in range(26)]
+symbols = list(".abcdefghijklmnopqrstuvwxyz")      # a list of 27 symbols: the dot, then a to z
 stoi = {s: i for i, s in enumerate(symbols)}
 V = len(symbols)
 print(V, "symbols;  '.' ->", stoi["."], "  a ->", stoi["a"], "  z ->", stoi["z"])
@@ -383,7 +383,7 @@ for k in [1, 2, 3, 5]:
 seen_all = set()
 for name in names:
     padded = "..." + name
-    seen_all |= {padded[i:i + 3] for i in range(len(name) + 1)}
+    seen_all |= {padded[i:i + 3] for i in range(len(name) + 1)}    # |= adds these items to the set
 print(f"contexts that occur: {len(seen_all)} of {V ** 3:,}")
 
 # %%
@@ -643,6 +643,8 @@ print("PyTorch:", f"{sum(p.numel() for p in model.parameters()):,}")
 # ### The first loss
 #
 # The loss takes the probability of the target in each row. It is the average of minus its log.
+#
+# The line `p[torch.arange(5), Ytr[:5]]` takes one item from each row (week 10): row 0 at `Ytr[0]`, row 1 at `Ytr[1]`, and so on.
 # A model that knows nothing gives each symbol 1/27. Its loss is log 27.
 
 # %%

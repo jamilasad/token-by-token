@@ -6,6 +6,8 @@
      'w05-3'  softmax and logits
      'w05-4'  entropy and cross-entropy
      'w05-5'  maximum likelihood and KL
+     'w05-6'  spread and standard error
+     'w05-7'  the bell curve
    Entry: { week: 'w05', hash: section id in lessons/w05-probability.html, short, title, points: [three html strings],
             caption, fig: function (figureElement) }. assets/js/recaps.js has five finished examples.
    A lesson that links to these ideas loads this file after recaps.js. */
@@ -89,7 +91,7 @@ Object.assign(window.RECAPS, (function () {
       points: [
         '\\(P(A \\mid \\kt{B})\\): keep only the cases that match <span class="k k-t">what you know</span>, B. Then divide by how many are left.',
         '<b>The order matters.</b> Bayes’ rule turns it around: \\(P(A \\mid \\kt{B}) = \\dfrac{P(\\kt{B} \\mid A)\\,P(A)}{\\kt{P(B)}}\\)',
-        '<b>In a chain, chances multiply:</b> 0.20 × 0.05 × 0.30 = 0.003 for “the cat sat”.'
+        '<b>Chances multiply</b> in a chain, and also for independent events: 0.5 × 0.5 = 0.25. <b>“At least one”</b> is 1 minus “none”. Three tries, each with the chance 0.2: 1 − 0.8³ = 0.488.'
       ],
       caption: 'Choose what you know, and see which of the 100 days stay.',
       fig: function (el) {
@@ -234,6 +236,66 @@ Object.assign(window.RECAPS, (function () {
             VZ.text(ctx, 'average −ln p', P.x + P.w / 2, Math.max(17, P.y + 12), { size: 12, align: 'center', color: C.rose });
             VZ.text(ctx, 'θ = ' + nd(th) + ':  average ' + nd(nll(th), 3) + ' nats', s.w / 2, 174, { size: 12.5, align: 'center', weight: 700, color: best ? C.green : C.amber });
             VZ.text(ctx, 'lowest: 0.611 at θ = 0.70', s.w / 2, 192, { size: 12, align: 'center', color: C.green });
+          } });
+      }
+    },
+
+    'w05-6': {
+      week: 'w05', hash: 'spread', short: 'Spread and standard error', title: 'Spread and standard error',
+      points: [
+        'Square the distances from the average and average them: the <b>variance</b> \\(\\sigma^2\\). Its root \\(\\kb{\\sigma}\\), the <b>standard deviation</b>, is the typical distance from the average.',
+        'A yes-or-no result that is right with the chance \\(\\kx{p}\\) has the variance \\(\\kx{p}(1 - \\kx{p})\\). The average of \\(n\\) such results has the spread \\(\\sqrt{\\kx{p}(1 - \\kx{p})/n}\\).',
+        '<b>Variances of independent draws add,</b> also for a difference. So an average of \\(n\\) draws has the spread \\(\\kb{\\sigma} / \\sqrt{n}\\). This is its <b>standard error</b>, also called typical error.'
+      ],
+      caption: 'Each question is right with the chance 0.8. Change the number of questions.',
+      fig: function (el) {
+        var N = [1, 25, 100, 400, 1600];
+        VZ.stage(el, { height: 184, testWidths: W, state: { i: 2 },
+          controls: [{ type: 'slider', key: 'i', label: 'Questions', min: 0, max: 4, step: 1, value: 2, fmt: function (v) { return big(N[Math.round(v)]); } }],
+          draw: function (ctx, s, st) {
+            var n = N[Math.round(st.i)], e = 0.4 / Math.sqrt(n), x0 = 20, x1 = s.w - 20, y = 74;
+            function X(v) { return x0 + (v - 0.3) / 1 * (x1 - x0); }
+            VZ.text(ctx, 'the score, and one typical error to each side', s.w / 2, 17, { size: 12, align: 'center', color: C.dim });
+            VZ.line(ctx, X(0.3), y, X(1.3), y, { color: C.axis, width: 1.5 });
+            [0.4, 0.6, 0.8, 1, 1.2].forEach(function (v) {
+              VZ.line(ctx, X(v), y - 4, X(v), y + 4, { color: C.axis, width: 1.5 });
+              VZ.text(ctx, VZ.fmt(v, 1), X(v), y + 17, { size: 11.5, align: 'center', color: v === 0.8 ? C.blue : C.dim, weight: v === 0.8 ? 700 : 400 });
+            });
+            VZ.rrect(ctx, X(0.8 - e), y - 26, Math.max(3, X(0.8 + e) - X(0.8 - e)), 14, 3, { fill: C.violet });
+            VZ.line(ctx, X(0.8), y - 34, X(0.8), y + 5, { color: C.blue, width: 2.5 });
+            VZ.text(ctx, 'one question: √(0.8 × 0.2) = 0.4', s.w / 2, 121, { size: 12.5, align: 'center' });
+            VZ.text(ctx, n === 1 ? 'typical error: 0.4' : 'typical error: 0.4 ÷ √' + big(n) + ' = ' + VZ.fmt(e, 2), s.w / 2, 144, { size: 13.5, weight: 700, align: 'center', color: C.violet });
+            VZ.text(ctx, '4 times the questions: half the error', s.w / 2, 166, { size: 12, align: 'center', color: C.dim });
+          } });
+      }
+    },
+
+    'w05-7': {
+      week: 'w05', hash: 'bell', short: 'The bell curve', title: 'The bell curve',
+      points: [
+        'Averages of many independent draws make a <b>bell curve</b> (normal distribution), whatever one draw looks like. Middle results can happen in many ways.',
+        'About <b>68 of 100</b> averages lie within one <span class="k k-b">typical error</span>, and about <b>95 of 100</b> within two. Exactly 95.0 lie within 1.96.',
+        'The share of results below a place is the <b>area</b> under the curve up to that place.'
+      ],
+      caption: 'Move the distance from the middle, and read the share inside.',
+      fig: function (el) {
+        /* the area under the curve within k typical errors of the middle, by adding thin strips */
+        function inside(k) { var n = 400, h = k / n, t = 0, i; for (i = 0; i < n; i++) { var u = (i + 0.5) * h; t += Math.exp(-u * u / 2) * h; } return 2 * t / Math.sqrt(2 * Math.PI); }
+        VZ.stage(el, { height: 196, testWidths: W, state: { k: 1 },
+          controls: [{ type: 'slider', key: 'k', label: 'Distance', min: 0.5, max: 3, step: 0.02, value: 1, fmt: function (v) { return nd(v); } }],
+          draw: function (ctx, s, st) {
+            var k = st.k, base = 124, top = 20, x0 = 12, w = s.w - 24, i, pts;
+            function X(v) { return x0 + (v + 3.4) / 6.8 * w; }
+            function Y(v) { return base - Math.exp(-v * v / 2) * (base - top); }
+            pts = [[X(-k), base]]; for (i = 0; i <= 60; i++) { var v = -k + 2 * k * i / 60; pts.push([X(v), Y(v)]); } pts.push([X(k), base]);
+            VZ.poly(ctx, pts, { fill: VZ.alpha(C.violet, 0.35) });
+            pts = []; for (i = 0; i <= 120; i++) { var q = -3.4 + 6.8 * i / 120; pts.push([X(q), Y(q)]); }
+            VZ.poly(ctx, pts, { stroke: C.violet, width: 2.6, close: false });
+            VZ.line(ctx, x0, base, x0 + w, base, { color: C.axis, width: 1.5 });
+            [-3, -2, -1, 0, 1, 2, 3].forEach(function (t) { VZ.line(ctx, X(t), base, X(t), base + 4, { color: C.axis, width: 1.5 }); VZ.text(ctx, nd(t, 0), X(t), base + 14, { size: 11.5, align: 'center', color: C.dim }); });
+            [-k, k].forEach(function (t) { VZ.line(ctx, X(t), Y(t), X(t), base, { color: C.ink, width: 1.6 }); });
+            VZ.text(ctx, 'typical errors from the middle', s.w / 2, base + 31, { size: 11.5, align: 'center', color: C.dim });
+            VZ.text(ctx, 'inside: ' + VZ.fmt(100 * inside(k), 1) + ' of 100', s.w / 2, 178, { size: 14.5, weight: 700, align: 'center' });
           } });
       }
     }

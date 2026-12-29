@@ -43,7 +43,8 @@ acc = np.array([[0.9, 0.2, 0.3],
 assert np.isclose(forgetting(acc), 0.35), "task 0 lost 0.5 and task 1 lost 0.2, so the average is 0.35"
 assert np.isclose(final_average(acc), (0.4 + 0.6 + 0.9) / 3)
 frozen = np.array([[0.9, 0.2, 0.3]] * 3)
-print("a model that never learns the later tasks:  forgetting %.2f,  final average %.2f" % (forgetting(frozen), final_average(frozen)))
+print("a model that never learns the later tasks:  "
+      f"forgetting {forgetting(frozen):.2f},  final average {final_average(frozen):.2f}")
 assert forgetting(frozen) == 0
 print("✓ Exercise 1   zero forgetting is easy if you stop learning, so always report both numbers")
 
@@ -96,13 +97,21 @@ r = np.random.default_rng(0)
 first, seen, second = r.random(200_000) < 0.8, r.random(200_000) < 0.6, r.random(200_000) < 0.8
 assert abs((first | (seen & second)).mean() - effective_accuracy(0.8, 0.6)) < 0.005, "does not match a simulation"
 for n in (10, 100):
-    print("%3d steps, finished 80%% of the time: each step must be right with probability %.4f" % (n, needed_step_accuracy(n, 0.8)))
+    print(f"{n:3d} steps, finished 80% of the time: each step must be right with "
+          f"probability {needed_step_accuracy(n, 0.8):.4f}")
 print("✓ Exercise 3")
 
 # %% [markdown]
 # ## Exercise 4 · Can your experiment see the effect?
 #
-# You will compare two methods with `seeds` runs each. Single runs of one method vary with standard deviation `sd`. Write `detectable(sd, seeds)`: roughly the smallest true difference you would detect most of the time. Use the common rule of thumb: 2.8 times the standard error of the difference, where that standard error is $\sqrt{2\,sd^2/seeds}$.
+# You will compare two methods with `seeds` runs each. Single runs of one method vary with standard deviation `sd`. The difference of the two averages varies too. Its standard error is $\sqrt{2\,sd^2/seeds}$.
+#
+# How large must a true difference be, so that you usually see it? Count in standard errors:
+#
+# - **1.96 to rule out luck.** Without any true difference, 95 of 100 measured differences lie within 1.96 standard errors of zero. So yours has to be larger.
+# - **0.84 to find a real effect in 80 of 100 tries.** Your measured difference falls a little above or below the true one. In 80 of 100 tries it is above it, or at most 0.84 standard errors below it.
+#
+# Together this is 1.96 + 0.84 = 2.8. Write `detectable(sd, seeds)`: 2.8 times the standard error of the difference.
 #
 # Then write `seeds_for(sd, effect)`: the smallest whole number of seeds for which `detectable` is at most `effect`.
 
@@ -120,13 +129,15 @@ def seeds_for(sd, effect):
 # %%
 for sd, effect in [(0.01, 0.02), (0.01, 0.01), (0.03, 0.01)]:
     k = seeds_for(sd, effect)
-    print("run-to-run spread %.2f, effect to detect %.2f:  %3d seeds per method" % (sd, effect, k))
+    print(f"run-to-run spread {sd:.2f}, effect to detect {effect:.2f}:"
+          f"  {k:3d} seeds per method")
     assert detectable(sd, k) <= effect + 1e-9 and (k == 1 or detectable(sd, k - 1) > effect), "not the smallest number of seeds"
 r = np.random.default_rng(0)
 k = seeds_for(1.0, 1.0)
 a, b = r.normal(0, 1, (4000, k)), r.normal(1.0, 1, (4000, k))
 found = ((b.mean(1) - a.mean(1)) > 1.96 * np.sqrt(2 / k)).mean()
-print("simulated: with %d seeds a true effect of one standard deviation is found %.0f%% of the time" % (k, 100 * found))
+print(f"simulated: with {k} seeds a true effect of one standard deviation is found "
+      f"{100 * found:.0f}% of the time")
 assert 0.75 < found < 0.85, "the rule should give about 80 percent"
 print("✓ Exercise 4   half the effect needs four times the seeds")
 
@@ -251,7 +262,7 @@ assert results["before"].mean() > 0.6, "the network should learn task A first"
 assert results["naive_old"].mean() < results["before"].mean() - 0.1, "naive training should forget: did you copy the network?"
 assert results["replay_old"].mean() > results["naive_old"].mean(), "the buffer should help the old task"
 for name, v in results.items():
-    print("%-11s mean %.3f   per seed %s" % (name, v.mean(), v.round(3).tolist()))
+    print(f"{name:<11} mean {v.mean():.3f}   per seed {v.round(3).tolist()}")
 print("verdict on the hypothesis:", decide(hypothesis, **results))
 print("✓ Exercise 6   whatever the verdict says, you can now write it down with its conditions")
 

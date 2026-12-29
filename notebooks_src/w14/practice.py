@@ -207,33 +207,48 @@ print("✓ Exercise 6   every word's nearest neighbor is in its own group")
 # %% [markdown]
 # ## Exercise 7 · Project to two dimensions
 #
-# Write PCA. Given a NumPy array `X` of shape `(n, d)`, return the projection onto the two directions of largest spread, of shape `(n, 2)`, and the fraction of the total variance that these two directions keep.
+# The lesson drew 16 numbers per word as a flat picture. Such a picture takes two steps.
+#
+# The first step finds the two directions where the points spread most. It is given below, as `two_directions(X)`. Week 30 explains the tool inside it.
+#
+# The second step is yours, and it is week 3. Write `project_2d(X, directions)`. `X` is a NumPy array of shape `(n, d)`: `n` points with `d` numbers each. `directions` has shape `(2, d)`: two arrows of length 1.
+#
+# 1. Move the center of the points to zero: subtract the mean of every column.
+# 2. Take the dot product of every centered point with each of the two directions.
+#
+# Return the result. It has shape `(n, 2)`.
 #
 # <details><summary>Hint</summary>
 #
-# Subtract the column means. `U, S, Vt = np.linalg.svd(X, full_matrices=False)`. The directions are the rows of `Vt`, and the variance along each is proportional to `S ** 2`.
+# `X.mean(axis=0)` gives the mean of every column. One matrix product does all the dot products at once: the centered points, then `@`, then `directions.T`.
 #
 # </details>
 
 # %%
-def pca_2d(X):
+def two_directions(X):
+    """Given. The two directions where the points spread most: two rows of length 1."""
+    centered = X - X.mean(axis=0)
+    U, S, Vt = np.linalg.svd(centered, full_matrices=False)          # the tool of week 30
+    return Vt[:2]
+
+def project_2d(X, directions):
     ### BEGIN SOLUTION
-    X = X - X.mean(axis=0)
-    U, S, Vt = np.linalg.svd(X, full_matrices=False)
-    return X @ Vt[:2].T, (S[:2] ** 2).sum() / (S ** 2).sum()
+    centered = X - X.mean(axis=0)
+    return centered @ directions.T
     ### END SOLUTION
 
 # %%
 r = np.random.default_rng(1)
 flat = r.normal(size=(200, 2)) @ r.normal(size=(2, 6)) + 5.0        # points on a tilted plane in 6 dimensions, away from the origin
-xy, share = pca_2d(flat)
+xy = project_2d(flat, two_directions(flat))
 assert xy.shape == (200, 2), "two numbers per point"
-assert share > 0.9999, "these points lie on a plane, so two directions should keep everything (did you subtract the mean?)"
-assert abs(xy.mean(axis=0)).max() < 1e-8, "the projection should be centered"
+assert abs(xy.mean(axis=0)).max() < 1e-8, "the projection should be centered (did you subtract the mean of every column?)"
+assert xy.var(axis=0).sum() / flat.var(axis=0).sum() > 0.9999, "these points lie on a plane, so two directions should keep everything"
 assert xy[:, 0].var() >= xy[:, 1].var(), "the first direction should have the larger spread"
 d_before = np.linalg.norm(flat[0] - flat[1]); d_after = np.linalg.norm(xy[0] - xy[1])
 assert np.isclose(d_before, d_after), "for points on a plane, distances should be kept"
-_, share_words = pca_2d(W.numpy())
+words_2d = project_2d(W.numpy(), two_directions(W.numpy()))
+share_words = words_2d.var(axis=0).sum() / W.numpy().var(axis=0).sum()
 print(f"✓ Exercise 7   two directions keep {share_words:.0%} of the variance of your word vectors")
 
 # %% [markdown]

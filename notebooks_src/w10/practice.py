@@ -21,7 +21,7 @@ _ = torch.manual_seed(0)
 # %% [markdown]
 # ## Exercise 1 · Standardize the columns
 #
-# Given a float tensor `x` of shape `(n, d)`, return a tensor of the same shape in which every column has mean 0 and standard deviation 1. Use no loops. Use `unbiased=False` when you compute the standard deviation. The call `x.std(dim=0, unbiased=False)` gives the standard deviation of each column: the typical distance of its numbers from their mean.
+# Given a float tensor `x` of shape `(n, d)`, return a tensor of the same shape in which every column has mean 0 and standard deviation 1. Use no loops. Use `unbiased=False` when you compute the standard deviation. The call `x.std(dim=0, unbiased=False)` gives the standard deviation of each column: the typical distance of its numbers from their mean. It divides by n. Without `unbiased=False`, PyTorch divides by n − 1, because a few numbers lie closer to their own average than to the true one (week 5).
 #
 # <details><summary>Hint</summary>
 #
@@ -201,7 +201,7 @@ print("✓ Exercise 5")
 #
 # <details><summary>Hint</summary>
 #
-# For the validation set, one big batch is enough: `xv, yv = next(iter(DataLoader(val_set, batch_size=len(val_set))))`.
+# For the validation set, one big batch is enough: `xv, yv = next(iter(DataLoader(val_set, batch_size=len(val_set))))`. Here `iter` starts a walk through the batches, and `next` takes the first one.
 #
 # </details>
 

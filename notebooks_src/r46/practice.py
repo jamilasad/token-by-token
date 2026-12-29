@@ -21,7 +21,7 @@ np.random.seed(0)
 #
 # $$w = P^\top (P P^\top)^{-1} y$$
 #
-# for a feature matrix $P$ with one row per example. Write `min_norm_fit(P, y)`. Do not call `lstsq` or `pinv`.
+# for a feature matrix $P$ with one row per example. The small −1 is the **inverse**: the matrix that undoes another one. The box in research week 42 explains it (practice notebook, exercise 5). `np.linalg.solve(A, B)` gives $A^{-1}B$ directly. Write `min_norm_fit(P, y)`. Do not call `lstsq` or `pinv`.
 
 # %%
 def min_norm_fit(P, y):
@@ -38,7 +38,8 @@ assert np.allclose(P @ w, y), "it should fit every example exactly"
 assert np.allclose(w, np.linalg.lstsq(P, y, rcond=None)[0]), "this is not the smallest-norm solution"
 null = r.normal(size=40); null -= P.T @ np.linalg.solve(P @ P.T, P @ null)     # a direction the data cannot see
 assert np.allclose(P @ (w + null), y) and np.linalg.norm(w + null) > np.linalg.norm(w), "other solutions should be longer"
-print("✓ Exercise 1   norm of yours %.2f, norm of another perfect fit %.2f" % (np.linalg.norm(w), np.linalg.norm(w + null)))
+print(f"✓ Exercise 1   norm of yours {np.linalg.norm(w):.2f},"
+      f" norm of another perfect fit {np.linalg.norm(w + null):.2f}")
 
 # %% [markdown]
 # ## Exercise 2 · Find the peak
@@ -46,6 +47,8 @@ print("✓ Exercise 1   norm of yours %.2f, norm of another perfect fit %.2f" % 
 # Write `test_error(p, n, seed, lam)`. Use the data and features prepared below, fit ridge regression with penalty `lam`, and return the mean squared error on the test set:
 #
 # $$w = (P^\top P + \lambda I)^{-1} P^\top y$$
+#
+# The −1 is the inverse again, as in exercise 1.
 #
 # <details><summary>Hint</summary>
 #
@@ -77,7 +80,7 @@ def sweep(n, lam, sizes):
 sizes = np.array([5, 10, 15, 20, 25, 30, 40, 60, 120])
 for n in (15, 30):
     err = sweep(n, 1e-8, sizes)
-    print("n = %d" % n, " peak at p =", sizes[err.argmax()], "  errors:", err.round(2))
+    print(f"n = {n}", " peak at p =", sizes[err.argmax()], "  errors:", err.round(2))
     assert sizes[err.argmax()] == n, "with almost no penalty the peak should sit at p = n"
 strong = sweep(30, 0.05, sizes)
 assert strong.max() < 1.5, "a penalty of 0.05 should remove the peak"
@@ -88,7 +91,7 @@ print("✓ Exercise 2   the peak moves with the number of examples, and a penalt
 
 # %%
 at15, at30 = sweep(15, 1e-8, [30])[0], sweep(30, 1e-8, [30])[0]
-print("p = 30:  test error with 15 examples %.2f,  with 30 examples %.2f" % (at15, at30))
+print(f"p = 30:  test error with 15 examples {at15:.2f},  with 30 examples {at30:.2f}")
 
 # %% [markdown]
 # ## Exercise 3 · One gradient step, written as attention
@@ -119,7 +122,7 @@ for _ in range(20):
     X, x_new = r.normal(size=(8, 4)), r.normal(size=4)
     y = X @ r.normal(size=4)
     a, b = gd_predict(X, y, x_new, 0.7), attention_predict(X, y, x_new, 0.7)
-    assert np.isclose(a, b), "the two must agree exactly: %.4f and %.4f" % (a, b)
+    assert np.isclose(a, b), f"the two must agree exactly: {a:.4f} and {b:.4f}"
 X = np.eye(2); y = np.array([2.0, 0.0])
 assert np.isclose(gd_predict(X, y, np.array([1.0, 0.0]), 1.0), 1.0), "check the factor 1/k in the gradient"
 print("✓ Exercise 3   one gradient step from zero is attention without a softmax")
@@ -155,17 +158,17 @@ m0 = np.ones((20, 10))
 m1 = prune_round(trained, m0, 0.5)
 m2 = prune_round(trained, m1, 0.5)
 assert m0.sum() == 200, "do not change the mask you were given"
-assert m1.sum() == 100 and m2.sum() == 50, "each round removes half of the survivors, got %d and %d" % (m1.sum(), m2.sum())
+assert m1.sum() == 100 and m2.sum() == 50, f"each round removes half of the survivors, got {m1.sum()} and {m2.sum()}"
 assert ((m1 - m2) >= 0).all(), "a removed weight came back to life"
 assert np.abs(trained[m2 == 1]).min() >= np.abs(trained[(m1 == 1) & (m2 == 0)]).max(), "you removed large weights and kept small ones"
 start = rewind(initial, m2)
 assert np.allclose(start[m2 == 1], initial[m2 == 1]) and np.allclose(start[m2 == 0], 0), "survivors go back to their initial values"
-print("✓ Exercise 4   after two rounds %d%% of the weights are left" % (100 * m2.mean()))
+print(f"✓ Exercise 4   after two rounds {100 * m2.mean():.0f}% of the weights are left")
 
 # %% [markdown]
 # ## Exercise 5 · Fit a power law with a floor
 #
-# Real loss curves often follow $L(n) = a\,n^{-b} + c$, where $c$ is a floor: an error that more data cannot remove. For a fixed $c$, the values $\log(L - c)$ are a straight line in $\log n$. So try many values of $c$ and keep the best.
+# Real loss curves often follow $L(n) = a\,n^{-b} + c$, where $c$ is a floor: an error that more data cannot remove. For a fixed $c$, the values $\log(L - c)$ are a straight line in $\log n$ (the rules for logarithms of week 4). So try many values of $c$ and keep the best.
 #
 # Write `fit_with_floor(n, loss)`. For each candidate `c` in `np.linspace(0, 0.999 * loss.min(), 400)`, fit the line with `np.polyfit`, measure the squared error between the fitted curve $a\,n^{-b} + c$ and `loss` **relative to `loss`**, and return the best `(a, b, c)`.
 
@@ -186,13 +189,14 @@ def fit_with_floor(n, loss):
 n = np.array([100, 200, 400, 800, 1600, 3200], dtype=float)
 truth = lambda n: 5.0 * n ** -0.5 + 0.2
 a, b, c = fit_with_floor(n, truth(n))
-print("recovered a = %.2f, b = %.3f, c = %.3f   (true values 5, 0.5, 0.2)" % (a, b, c))
+print(f"recovered a = {a:.2f}, b = {b:.3f}, c = {c:.3f}   (true values 5, 0.5, 0.2)")
 assert abs(b - 0.5) < 0.02 and abs(c - 0.2) < 0.01, "the fit should recover the true exponent and floor on clean data"
 
 slope, intercept = np.polyfit(np.log(n), np.log(truth(n)), 1)
 no_floor = np.exp(intercept) * 1e6 ** slope
 with_floor = a * 1e6 ** (-b) + c
-print("loss at one million:  true %.3f   straight line predicts %.3f   with floor %.3f" % (truth(1e6), no_floor, with_floor))
+print(f"loss at one million:  true {truth(1e6):.3f}"
+      f"   straight line predicts {no_floor:.3f}   with floor {with_floor:.3f}")
 assert abs(with_floor - truth(1e6)) < 0.02 and no_floor < 0.6 * truth(1e6), "check your fit"
 print("✓ Exercise 5   the straight line looked fine on the data and promised far too much")
 
@@ -219,8 +223,10 @@ near = extrapolate(n, truth(n), 6.4e3, np.random.default_rng(0))
 far = extrapolate(n, truth(n), 1e6, np.random.default_rng(0))
 assert near.shape == (40,) and far.shape == (40,), "return one prediction for each repeat"
 rel = lambda v, t: (np.percentile(v, 90) - np.percentile(v, 10)) / t
-print("2 times beyond the data:    true %.3f   middle 80%% of predictions %.3f to %.3f" % (truth(6.4e3), np.percentile(near, 10), np.percentile(near, 90)))
-print("300 times beyond the data:  true %.3f   middle 80%% of predictions %.3f to %.3f" % (truth(1e6), np.percentile(far, 10), np.percentile(far, 90)))
+print(f"2 times beyond the data:    true {truth(6.4e3):.3f}   middle 80%"
+      f" of predictions {np.percentile(near, 10):.3f} to {np.percentile(near, 90):.3f}")
+print(f"300 times beyond the data:  true {truth(1e6):.3f}   middle 80%"
+      f" of predictions {np.percentile(far, 10):.3f} to {np.percentile(far, 90):.3f}")
 assert rel(far, truth(1e6)) > 3 * rel(near, truth(6.4e3)), "the far prediction should be much less certain"
 print("✓ Exercise 6")
 

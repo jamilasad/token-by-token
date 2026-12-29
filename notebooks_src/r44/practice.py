@@ -27,11 +27,13 @@ torch.set_num_threads(1)
 #
 # $$\sum_{k=(n+1)/2}^{n} \binom{n}{k} p^k (1-p)^{n-k}$$
 #
+# The bracket $\binom{n}{k}$ counts in how many ways $k$ of the $n$ answers can be right. For $n = 3$ and $k = 2$ there are 3 ways: right-right-wrong, right-wrong-right and wrong-right-right.
+#
 # Predict first: for `p = 0.6`, how many votes do you need to pass 0.9?
 #
 # <details><summary>Hint</summary>
 #
-# `math.comb(n, k)` gives the binomial coefficient. Sum with a generator expression over `range((n + 1) // 2, n + 1)`.
+# `math.comb(n, k)` gives the number in the bracket: `math.comb(3, 2)` is 3. Sum with a generator expression over `range((n + 1) // 2, n + 1)`.
 #
 # </details>
 

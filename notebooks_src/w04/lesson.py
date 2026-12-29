@@ -452,7 +452,7 @@ draw_special(zs, [("eˣ", np.exp(zs), central(np.exp, zs)),
 # %% [markdown]
 # **Notice:** for $e^x$ the dashed slope lies on the curve itself. The number e is chosen for exactly this.
 #
-# The sigmoid's slope is never above 0.25. Far from 0 it is nearly 0. This matters in section 6.
+# The sigmoid's slope is never above 0.25. Far from 0 it is nearly 0. This matters in section 7.
 #
 # **Keep this:** where a curve rises, its derivative is above zero. Where it falls, below zero. At a top or a bottom, exactly zero.
 #
@@ -516,7 +516,50 @@ print("wrong guess f'g':      ", round(2 * x * np.exp(x), 4))
 #
 # **Keep this:** the derivative of $x^n$ is n times $x^{n-1}$. Sums are done part by part. A product gives two parts, one for each factor that grows.
 #
-# ## 4. Two inputs
+# ## 4. Powers and their reverse
+#
+# **Why now:** you have met $x^3$ and $e^x$. Later weeks also use powers such as $2^{-3}$, and the question "which power gives this number?".
+#
+# In $2^3 = 2 \times 2 \times 2 = 8$, the small 3 is the **power**. It counts the factors. When you multiply $2^3 \cdot 2^2$, there are 3 + 2 factors. Guess each result before you run the cell.
+
+# %%
+# CORE: the rules for powers, with numbers.
+print("multiply:  ", 2 ** 3 * 2 ** 2, "=", 2 ** (3 + 2))
+print("divide:    ", 2 ** 5 / 2 ** 2, "=", 2 ** (5 - 2))
+print("minus sign:", 2 ** -3, "=", 1 / 2 ** 3)
+print("a half:    ", 9 ** (1 / 2), "because 3 * 3 =", 3 * 3)
+print("a third:   ", 8 ** (1 / 3), "because 2 * 2 * 2 =", 2 * 2 * 2)
+
+# %% [markdown]
+# **Notice:** a power with a minus sign is 1 divided by the power. A power of one half is a **root**: the number that you multiply by itself.
+#
+# Now the reverse question. Which power of 2 gives 8? The answer 3 is the **logarithm** of 8 with base 2, written $\log_2 8$. In NumPy it is `np.log2(8)`. For the base e there is `np.log`.
+
+# %%
+# CORE: the rules for logarithms, with numbers.
+print("which power gives 8:", np.log2(8))
+print("a product:", np.log2(8 * 4), "=", np.log2(8) + np.log2(4))
+print("a ratio:  ", np.log2(8 / 4), "=", np.log2(8) - np.log2(4))
+print("a power:  ", np.log2(8 ** 2), "=", 2 * np.log2(8))
+print("1 divided by 8:", np.log2(1 / 8), "=", -np.log2(8))
+print("base e:", np.log(np.exp(2)))
+
+# %% [markdown]
+# | Rule | With numbers |
+# |---|---|
+# | Multiply: add the powers | $2^3 \cdot 2^2 = 2^5 = 32$ |
+# | Divide: subtract the powers | $2^5 \div 2^2 = 2^3 = 8$ |
+# | A minus sign: 1 divided by it | $2^{-3} = 1/8$ |
+# | A fraction: a root | $9^{1/2} = 3$ and $8^{1/3} = 2$ |
+# | A power of a power: multiply the powers | $(2^3)^2 = 2^6 = 64$ |
+# | Logarithm: which power? | $\log_2 8 = 3$ |
+# | Log of a product: add | $\log_2(8 \cdot 4) = 3 + 2$ |
+# | Log of a ratio: subtract | $\log_2(8 \div 4) = 3 - 2$, and $\log(1/p) = -\log p$ |
+# | Log of a power: the power comes to the front | $\log_2(8^2) = 2 \cdot 3$ |
+#
+# **Keep this:** a logarithm turns multiplying into adding, and a power into a factor.
+#
+# ## 5. Two inputs
 #
 # **Why now:** a model has millions of numbers, not one. Start with two.
 #
@@ -583,7 +626,7 @@ print("formulas: ", grad_L(p))
 #
 # **Keep this:** a partial derivative nudges one input and holds all the others still.
 #
-# ## 5. The gradient
+# ## 6. The gradient
 #
 # **Why now:** we have two slopes for two inputs. Put them in one list, and the list turns out to be an arrow.
 #
@@ -676,7 +719,7 @@ draw_saddle()
 #
 # **Keep this:** the gradient is the list of all partial derivatives. It points in the direction of the steepest rise. To make a loss fall, step the other way.
 #
-# ## 6. A chain of steps
+# ## 7. A chain of steps
 #
 # **Why now:** a model is a long row of steps. A nudge at the start must pass through all of them.
 #
@@ -814,7 +857,7 @@ for layer in range(1, 11):
 #
 # **Keep this:** along a chain of steps, the slopes multiply. One slope of 0 stops the nudge.
 #
-# ## 7. Check your formulas
+# ## 8. Check your formulas
 #
 # **Why now:** you can now write slopes by formula. How do you find out that a formula is wrong?
 #
@@ -934,7 +977,7 @@ print(f"wrong formula:   {gradient_check(f2, grad_f2_wrong, 2):.0e}")
 #
 # **Keep this:** a formula for a slope can be wrong without a message. Nudge both ways, divide by the whole distance, and compare.
 #
-# ## 8. How small should the step be?
+# ## 9. How small should the step be?
 #
 # **Why now:** the check depends on the step $h$. It seems that smaller must be better. Test it.
 #
@@ -975,7 +1018,7 @@ print("height at 1:    ", f"{np.exp(1):.16f}")
 #
 # The central difference works well near $h = 10^{-5}$. That is why `central` uses this step. The forward difference does best near $10^{-8}$.
 #
-# ## 9. Walk downhill
+# ## 10. Walk downhill
 #
 # **Why now:** you can get a gradient and check it. So use it, again and again.
 #
@@ -1079,6 +1122,7 @@ draw_data(x_data, y_data, w)
 # |---|---|
 # | Derivative | What rise over run heads for as the step shrinks. |
 # | Rules | $x^n \to n x^{n-1}$. A product gives $f' g + f g'$. |
+# | Powers and logarithms | Powers add when you multiply. A logarithm gives the power back. |
 # | Partial derivative | Nudge one input, hold the others still. |
 # | Gradient | The list of partial derivatives. It points the steepest way up. |
 # | Downhill | Step against the gradient, and the loss falls if the step is small. |

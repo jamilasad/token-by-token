@@ -610,6 +610,8 @@ class MultiHeadAttention(nn.Module):
 # ### Are the two versions the same?
 #
 # `nn.Linear` stores its matrix as (out, in). So stacking heads side by side means joining along axis 0.
+#
+# `getattr(head, "W_q")` is the same as `head.W_q`. It fetches a part by its name as text, so one loop can copy all three matrices.
 
 # %%
 # CORE: copy the weights of the loop version, then compare.
@@ -943,6 +945,7 @@ class TinyLM(nn.Module):
         self.tok = nn.Embedding(len(chars), d)
         self.pos = nn.Embedding(CONTEXT, d)
         self.attn = MultiHeadAttention(d, h, max_len=CONTEXT, causal=causal)
+        # nn.GELU() is a smooth form of ReLU. Week 20 looks at it.
         self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
         self.out = nn.Linear(d, len(chars))
 
@@ -986,6 +989,7 @@ def train_model(causal, steps=500):
 # | `model = TinyLM(causal)` | A new model. |
 # | `get_batch(train)` | New windows at every step. |
 # | `F.cross_entropy` | The loss on the next character, at all 24 positions. |
+# | `.flatten(0, 1)` | Joins axes 0 and 1 (week 10), because the loss wants one row of scores for each character. So (32, 24, 22) becomes (768, 22), and `targets.flatten()` becomes one list of 768 targets. |
 # | `zero_grad`, `backward`, `step` | Turn the knobs. |
 
 # %%

@@ -268,5 +268,5 @@ print("✓ Exercise 7")
 # **C.** Why can a set of rounded weights that is *further* from the original weights still be a better quantization?
 #
 # <!-- BEGIN SOLUTION -->
-# **Answer.** The model is judged by its outputs, and the output error depends on the weight errors together with the inputs. When inputs are correlated, errors on different weights can cancel in the output. Methods in the style of GPTQ deliberately move the free weights to cancel the errors already made, which increases the distance in weight space and lowers the error of the layer's output.
+# **Answer.** The model is judged by its outputs, and the output error depends on the weight errors together with the inputs. When inputs rise and fall together, errors on different weights can cancel in the output. Methods in the style of GPTQ deliberately move the free weights to cancel the errors already made, which increases the distance in weight space and lowers the error of the layer's output.
 # <!-- END SOLUTION -->

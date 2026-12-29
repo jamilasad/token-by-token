@@ -42,7 +42,7 @@ winterby withern woodbury woodley wormley wrenby wychwood yarley yarrow yewdale 
 
 train_names = [w for i, w in enumerate(names) if i % 5 != 4]
 held_names = [w for i, w in enumerate(names) if i % 5 == 4]
-chars = ["."] + [chr(ord("a") + i) for i in range(26)]
+chars = list(".abcdefghijklmnopqrstuvwxyz")      # a list of 27 characters: the dot, then a to z
 stoi = {c: i for i, c in enumerate(chars)}
 V = len(chars)
 print(len(train_names), "training names,", len(held_names), "held back, vocabulary size", V)
@@ -151,6 +151,12 @@ print(f"✓ Exercise 4   best k = {k}, held-back perplexity {scores[k]:.2f}")
 # ## Exercise 5 · Generate
 #
 # Write `generate(P, g)`. Start from the dot, sample with `torch.multinomial(row, 1, generator=g)`, and stop when the dot is drawn. Return the name without dots. Give up after 30 characters.
+#
+# <details><summary>Hint</summary>
+#
+# You do not know how long the name will be, so a `while` loop fits (week 1): `while len(out) < 30:`. Leave the loop with `break` when the dot is drawn. A `for` loop over `range(30)` works too.
+#
+# </details>
 
 # %%
 def generate(P, g):

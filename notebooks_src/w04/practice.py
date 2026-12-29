@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Week 4 · Practice: derivatives and gradients
 #
-# Seven exercises. The numerical derivative you write in the first one becomes your judge for all the others.
+# Eight exercises. The numerical derivative you write in the first one becomes your judge for all the others.
 #
 # **How it works**
 #
@@ -295,6 +295,54 @@ print("✓ Exercise 7")
 
 # %% [markdown]
 # You have trained a model. It has two parameters, and everything you did here is done in the same way for the models in the rest of the course.
+#
+# ## Exercise 8 · Make a straight line
+#
+# Many measurements follow a curve of the form $y = a \cdot x^{-b}$. The curve is bent, so $a$ and $b$ are hard to see. Take the logarithm of both sides. A product becomes a sum, and the power comes to the front:
+#
+# $$\log y = \log a - b \cdot \log x$$
+#
+# So $\log y$ against $\log x$ is a **straight line**. Its slope is $-b$. Week 25 finds the laws of large models in this way. Write
+#
+# - `to_line(x, y)`: returns the two arrays $\log x$ and $\log y$, with `np.log`,
+# - `power_law(x, y)`: returns `a` and `b`. Take the slope of the line from the first point to the last one: rise divided by run.
+#
+# <details><summary>Hint</summary>
+#
+# The slope is `(ly[-1] - ly[0]) / (lx[-1] - lx[0])`, and `b` is minus this slope. At the first point, $\log a = \log y + b \cdot \log x$. `np.exp` is the way back from $\log a$ to $a$.
+#
+# </details>
+
+# %%
+def to_line(x, y):
+    ### BEGIN SOLUTION
+    return np.log(x), np.log(y)
+    ### END SOLUTION
+
+def power_law(x, y):
+    lx, ly = to_line(x, y)
+    ### BEGIN SOLUTION
+    slope = (ly[-1] - ly[0]) / (lx[-1] - lx[0])
+    b = -slope
+    a = np.exp(ly[0] + b * lx[0])
+    return a, b
+    ### END SOLUTION
+
+# %%
+x = np.array([2.0, 4.0, 8.0, 16.0, 32.0])
+y = 3 * x ** -0.5
+lx, ly = to_line(x, y)
+print("steps of y:    ", np.diff(y).round(3))
+print("steps of log y:", np.diff(ly).round(3))
+assert np.allclose(np.diff(ly) / np.diff(lx), -0.5), "every piece of the line should have the slope -0.5"
+a, b = power_law(x, y)
+assert np.isclose(a, 3) and np.isclose(b, 0.5), f"a should be 3 and b 0.5, got {a} and {b}"
+a, b = power_law(x, 10 * x ** -1.2)
+assert np.isclose(a, 10) and np.isclose(b, 1.2), f"a should be 10 and b 1.2, got {a} and {b}"
+print("✓ Exercise 8")
+
+# %% [markdown]
+# **Notice:** the steps of `y` get smaller and smaller. The steps of `log y` are all the same, so the points lie on a straight line. `np.diff` gives the differences between neighbors.
 #
 # ## Think it through
 #

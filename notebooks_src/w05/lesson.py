@@ -27,7 +27,8 @@
 # | Blue | a chance, the truth |
 # | Orange (amber) | the model's number: a score or a belief |
 # | Red (rose) | surprise, the price, and also a mistake, marked with the word |
-# | Teal | what you know: the cases that match |
+# | Teal | what you know: the cases that match, and counts of real draws |
+# | Violet | a spread: how far results lie from their average |
 # | Green | right, fixed |
 
 # %% [markdown]
@@ -58,6 +59,7 @@ np.set_printoptions(precision=3, suppress=True)
 # DRAWING TOOLS: run this cell once. You do not need to read it.
 BLUE, AMBER, ROSE, TEAL = "#2747D4", "#C77700", "#C62F45", "#0B8A94"
 GREEN, GRAY, INK = "#17694A", "#8A92A6", "#1D2233"
+VIOLET = "#7A3FC4"
 plt.rcParams.update({"figure.dpi": 100, "font.size": 10, "axes.spines.top": False,
                      "axes.spines.right": False, "axes.titlesize": 11,
                      "axes.titleweight": "bold", "legend.frameon": False})
@@ -156,6 +158,48 @@ def draw_people():
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0.01), ncol=2)
     ax.set_title("1,000 people: squares are ill, circles are healthy")
     ax.axis("off")
+    plt.show()
+
+
+def draw_spreads(lists):
+    """lists: list of (title, numbers). The bar shows one standard deviation to each side."""
+    fig, axes = plt.subplots(len(lists), 1, figsize=(6.8, 3.4), sharex=True)
+    for ax, (title, numbers) in zip(axes, lists):
+        numbers = np.asarray(numbers, dtype=float)
+        mean, sigma = numbers.mean(), numbers.std()
+        height = {}
+        for x in numbers:                       # equal numbers stand on each other
+            height[x] = height.get(x, 0) + 1
+            ax.scatter(x, height[x], s=130, color=BLUE, zorder=3)
+        ax.plot([mean - sigma, mean + sigma], [0.3, 0.3], color=VIOLET, lw=7,
+                solid_capstyle="butt")
+        ax.axvline(mean, color=GRAY, ls="--", lw=1)
+        ax.set_title(f"{title}: average {mean:.0f}, standard deviation {sigma:.0f}")
+        ax.set_xlim(-0.2, 6.2)
+        ax.set_ylim(0, 2.7)
+        ax.set_yticks([])
+    axes[-1].set_xlabel("value    (violet bar: one standard deviation to each side)")
+    plt.tight_layout()
+    plt.show()
+
+
+def draw_piles(averages, mean, sigma):
+    """averages: a dictionary, number of draws -> many averages."""
+    fig, axes = plt.subplots(1, len(averages), figsize=(11, 3), sharex=True)
+    for ax, (n, a) in zip(axes, averages.items()):
+        step = {1: 1, 2: 0.5, 10: 0.1}.get(n, 0.04)
+        edges_ = np.arange(3 - step / 2, 5 + step, step)
+        ax.hist(a, bins=edges_, weights=np.full(len(a), 1 / len(a)), color=TEAL,
+                edgecolor="white", lw=0.4)
+        if n >= 10:                             # the bell curve over the pile
+            x, s = np.linspace(2.9, 5.1, 500), sigma / np.sqrt(n)
+            ax.plot(x, step * np.exp(-((x - mean) / s) ** 2 / 2) / (s * np.sqrt(2 * np.pi)),
+                    color=VIOLET, lw=2)
+        ax.set_title("one draw" if n == 1 else f"average of {n} draws")
+        ax.set_xlim(2.4, 5.6)
+        ax.set_xlabel("letters")
+    axes[0].set_ylabel("share of the 2,000")
+    plt.tight_layout()
     plt.show()
 
 
@@ -371,14 +415,122 @@ for n in [10, 100, 1000]:
 # |---|---|
 # | `rng.random((2000, n))` | 2,000 rows of `n` random numbers. |
 # | `x.mean(axis=1)` | One average for each row. |
-# | `err.std()` | The typical size of the error (the standard deviation). |
+# | `err.std()` | The typical size of the error (the standard deviation, section 3). |
 # | `np.sqrt(n)` | $\sqrt{n}$, the square root of `n`. |
 #
 # **Notice:** the last column hardly changes. So the error shrinks like $1/\sqrt{n}$. A hundred times more draws give ten times less error.
 #
 # **Keep this:** the expectation is each number times its chance, added up. The average of many draws comes close to it.
 #
-# ## 3. Conditional probability
+# ## 3. How far from the average?
+#
+# **Why now:** the average says where many draws end up. It does not say how far one draw lies from it.
+#
+# These two lists have the same average, 3. Which one is spread out more?
+
+# %%
+# PICTURE: this cell only draws. Look at the figure, not the code.
+draw_spreads([("2, 2, 4, 4", [2, 2, 4, 4]), ("1, 1, 5, 5", [1, 1, 5, 5])])
+
+# %% [markdown]
+# One number can say how wide a list is. It takes three moves: **square** the distances from the average, **average** the squares, take the **root**.
+
+# %%
+# CORE: the three moves for 1, 1, 5, 5.
+wide = np.array([1, 1, 5, 5])
+distance = wide - wide.mean()
+variance = (distance ** 2).mean()
+print("distances:", distance, "  added up:", distance.sum())
+print("squares:  ", distance ** 2)
+print("variance: ", variance)
+print("standard deviation:", np.sqrt(variance), "  NumPy says:", wide.std())
+
+# %% [markdown]
+# | Name | What it is |
+# |---|---|
+# | mean, $\mu$ | Another word for the average. The Greek letter is "mu", spoken "mew". |
+# | variance, $\sigma^2$ | The average of the squared distances. |
+# | standard deviation, $\sigma$ | The root of the variance: the typical distance from the mean. Read "sigma". |
+# | `x.std()` | The standard deviation in NumPy. It divides by n. |
+# | `x.std(ddof=1)` | Divides by n − 1. A few numbers lie closer to their own average than to the true one. Dividing by n − 1 corrects this. |
+#
+# **Notice:** the distances alone add up to 0, so they do not help. That is why we square them first.
+#
+# With chances it works in the same way: each squared distance counts as often as its chance says. Take the lengths of our four words.
+
+# %%
+# CORE: the spread of one word length.
+squares = (letters - expected) ** 2
+variance = (p * squares).sum()
+sigma = np.sqrt(variance)
+print("squares: ", squares)
+print("variance:", round(variance, 4), "  standard deviation:", round(sigma, 3))
+
+# %% [markdown]
+# **Notice:** the last column of section 2 came close to 0.726. There you measured this number, and here you computed it.
+#
+# Now a result that is only right or wrong. Right counts as 1, and wrong as 0. A model is right with the chance 0.8.
+
+# %%
+# CORE: the spread of a yes-or-no result.
+right = 0.8
+values, chances = np.array([1, 0]), np.array([right, 1 - right])
+mean = (chances * values).sum()
+variance = (chances * (values - mean) ** 2).sum()
+print("mean:", mean, "  variance:", round(variance, 2), "  root:", round(np.sqrt(variance), 2))
+print("short way: p times (1 - p) =", round(right * (1 - right), 2))
+
+# %% [markdown]
+# So a yes-or-no result has the standard deviation $\sqrt{p(1-p)}$.
+#
+# What is the spread of an **average**? The variances of independent draws add. So the sum of $n$ draws has the spread $\sqrt{n}\,\sigma$. The average is the sum divided by $n$. Its spread is $\sigma / \sqrt{n}$.
+#
+# The spread of an average is called its **standard error**. This course also says typical error.
+
+# %%
+# CORE: how far is the score of a test with 500 questions off?
+print("one question:", round(np.sqrt(0.8 * 0.2), 2))
+print("500 questions:", round(np.sqrt(0.8 * 0.2) / np.sqrt(500), 3))
+
+# %% [markdown]
+# ### The bell curve
+#
+# You know how large the typical error is. How often is an error twice as large? For that you need the shape of the pile.
+#
+# Make 2,000 averages of 1, 2, 10 and 100 draws. Guess the shape for 10 draws before you look: highest at 3, flat, or highest in the middle?
+
+# %%
+# CORE: 2,000 averages for each n.
+rng_bell = np.random.default_rng(1)              # its own source of random numbers
+averages = {}
+for n in [1, 2, 10, 100]:
+    x = letters[np.searchsorted(edges, rng_bell.random((2000, n)), side="right")]
+    averages[n] = x.mean(axis=1)
+    print(f"n = {n:3d}  mean {averages[n].mean():.3f}  spread {averages[n].std():.4f}  "
+          f"sigma / √n = {sigma / np.sqrt(n):.4f}")
+
+# %%
+# PICTURE: this cell only draws. Look at the figure, not the code.
+draw_piles(averages, expected, sigma)
+
+# %% [markdown]
+# **Notice:** one draw makes no bell. The averages do, because a middle result can happen in many ways and an extreme one in few. This shape is the **normal distribution**, also called the **bell curve**.
+#
+# The curve says how many averages lie near the middle. Count it for 100 draws.
+
+# %%
+# CORE: count the averages within 1, 2 and 3 typical errors.
+error = sigma / np.sqrt(100)
+off = abs(averages[100] - expected)              # the distance, without its sign
+for k in [1, 2, 3]:
+    print(f"within {k} × the typical error: {(off < k * error).mean():.3f}")
+
+# %% [markdown]
+# **Notice:** the bell curve itself holds 68 of 100 within one typical error, 95 within two and 99.7 within three. Your counts lie close to that. Exactly 95.0 of 100 lie within 1.96 typical errors.
+#
+# **Keep this:** the standard deviation is the typical distance from the average. An average of $n$ draws has the spread $\sigma / \sqrt{n}$. About 95 of 100 averages lie within two of these typical errors.
+#
+# ## 4. Conditional probability
 #
 # **Why now:** chances change when you learn something.
 #
@@ -440,7 +592,7 @@ print("P(the cat sat) =", round(p_the * p_cat * p_sat, 4))
 # %% [markdown]
 # **Keep this:** to condition is to keep only the cases that match what you know. Then divide by how many are left.
 #
-# ## 4. Bayes' rule
+# ## 5. Bayes' rule
 #
 # **Why now:** often we know a chance the wrong way round. We know how the evidence looks if the cause is true. We want the cause.
 #
@@ -527,7 +679,7 @@ print("false alarms 0.5%:  ", round(posterior(0.01, 0.90, 0.005), 3))
 # %% [markdown]
 # **Keep this:** a rare cause stays unlikely after one positive test. The many healthy people produce many false alarms.
 #
-# ## 5. From scores to chances: softmax
+# ## 6. From scores to chances: softmax
 #
 # **Why now:** the last matrix of a model gives any numbers, also negative ones. We need chances.
 #
@@ -576,7 +728,7 @@ with np.errstate(over="ignore", invalid="ignore"):     # hide the warnings here
     print("chances:", naive_softmax(big))
 
 # %% [markdown]
-# `inf` means infinity. `nan` means "not a number". NumPy shows no error here. It only prints a warning, which this cell hides.
+# `inf` means infinity. `nan` means "not a number". NumPy shows no error here. It only prints a warning, which this cell hides. The word `with` opens a block. Inside the block the warnings are off, and at its end they come back.
 #
 # The computer cannot store numbers of any size. The limit lies between these two.
 
@@ -629,7 +781,7 @@ draw_temperature(words, z, [0.5, 1, 2, 10])
 #
 # **Keep this:** softmax turns any list of scores into chances. Only the gaps between the scores matter.
 #
-# ## 6. Surprise and entropy
+# ## 7. Surprise and entropy
 #
 # **Why now:** we can now produce chances. To train, we must measure how good they are. First: how surprising is one word?
 #
@@ -684,8 +836,11 @@ print("entropy:  ", (p3 * surprise).sum(), "bits")
 # Now two extreme worlds with four words. In one, a word is certain. In the other, all four are equal. Which one has more entropy?
 
 # %%
-# PICTURE: this cell only draws. Look at the figure, not the code.
+# CORE: the chances of the four words in the two worlds.
 certain, equal = [1, 0, 0, 0], [0.25, 0.25, 0.25, 0.25]
+
+# %%
+# PICTURE: this cell only draws. Look at the figure, not the code.
 draw_worlds(words, [("One word is certain", certain), ("All four equal", equal)])
 
 # %%
@@ -700,13 +855,16 @@ for name, world in [("certain", np.array([1.0])), ("equal", np.array(equal))]:
 #
 # **Keep this:** surprise is −log of the chance. Entropy is the average surprise when your chances are the true ones.
 #
-# ## 7. Cross-entropy and KL divergence
+# ## 8. Cross-entropy and KL divergence
 #
 # **Why now:** the world has its chances, the model has others. What does the difference cost?
 
 # %%
+# CORE: what the model believes. The world is still p3.
+q3 = np.array([0.25, 0.25, 0.50])
+
+# %%
 # PICTURE: this cell only draws. Look at the figure, not the code.
-q3 = np.array([0.25, 0.25, 0.50])      # what the model believes
 draw_two_beliefs(words[:3], p3, q3)
 
 # %% [markdown]
@@ -816,7 +974,7 @@ print("KL(b || a) =", round(kl(b, a), 3))
 # %% [markdown]
 # **Keep this:** cross-entropy is the average surprise of a model in the real world. It is the entropy plus the KL divergence, the price of wrong beliefs.
 #
-# ## 8. Maximum likelihood
+# ## 9. Maximum likelihood
 #
 # **Why now:** we never see the true chances. We only see data.
 #
@@ -969,7 +1127,7 @@ print("sum:", round(surprises.sum(), 3), "  per token:", round(surprises.mean(),
 #
 # **Keep this:** choose the numbers that make your data as likely as possible. That is the same as making the average surprise as small as possible.
 #
-# ## 9. A tiny next-letter model
+# ## 10. A tiny next-letter model
 #
 # **Why now:** you have all the parts. Put them together in one small model.
 #
@@ -1055,6 +1213,8 @@ print(out)
 # |---|---|
 # | Sampling | A random number and a ruler. |
 # | Expectation | Each number times its chance, added up. The error falls like $1/\sqrt{n}$. |
+# | Spread | Square the distances, average them, take the root. An average of $n$ draws has $\sigma/\sqrt{n}$. |
+# | Bell curve | About 95 of 100 averages lie within two typical errors. |
 # | Conditioning | Keep the matching cases, then divide by how many are left. |
 # | Bayes' rule | Count the base rate. |
 # | Softmax | Only the gaps count, so subtract the maximum first. |

@@ -959,9 +959,9 @@ def first_gradients(zero_A):
     one(xb).pow(2).sum().backward()                   # backward computes the slopes
     return one.A.grad.abs().sum().item(), one.B.grad.abs().sum().item()
 
-line = ": gradient size for A %.1f, for B %.1f"
-print("A random, B zero" + line % first_gradients(False))
-print("both zero       " + line % first_gradients(True))
+for name, zero_A in [("A random, B zero", False), ("both zero       ", True)]:
+    size_A, size_B = first_gradients(zero_A)
+    print(f"{name}: gradient size for A {size_A:.1f}, for B {size_B:.1f}")
 
 # %% [markdown]
 # **Notice:** with `B` at zero, only `B` gets a gradient. With both at zero, neither does.
@@ -1191,7 +1191,8 @@ def both(model, **kw):
     return (lm_loss(model, test_old, **kw).item(),
             lm_loss(model, test_new, **kw).item())
 
-print("base model: loss on the old style %.3f, on the new style %.3f" % both(base))
+old, new = both(base)
+print(f"base model: loss on the old style {old:.3f}, on the new style {new:.3f}")
 
 # %% [markdown]
 # **Answer:** far above, at 6.799. The model is confident and wrong, which costs more than guessing.
@@ -1256,7 +1257,8 @@ print("loss at the last step:", round(curve_full[-1], 3))
 print("                 old style   new style")
 for name, m in [("base", base), ("LoRA, rank 4", lora_model),
                 ("full fine-tune", full_model)]:
-    print(f"{name:15s}  %9.3f   %9.3f" % both(m))
+    old, new = both(m)
+    print(f"{name:15s}  {old:9.3f}   {new:9.3f}")
 
 # %%
 # PICTURE: this cell only draws. Look at the figure, not the code.
@@ -1277,7 +1279,8 @@ def set_scale(model, s):
             m.scale = s
 
 set_scale(lora_model, 0.0)
-print("correction off : old %.3f, new %.3f" % both(lora_model))
+old, new = both(lora_model)
+print(f"correction off : old {old:.3f}, new {new:.3f}")
 print("identical to base:", torch.equal(lora_model(test_old), base(test_old)))
 
 # %% [markdown]
@@ -1288,9 +1291,11 @@ print("identical to base:", torch.equal(lora_model(test_old), base(test_old)))
 # %%
 # CORE: the correction at half strength, then fully on.
 set_scale(lora_model, 1.0)
-print("correction half: old %.3f, new %.3f" % both(lora_model))
+old, new = both(lora_model)
+print(f"correction half: old {old:.3f}, new {new:.3f}")
 set_scale(lora_model, 2.0)                              # alpha / r = 8 / 4
-print("correction on  : old %.3f, new %.3f" % both(lora_model))
+old, new = both(lora_model)
+print(f"correction on  : old {old:.3f}, new {new:.3f}")
 
 # %% [markdown]
 # **Notice:** the scale moves the model smoothly from the old job to the new one.
@@ -1582,10 +1587,10 @@ def round_weights(model, bits):
 
 # %%
 # CORE: how much does rounding cost the base model?
-print("base, full precision : old style %.4f" % both(base)[0])
+print(f"base, full precision : old style {both(base)[0]:.4f}")
 for bits in (4, 3, 2, 1):
-    print(f"base, {bits}-bit weights  : old style %.4f"
-          % both(round_weights(base, bits))[0])
+    old, new = both(round_weights(base, bits))
+    print(f"base, {bits}-bit weights  : old style {old:.4f}")
 
 # %% [markdown]
 # **Notice:** 4 bits cost this toy almost nothing. It breaks only at 1 bit.
@@ -1597,8 +1602,8 @@ for bits in (4, 3, 2, 1):
 rough = round_weights(base, 4)
 qlora = add_lora(rough)
 train(qlora, trainable(qlora), new_sentence, STEPS, lr=1e-2)
-print("LoRA on the 4-bit base: new %.3f   (LoRA on the full-precision base: %.3f)"
-      % (both(qlora)[1], both(lora_model)[1]))
+print(f"LoRA on the 4-bit base: new {both(qlora)[1]:.3f}   "
+      f"(LoRA on the full-precision base: {both(lora_model)[1]:.3f})")
 
 # %% [markdown]
 # **Notice:** here the rough base does as well as the fine one.

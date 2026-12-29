@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Week 3 · Practice: vectors and matrices
 #
-# Seven exercises, from a dot product to finding a hidden direction.
+# Eight exercises, from a dot product to finding a hidden direction.
 #
 # **How it works**
 #
@@ -266,6 +266,34 @@ print("✓ Exercise 7")
 # %% [markdown]
 # One direction separates the two groups almost perfectly, while no single component does. This is the idea behind the "probes" that researchers use to ask what a real model knows about a word.
 #
+# ## Exercise 8 · Turn an arrow
+#
+# Write `turn(v, degrees)`: return the vector `v` with two numbers, turned by the angle, against the direction of a clock. Use the turn matrix. Its columns are the places where (1, 0) and (0, 1) land.
+#
+# <details><summary>Hint</summary>
+#
+# `np.radians(degrees)` gives the angle in the unit that `np.cos` and `np.sin` want. The first column of the matrix is (cos θ, sin θ). The second is (−sin θ, cos θ). Then multiply the matrix with `v`.
+#
+# </details>
+
+# %%
+def turn(v, degrees):
+    ### BEGIN SOLUTION
+    t = np.radians(degrees)
+    R = np.array([[np.cos(t), -np.sin(t)],
+                  [np.sin(t),  np.cos(t)]])
+    return R @ np.asarray(v, dtype=float)
+    ### END SOLUTION
+
+# %%
+assert np.allclose(turn([1, 0], 90), [0, 1]), "(1, 0) turned by 90 degrees should point up: (0, 1)"
+assert np.allclose(turn([2, 1], 30), [1.232, 1.866], atol=0.001), "(2, 1) turned by 30 degrees should land at (1.232, 1.866)"
+v = np.array([2.0, 1.0])
+assert np.isclose(np.linalg.norm(turn(v, 77)), np.linalg.norm(v)), "a turn must not change the length"
+assert np.allclose(turn(turn(v, 40), 50), turn(v, 90)), "40 degrees and then 50 degrees should be the same as 90 degrees"
+print("✓ Exercise 8")
+
+# %% [markdown]
 # ## Think it through
 #
 # No code. Write two or three sentences for each, then compare with the solutions notebook.

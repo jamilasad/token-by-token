@@ -58,16 +58,15 @@ np.set_printoptions(precision=3, suppress=True)
 # DRAWING TOOLS: run this cell once. You do not need to read it.
 BLUE, GREEN, ROSE, AMBER = "#2747D4", "#17694A", "#B3261E", "#B7791F"
 VIOLET, GREY = "#6B46C1", "#8A92A6"
-TOK = ["A", "B", "C", "D"]
 plt.rcParams.update({"font.size": 11, "axes.titlesize": 12, "axes.titleweight": "bold",
                      "axes.spines.top": False, "axes.spines.right": False,
                      "legend.frameon": False})
 
 
-def _bars(ax, names, values, colors, title, fmt="%.2f", top=None):
+def _bars(ax, names, values, colors, title, fmt=".2f", top=None):
     ax.bar(names, values, color=colors)
     for i, v in enumerate(values):
-        ax.annotate(fmt % v, (i, v), xytext=(0, 2 if v >= 0 else -4),
+        ax.annotate(format(v, fmt), (i, v), xytext=(0, 2 if v >= 0 else -4),
                     textcoords="offset points", ha="center",
                     va="bottom" if v >= 0 else "top")
     ax.set_title(title)
@@ -81,10 +80,10 @@ def draw_episode(chances, answer):
         colors = [BLUE if d == answer[t] else "#C9D1F5" for d in range(10)]
         ax.bar(range(10), chances[t], color=colors)
         d = answer[t]
-        ax.text(d, chances[t][d] + 0.02, "%.2f" % chances[t][d], ha="center",
+        ax.text(d, chances[t][d] + 0.02, f"{chances[t][d]:.2f}", ha="center",
                 color=BLUE)
         written = " ".join(map(str, answer[:t])) or "nothing"
-        ax.set_title("after %s: sampled %d" % (written, d))
+        ax.set_title(f"after {written}: sampled {d}")
         ax.set_xticks(range(10)); ax.set_ylim(0, 0.9)
     fig.supxlabel("next digit"); fig.supylabel("chance")
     plt.tight_layout(); plt.show()
@@ -94,7 +93,7 @@ def draw_tokens(chances, rewards):
     fig, axes = plt.subplots(1, 2, figsize=(9, 3))
     _bars(axes[0], TOK, chances, BLUE, "The policy: four chances", top=0.45)
     _bars(axes[1], TOK, rewards, AMBER, "The rewards (the policy cannot see them)",
-          fmt="%.0f", top=10.5)
+          fmt=".0f", top=10.5)
     plt.tight_layout(); plt.show()
 
 
@@ -108,7 +107,7 @@ def draw_push(before, after_plain, after_base):
                                   (0.2, after, "after one push", BLUE)]:
             ax.bar(x + shift, v, 0.38, color=c, label=name)
             for i in range(2):
-                ax.text(x[i] + shift, v[i], "%.3f" % v[i], ha="center", va="bottom")
+                ax.text(x[i] + shift, v[i], f"{v[i]:.3f}", ha="center", va="bottom")
         ax.set_xticks(x); ax.set_xticklabels(["D sampled\n(reward 4)",
                                               "C sampled\n(reward 9)"])
         ax.set_title(title); ax.set_ylim(0, 0.52)
@@ -130,8 +129,8 @@ def draw_noise(plain, based, exact_value):
 def draw_spread(bs, spread, best, average):
     fig, ax = plt.subplots(figsize=(7.5, 3.4))
     ax.plot(bs, spread, color=BLUE, lw=2)
-    ax.axvline(average, color=AMBER, ls="--", label="average reward %.2f" % average)
-    ax.plot(best, spread.min(), "o", color=GREEN, label="smallest at %.2f" % best)
+    ax.axvline(average, color=AMBER, ls="--", label=f"average reward {average:.2f}")
+    ax.plot(best, spread.min(), "o", color=GREEN, label=f"smallest at {best:.2f}")
     ax.set_xlabel("baseline b"); ax.set_ylabel("spread of one estimate (8 samples)")
     ax.set_title("The noise is smallest near the average reward"); ax.legend()
     plt.show()
@@ -152,7 +151,7 @@ def draw_critic(rewards, values):
     x = np.arange(1, 6)
     ax.plot(x, values, "o-", color=VIOLET, label="critic's guess")
     for a, v in zip(x, values):
-        ax.text(a, v + 0.07, "%.1f" % v, ha="center", color=VIOLET)
+        ax.text(a, v + 0.07, f"{v:.1f}", ha="center", color=VIOLET)
     ax.plot(4, rewards[3], "*", ms=16, color=AMBER, label="reward 1 at the end")
     ax.set_xticks(x); ax.set_xticklabels(["before\ntoken 1", "before\ntoken 2",
                                           "before\ntoken 3", "before\ntoken 4", "end"])
@@ -165,7 +164,7 @@ def draw_blame(tables):
     names = ["t1", "t2", "t3", "t4"]
     for ax, (lam, adv) in zip(axes, tables.items()):
         _bars(ax, names, adv, [GREEN if a > 0 else ROSE for a in adv],
-              "lambda = %.1f" % lam, fmt="%+.2f")
+              f"lambda = {lam:.1f}", fmt="+.2f")
         ax.axhline(0, color="black", lw=0.8); ax.set_ylim(-0.6, 1.0)
     axes[0].set_ylabel("advantage of the token"); plt.tight_layout(); plt.show()
 
@@ -178,8 +177,8 @@ def draw_clip(eps=0.2):
         ax.plot(r, np.minimum(r * A, np.clip(r, 1 - eps, 1 + eps) * A), color=BLUE,
                 lw=2.5, label="clipped objective")
         ax.axvline(1, color="black", lw=0.6)
-        ax.set_title("advantage %+d: flat %s" % (A, "on the right" if A > 0 else
-                                                 "on the left"))
+        ax.set_title(f"advantage {A:+.0f}: flat "
+                     f"{'on the right' if A > 0 else 'on the left'}")
         ax.set_xlabel("probability ratio")
     axes[0].set_ylabel("objective"); axes[0].legend(fontsize=10)
     plt.tight_layout(); plt.show()
@@ -190,9 +189,9 @@ def draw_batch(sampled, rewards, average):
     x = np.arange(len(sampled))
     ax.bar(x, rewards, color=AMBER)
     for i, v in enumerate(rewards):
-        ax.text(i, 1.0, "%.0f" % v, ha="center", color="white",
+        ax.text(i, 1.0, f"{v:.0f}", ha="center", color="white",
                 fontweight="bold")
-    ax.axhline(average, color="black", ls="--", label="average %.3f" % average)
+    ax.axhline(average, color="black", ls="--", label=f"average {average:.3f}")
     ax.set_xticks(x); ax.set_xticklabels([TOK[a] for a in sampled], color=BLUE)
     ax.set_ylim(0, 11.5); ax.set_ylabel("reward"); ax.legend(loc="upper right")
     ax.set_title("One batch: eight sampled tokens, only one C"); plt.show()
@@ -205,10 +204,10 @@ def draw_two_copies(good, bad):
     ax.plot(x, bad[:, 2], "o-", color=ROSE, label="old copy made in every pass")
     ax.axhline(1.2, color="black", ls=":", label="clip limit 1.2")
     for i in (0, 7):
-        ax.text(i + 1, bad[i, 2] + 0.2, "%.2f" % bad[i, 2], ha="center",
+        ax.text(i + 1, bad[i, 2] + 0.2, f"{bad[i, 2]:.2f}", ha="center",
                 color=ROSE)
-        ax.text(i + 1, good[i, 2] + (0.2 if i else -0.45), "%.2f" % good[i, 2], ha="center",
-                color=BLUE)
+        ax.text(i + 1, good[i, 2] + (0.2 if i else -0.45), f"{good[i, 2]:.2f}",
+                ha="center", color=BLUE)
     ax.set_ylim(0, 5.2); ax.set_xlabel("pass over the batch")
     ax.set_ylabel("true ratio of token C"); ax.legend(loc="upper left")
     ax.set_title("With a new copy in every pass, C runs away"); plt.show()
@@ -220,16 +219,16 @@ def draw_group(answers, right, R, A):
     for row, ans in enumerate(answers):
         for c, d in enumerate(ans):
             ok = d == right[c]
-            ax.text(c, -row, "%d %s" % (d, "✓" if ok else "✗"), ha="center",
+            ax.text(c, -row, f"{d} {'✓' if ok else '✗'}", ha="center",
                     va="center", fontsize=13, color=GREEN if ok else ROSE)
-        ax.text(4.2, -row, "%.2f" % R[row], va="center", color=AMBER)
+        ax.text(4.2, -row, f"{R[row]:.2f}", va="center", color=AMBER)
     ax.text(4.2, 0.8, "reward", color=AMBER)
     ax.set_xlim(-0.6, 5.2); ax.set_ylim(-5.6, 1.2); ax.axis("off")
     ax.set_title("Six answers for 5 2 8 2")
     names = ["".join(map(str, a)) for a in answers]
     _bars(axes[1], [str(i + 1) for i in range(6)], A,
           [GREEN if a > 0 else ROSE for a in A], "Better than the group or not?",
-          fmt="%+.2f")
+          fmt="+.2f")
     axes[1].set_xlabel("answer"); axes[1].set_ylabel("advantage")
     axes[1].axhline(0, color="black", lw=0.8); axes[1].set_ylim(-2.1, 1.6)
     plt.tight_layout(); plt.show()
@@ -433,7 +432,7 @@ def evaluate(policy, *rewards, n=2000):
 # CORE: train the starting model, the "reference", and score it.
 reference = pretrain()
 acc, part, order = evaluate(reference, exact, partial_credit, in_order)
-print("exact %.2f   partial %.2f   in order %.2f" % (acc, part, order))
+print(f"exact {acc:.2f}   partial {part:.2f}   in order {order:.2f}")
 prompt = make_prompts(4)
 for a, b in zip(prompt.tolist(), generate(reference, prompt).tolist()):
     print(a, "->", b)
@@ -452,8 +451,8 @@ with torch.no_grad():
     chances = [reference(prompt_5282, torch.tensor([episode_digits[:t]],
                dtype=torch.long)).softmax(-1)[0].numpy() for t in range(4)]
 for t, d in enumerate(episode_digits):
-    print("written", episode_digits[:t], " sampled", d, " chance %.2f" % chances[t][d],
-          " best digit %d (%.2f)" % (chances[t].argmax(), chances[t].max()))
+    print("written", episode_digits[:t], " sampled", d, f" chance {chances[t][d]:.2f}",
+          f" best digit {chances[t].argmax()} ({chances[t].max():.2f})")
 
 # %% [markdown]
 # | Line | What it does |
@@ -474,9 +473,9 @@ draw_episode(chances, episode_digits)
 # %%
 # CORE: the three rewards for this one answer.
 resp = torch.tensor([episode_digits])
-print("exact   %.0f" % exact(prompt_5282, resp))
-print("partial %.2f" % partial_credit(prompt_5282, resp))
-print("in order %.0f" % in_order(prompt_5282, resp))
+print(f"exact   {exact(prompt_5282, resp).item():.0f}")
+print(f"partial {partial_credit(prompt_5282, resp).item():.2f}")
+print(f"in order {in_order(prompt_5282, resp).item():.0f}")
 
 # %% [markdown]
 # No decision is blamed. Each reward is one number for all four digits. Finding who deserves it is called **credit assignment**.
@@ -487,6 +486,7 @@ print("in order %.0f" % in_order(prompt_5282, resp))
 
 # %%
 # CORE: the four tokens, their logits and their rewards.
+TOK = ["A", "B", "C", "D"]                   # the names of the tokens
 theta = np.array([0.5, 0.0, -0.5, 0.2])      # logits
 reward = np.array([5.0, 6.0, 9.0, 4.0])      # reward of each token
 
@@ -536,8 +536,8 @@ def push(token, baseline=0.0, step=0.1):
 change_D, after_D = push(3)
 change_C, after_C = push(2)
 print("push on the logits after sampling D:", change_D.round(2))
-print("chance of D: %.3f -> %.3f" % (pi[3], after_D[3]))
-print("chance of C: %.3f -> %.3f  (C sampled)" % (pi[2], after_C[2]))
+print(f"chance of D: {pi[3]:.3f} -> {after_D[3]:.3f}")
+print(f"chance of C: {pi[2]:.3f} -> {after_C[2]:.3f}  (C sampled)")
 
 # %% [markdown]
 # | Line | What it does |
@@ -554,8 +554,8 @@ print("chance of C: %.3f -> %.3f  (C sampled)" % (pi[2], after_C[2]))
 # CORE: the same two pushes, with the average reward subtracted.
 _, base_D = push(3, baseline=J)
 _, base_C = push(2, baseline=J)
-print("chance of D: %.3f -> %.3f" % (pi[3], base_D[3]))
-print("chance of C: %.3f -> %.3f" % (pi[2], base_C[2]))
+print(f"chance of D: {pi[3]:.3f} -> {base_D[3]:.3f}")
+print(f"chance of C: {pi[2]:.3f} -> {base_C[2]:.3f}")
 
 # %% [markdown]
 # Now D goes down and C goes up.
@@ -569,13 +569,15 @@ draw_push(pi, [after_D[3], after_C[2]], [base_D[3], base_C[2]])
 #
 # $$\nabla_\theta J = \mathbb{E}_{a \sim \pi}\left[ r(a)\, \nabla_\theta \log \pi_\theta(a) \right]$$
 #
+# The sign $\sim$ means "drawn from". So read $\mathbb{E}_{a \sim \pi}$ as: the average over tokens $a$ that the policy draws.
+#
 # In words: the gradient of J is the average push over many samples. We check it for the logit of A. With four tokens we can list all of them.
 
 # %%
 # CORE: list all four tokens and add up their pushes on the logit of A.
 terms = pi * reward * (np.eye(4)[0] - pi[0])
 print("four terms (rounded):", terms.round(3))
-print("their sum           : %.3f" % terms.sum())
+print(f"their sum           : {terms.sum():.3f}")
 exact_grad = pi * (reward - J)              # the exact gradient for all four logits
 print("exact gradient      :", exact_grad)
 
@@ -627,7 +629,7 @@ right = torch.tensor([[2, 2, 5, 8]])
 with torch.no_grad():
     logp = token_logprobs(reference, prompt_5282, right)[0][0]
 print("chance per digit:", logp.exp().numpy())
-print("product %.3f   sum of logs %.2f" % (logp.sum().exp(), logp.sum()))
+print(f"product {logp.sum().exp():.3f}   sum of logs {logp.sum():.2f}")
 
 # %% [markdown]
 # The product is 0.194, and its logarithm is −1.64. The method that samples, scores and pushes is called **REINFORCE**.
@@ -643,11 +645,10 @@ print("product %.3f   sum of logs %.2f" % (logp.sum().exp(), logp.sum()))
 no_base = sampled_grads(8, 4000)
 with_base = sampled_grads(8, 4000, baseline=J)
 print("reward - 5.5        :", reward - 5.5)
-print("exact value         : %.3f" % exact_grad[0])
+print(f"exact value         : {exact_grad[0]:.3f}")
 for name, x in [("no baseline", no_base[:, 0]), ("baseline = J", with_base[:, 0])]:
     wrong = (x > 0).mean()
-    print("%-13s mean %.3f  std %.3f  wrong sign %.2f"
-          % (name, x.mean(), x.std(), wrong))
+    print(f"{name:<13} mean {x.mean():.3f}  std {x.std():.3f}  wrong sign {wrong:.2f}")
 
 # %% [markdown]
 # Both means are close to the exact value. The **std** (standard deviation, the typical spread) is far smaller with the baseline. An estimate with the wrong sign moves this logit the wrong way.
@@ -668,8 +669,8 @@ draw_noise(no_base[:, 0], with_base[:, 0], exact_grad[0])
 # %%
 # CORE: the spread falls as 1 over the square root of the number of samples.
 var_ratio = no_base[:, 0].var() / with_base[:, 0].var()
-print("variance ratio: %.1f" % var_ratio)
-print("8 samples with a baseline are worth about %d without one" % round(8 * var_ratio))
+print(f"variance ratio: {var_ratio:.1f}")
+print(f"8 samples with a baseline are worth about {round(8 * var_ratio)} without one")
 
 # %% [markdown]
 # Sampling is expensive, so this is a large saving.
@@ -684,8 +685,8 @@ second = ((reward - bs[:, None]) ** 2 * gA ** 2 * pi).sum(1)   # mean of the squ
 spread = np.sqrt(second - exact_grad[0] ** 2) / np.sqrt(8)
 best_b = bs[spread.argmin()]
 for b in (0.0, 5.5, 10.0):
-    print("b = %4.1f   spread %.2f" % (b, spread[round(b * 100)]))
-print("smallest spread at b = %.2f;  average reward %.2f" % (best_b, J))
+    print(f"b = {b:4.1f}   spread {spread[round(b * 100)]:.2f}")
+print(f"smallest spread at b = {best_b:.2f};  average reward {J:.2f}")
 
 # %% [markdown]
 # | Line | What it does |
@@ -780,7 +781,7 @@ runs = {}
 for how in ["none", "batch"]:
     runs[how] = [train(partial_credit, 200, baseline=how, seed=s)[1] for s in (0, 1)]
 for how in runs:
-    print("%-6s exact answers after 50 updates and at the end:" % how,
+    print(f"{how:<6} exact answers after 50 updates and at the end:",
           [(round(float(l[2, 1]), 2), round(float(l[-1, 1]), 2)) for l in runs[how]])
 
 # %%
@@ -797,7 +798,7 @@ draw_runs([("no baseline", ROSE, runs["none"]), ("baseline", GREEN, runs["batch"
 # CORE: the same comparison with the strict reward, one seed.
 for how in ["none", "batch"]:
     _, log = train(exact, 100, baseline=how)
-    print("0/1 reward, baseline = %-6s" % how, "every 25 updates:", log[:, 1].round(3))
+    print(f"0/1 reward, baseline = {how:<6}", "every 25 updates:", log[:, 1].round(3))
 
 # %% [markdown]
 # Here the version without a baseline is not worse: 0.996 against 0.975 after 100 updates. Every wrong answer earns 0, so only right answers are pushed. A baseline is a hypothesis to test, not a law (research week 41).
@@ -846,9 +847,9 @@ def gae(rewards, values, gamma=1.0, lam=0.95):
 # CORE: three values of lambda.
 blame = {lam: gae(r_, v_, lam=lam) for lam in (0.0, 0.5, 1.0)}
 for lam, adv in blame.items():
-    print("lambda = %.1f  advantages:" % lam, adv)
+    print(f"lambda = {lam:.1f}  advantages:", adv)
 for lam in (0.45, 0.50):
-    print("lambda = %.2f  token 2: %+.3f" % (lam, gae(r_, v_, lam=lam)[1]))
+    print(f"lambda = {lam:.2f}  token 2: {gae(r_, v_, lam=lam)[1]:+.3f}")
 
 # %%
 # PICTURE: the blame for each token. Only draws.
@@ -870,7 +871,7 @@ draw_blame(blame)
 # %%
 # CORE: the ratio for the two cases.
 for now in (0.30, 0.10):
-    print("chance was 0.20, now %.2f: ratio %.1f" % (now, now / 0.20))
+    print(f"chance was 0.20, now {now:.2f}: ratio {now / 0.20:.1f}")
 
 # %% [markdown]
 # **PPO** (2017, Schulman and colleagues) clips the gain. With a clip size ε = 0.2 the objective is
@@ -886,7 +887,7 @@ def clipped(ratio, adv, eps=0.2):
 
 for adv in (1.0, -1.0):
     r = np.array([0.5, 1.0, 1.5])
-    print("advantage %+d, ratios" % adv, r, "->", clipped(r, adv))
+    print(f"advantage {adv:+.0f}, ratios", r, "->", clipped(r, adv))
 
 # %% [markdown]
 # | Line | What it does |
@@ -910,7 +911,7 @@ batch_reward = reward[sampled]
 adv8 = batch_reward - batch_reward.mean()
 print("tokens    :", [TOK[a] for a in sampled])
 print("rewards   :", batch_reward)
-print("average   : %.3f" % batch_reward.mean())
+print(f"average   : {batch_reward.mean():.3f}")
 print("advantages:", adv8)
 
 # %%
@@ -966,8 +967,8 @@ def eight_passes(copy_each_pass):
 # CORE: the right version, pass by pass.
 seen, true, after = eight_passes(copy_each_pass=False)
 for i, row in enumerate(true):
-    print("after pass %d   true ratios A B C D: %s" % (i + 1, row.round(2)))
-print("chance of C: %.3f -> %.3f" % (pi[2], after[2]))
+    print(f"after pass {i + 1}   true ratios A B C D: {row.round(2)}")
+print(f"chance of C: {pi[2]:.3f} -> {after[2]:.3f}")
 
 # %% [markdown]
 # After pass 1 the ratio of C is 1.30, over the limit 1.2. From pass 2 on, C is no longer pushed itself. It still rises a little, because other tokens are pushed down.
@@ -979,7 +980,7 @@ print("chance of C: %.3f -> %.3f" % (pi[2], after[2]))
 seen_bad, true_bad, after_bad = eight_passes(copy_each_pass=True)
 print("ratio that the code sees :", seen_bad[:, 1].round(2), "(sample of C)")
 print("true ratio of C          :", true_bad[:, 2].round(2))
-print("chance of C: %.3f -> %.3f" % (pi[2], after_bad[2]))
+print(f"chance of C: {pi[2]:.3f} -> {after_bad[2]:.3f}")
 
 # %%
 # PICTURE: the true ratio of C, both versions. Only draws.
@@ -1000,8 +1001,8 @@ for clip in (None, 0.2):
                              log_every=5)[1] for s in (0, 1)]
 for clip, logs in clip_runs.items():
     for s, log in enumerate(logs):
-        print("clip %-5s seed %d   after 5 batches %.2f   after 40 %.2f"
-              % (clip, s, log[1, 1], log[-1, 1]))
+        print(f"clip {str(clip):<5} seed {s}   after 5 batches {log[1, 1]:.2f}"
+              f"   after 40 {log[-1, 1]:.2f}")
 
 # %%
 # PICTURE: the four learning curves. Only draws.
@@ -1028,7 +1029,7 @@ torch.manual_seed(1)
 resp = generate(reference, prompt)
 R = partial_credit(prompt, resp)
 for o, r in zip(resp.tolist(), R):
-    print(o, "  reward %.2f" % r)
+    print(o, f"  reward {r:.2f}")
 
 # %% [markdown]
 # Each answer earns the share of places with the right digit.
@@ -1038,17 +1039,19 @@ for o, r in zip(resp.tolist(), R):
 # %%
 # CORE: subtract the group mean, divide by the group std.
 A = advantages(R, "group", 6)
-print("mean %.3f   std %.3f" % (R.mean(), R.std()))
+print(f"mean {R.mean():.3f}   std {R.std():.3f}")
 for o, r, a in zip(resp.tolist(), R, A):
-    print(o, "  reward - mean %+.2f   advantage %+.2f" % (r - R.mean(), a))
-print("advantages sum to %.4f" % A.sum().abs())
+    print(o, f"  reward - mean {r - R.mean():+.2f}   advantage {a:+.2f}")
+print(f"advantages sum to {A.sum().abs():.4f}")
 
 # %%
 # PICTURE: the group. Only draws.
 draw_group(resp.tolist(), [2, 2, 5, 8], R.numpy(), A.numpy())
 
 # %% [markdown]
-# The std here divides by n − 1, as `torch.std` does. An answer with three right digits is pushed down, because the group did a little better.
+# The std here divides by n − 1, as `torch.std` does (week 5 gives the reason). Research week 44 divided by n. For the training both rules are fine: with six answers, dividing by n − 1 makes every advantage 0.91 times as large, in every group alike.
+#
+# An answer with three right digits is pushed down, because the group did a little better.
 #
 # If all six answers earn the same, every advantage is 0. Then the prompt teaches nothing.
 
@@ -1085,7 +1088,7 @@ draw_runs([("group of 8", GREEN, [log_group]),
 p = prompt_5282.repeat(3, 1)
 r = torch.tensor([[2, 2, 5, 8], [2, 2, 5, 9], [0, 0, 0, 0]])
 for o, a, b, c in zip(r.tolist(), exact(p, r), partial_credit(p, r), in_order(p, r)):
-    print(o, " exact %.0f   digits in place %.2f   in order %.0f" % (a, b, c))
+    print(o, f" exact {a:.0f}   digits in place {b:.2f}   in order {c:.0f}")
 
 # %% [markdown]
 # | Line | What it does |
@@ -1106,8 +1109,8 @@ def mean_entropy(policy):
     _, full = token_logprobs(policy, prompt, generate(policy, prompt))
     return -(full.exp() * full).sum(-1).mean().item()
 
-print("reference model  : %.2f" % mean_entropy(reference))
-print("ten equal chances: %.2f" % np.log(10))
+print(f"reference model  : {mean_entropy(reference):.2f}")
+print(f"ten equal chances: {np.log(10):.2f}")
 
 # %% [markdown]
 # | Line | What it does |
@@ -1191,8 +1194,8 @@ def train_corridor(every_visit, updates=160):
 # CORE: train twice. Only the reward rule differs.
 logs = {"every visit": train_corridor(True)[0], "only once": train_corridor(False)[0]}
 for name, log in logs.items():
-    print("checkpoint pays %-12s reward %.2f -> %.2f   goal %.2f -> %.2f"
-          % (name, log[0, 0], log[-1, 0], log[0, 1], log[-1, 1]))
+    print(f"checkpoint pays {name:<12} reward {log[0, 0]:.2f} -> {log[-1, 0]:.2f}"
+          f"   goal {log[0, 1]:.2f} -> {log[-1, 1]:.2f}")
 
 # %%
 # PICTURE: both trainings. Only draws.
@@ -1213,9 +1216,9 @@ draw_corridor_curves(logs)
 # CORE: train on the reward "in order".
 hacked, log_hack = train(in_order, 300, log_every=20)
 for step, goal, rew in log_hack[::3]:
-    print("update %3d   exactly right %.2f   reward %.3f" % (step, goal, rew))
+    print(f"update {step:3.0f}   exactly right {goal:.2f}   reward {rew:.3f}")
 best = log_hack[log_hack[:, 1].argmax()]
-print("best exact %.2f at update %d, final %.2f" % (best[1], best[0], log_hack[-1, 1]))
+print(f"best exact {best[1]:.2f} at update {best[0]:.0f}, final {log_hack[-1, 1]:.2f}")
 
 # %%
 # PICTURE: reward and goal over the updates. Only draws.
@@ -1234,7 +1237,7 @@ resp = generate(hacked, prompt)
 wrong = (exact(prompt, resp) == 0) & (in_order(prompt, resp) == 1)
 for a, b in list(zip(prompt[wrong].tolist(), resp[wrong].tolist()))[:4]:
     print(a, "->", b, "  in order, wrong digits")
-print("full reward and wrong answer: %d of 300" % wrong.sum())
+print(f"full reward and wrong answer: {wrong.sum()} of 300")
 
 # %% [markdown]
 # Nothing in the code is broken. The training did what it was paid to do.
@@ -1246,7 +1249,7 @@ print("full reward and wrong answer: %d of 300" % wrong.sum())
 _, log_kl = train(in_order, 300, beta=0.03, log_every=20)
 _, log_strict = train(exact, 300, log_every=20)
 for name, log in [("no guard", log_hack), ("penalty", log_kl), ("repair", log_strict)]:
-    print("%-9s final exact answers %.2f" % (name, log[-1, 1]))
+    print(f"{name:<9} final exact answers {log[-1, 1]:.2f}")
 
 # %%
 # PICTURE: the three runs. Only draws.
@@ -1261,7 +1264,7 @@ draw_guards([("in order", ROSE, "-", log_hack),
 
 # %%
 # CORE: how much the hacked model still explores.
-print("entropy after training on 'in order': %.2f" % mean_entropy(hacked))
+print(f"entropy after training on 'in order': {mean_entropy(hacked):.2f}")
 
 # %% [markdown]
 # It was 1.53 before. Reward training spends entropy: a few confident answers replace many tries. So a policy that found a gap rarely leaves it.

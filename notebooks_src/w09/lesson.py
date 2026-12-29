@@ -364,7 +364,7 @@ print("best line gets", best_count, "of 4 right")
 # %%
 # CORE: the best linear model for these labels.
 features = np.c_[X_xor, np.ones(4)]           # a column of ones for the bias
-best, *_ = np.linalg.lstsq(features, t_xor, rcond=None)
+best = np.linalg.lstsq(features, t_xor, rcond=None)[0]     # item 0 holds the weights
 print("best weights and bias:", best)
 print("its predictions:      ", features @ best)
 
@@ -665,7 +665,7 @@ def hinge_network(f, n_hinges, lo=-1.0, hi=1.0):
 # | `x[:, None] - knots[:-1]` | Every input minus every bend place. |
 # | `lambda x: ...` | A short function with the input `x`. It is the finished network. |
 #
-# Now measure the largest error for 4, 10 and 40 hinges.
+# Now measure the largest error for 4, 10 and 40 hinges. `hinge_network(target, n)(grid)` has two pairs of brackets in a row. The first pair makes the network, and the second pair runs it.
 
 # %%
 # CORE: the largest gap between the network and the curve.
@@ -933,8 +933,10 @@ def numeric_grad(net, P, X, t, eps=1e-5):
     G = np.zeros_like(P)
     for idx in np.ndindex(P.shape):     # every position in P
         keep = P[idx]
-        P[idx] = keep + eps; up = bce(net.forward(X), t)
-        P[idx] = keep - eps; down = bce(net.forward(X), t)
+        P[idx] = keep + eps
+        up = bce(net.forward(X), t)
+        P[idx] = keep - eps
+        down = bce(net.forward(X), t)
         P[idx] = keep                   # put the old value back
         G[idx] = (up - down) / (2 * eps)
     return G

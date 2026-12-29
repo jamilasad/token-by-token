@@ -895,6 +895,7 @@ draw_estimate(ks, estimates, jaccard(F1, F2))
 # **Notice:** with 4 functions no column agrees. With more functions the estimate settles.
 #
 # The **typical error** of an estimate from K functions is $\sqrt{J(1-J)/K}$.
+# It is the standard error of week 5, for yes-or-no answers.
 # For half the error you need four times as many functions.
 #
 # ### MinHash from scratch
@@ -996,6 +997,8 @@ draw_error(true_j, est_j, K)
 # The trick: cut each signature into **bands**, here 32 bands of 4 numbers.
 # Two documents are compared only if one whole band is equal.
 # This is called **locality-sensitive hashing**.
+#
+# The chance of "at least one" is 1 minus the chance of "none" (week 5).
 
 # %%
 # CORE: the chance of being compared, for two similarities.
@@ -1235,18 +1238,18 @@ def run_pipeline(crawl):
     docs = [dict(d, text=strip_boilerplate(d["text"])) for d in crawl]
     log = [("crawled", len(docs), {})]
     def keep_only(name, positions):
-        nonlocal docs
         pos = set(positions)
         gone = Counter(d["label"] for i, d in enumerate(docs) if i not in pos)
-        docs = [d for i, d in enumerate(docs) if i in pos]
-        log.append((name, len(docs), dict(gone)))
+        kept = [d for i, d in enumerate(docs) if i in pos]
+        log.append((name, len(kept), dict(gone)))
+        return kept
     def where(test):
         return [i for i, d in enumerate(docs) if test(d["text"])]
-    keep_only("language", where(lambda t: english_score(t) > 0.12))
-    keep_only("rules", where(lambda t: rule_problem(t) is None))
-    keep_only("perplexity", where(lambda t: perplexity(t, char_model) < 25))
-    keep_only("exact dedup", exact_dedup([d["text"] for d in docs]))
-    keep_only("near dedup", near_dedup([d["text"] for d in docs])[0])
+    docs = keep_only("language", where(lambda t: english_score(t) > 0.12))
+    docs = keep_only("rules", where(lambda t: rule_problem(t) is None))
+    docs = keep_only("perplexity", where(lambda t: perplexity(t, char_model) < 25))
+    docs = keep_only("exact dedup", exact_dedup([d["text"] for d in docs]))
+    docs = keep_only("near dedup", near_dedup([d["text"] for d in docs])[0])
     for d in docs:
         d["text"] = redact(d["text"])
     return docs, log
@@ -1255,9 +1258,9 @@ def run_pipeline(crawl):
 # | Code | What it does |
 # |---|---|
 # | `docs = ...` | Cleans every document first. |
-# | `keep_only` | Keeps the chosen positions and writes down what was dropped. |
+# | `keep_only` | Returns the documents at the chosen positions, and writes down what was dropped. |
 # | `where(test)` | The positions of the documents that pass a test. |
-# | `keep_only(...)` lines | The five gates, in order. |
+# | `docs = keep_only(...)` lines | The five gates, in order. |
 # | `redact` | Removes email addresses from what is left. |
 
 # %%
@@ -1463,6 +1466,7 @@ def windows(data, T, stride):
 # | `y` | The same, one position later. These are the targets. |
 #
 # The number of windows from `N` tokens is $\lfloor (N - T - 1)/s \rfloor + 1$, for stride `s`.
+# The brackets $\lfloor \; \rfloor$ mean: round down.
 
 # %%
 # CORE: the first window on the small stream.

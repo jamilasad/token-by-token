@@ -422,6 +422,7 @@ print(pad_to_longest([[5, 6, 7], [8]], PAD))
 
 # %% [markdown]
 # **Notice:** the short row got two zeros, the number of `<pad>`.
+# `map(len, seqs)` gives the length of every row, and `max` takes the longest.
 #
 # Now pretrain. The loss is next-token loss: guess each next word of each document.
 

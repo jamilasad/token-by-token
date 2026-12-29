@@ -276,6 +276,8 @@ print("Drawing tools are ready.")
 # Say a model has read "the cat sat on the". It gives a score to eight candidate words.
 #
 # The scores are called **logits**. They are made up for this example.
+#
+# `show` comes from the drawing tools. It prints each word with its probability and a bar of `#` signs.
 
 # %%
 # CORE: eight candidates, their logits, and softmax.
@@ -489,16 +491,18 @@ print(f"ratio: {math.exp(found[3][1] - found[2][1]):.0f} times")
 # %%
 # CORE: list every sentence that ends with a full stop.
 def all_sentences(tokens, score, left):
+    found = []
     if tokens[-1] == ".":
-        yield tokens, score
+        found.append((tokens, score))
     elif left > 0:
         log_probs = bigram_logits[index[tokens[-1]]]
         for j in torch.isfinite(log_probs).nonzero().flatten().tolist():
             more = tokens + [vocab[j]]
-            yield from all_sentences(more, score + log_probs[j].item(), left - 1)
+            found += all_sentences(more, score + log_probs[j].item(), left - 1)
+    return found
 
 # %% [markdown]
-# **Notice:** the function calls itself once for each possible next word.
+# **Notice:** the function calls itself once for each possible next word. Each call gives back a list of the finished sentences it found, and `found +=` joins these lists.
 
 # %%
 # CORE: the best sentence of all, beside the best that width 4 finds.

@@ -1229,6 +1229,8 @@ def compensated_rounding(w, X, bits):
 # | `H = X.T @ X + ...` | Which inputs move together. |
 # | `rounded`, `delta` | Round weight `j` and note its error. |
 # | `w[j + 1:] += ...` | Shift the weights that are still free, to cancel that error. |
+#
+# `np.linalg.solve(A, b)` finds the list `v` for which `A @ v = b`. Here `v` is the shift.
 
 # %%
 # CORE: how far is the output from the true output?
@@ -1388,6 +1390,8 @@ class RoundSTE(torch.autograd.Function):
         return grad                        # backward: pretend nothing was rounded
 
 # %% [markdown]
+# `@staticmethod` marks a function of the class that needs no `self`.
+#
 # Now the same two weights as before, with this rounding.
 
 # %%
@@ -1547,6 +1551,7 @@ print(f"32-bit {base_loss:.4f}   2-bit after training {results[2][1]:.4f}"
 # The simplest rule removes the smallest weights first (**magnitude pruning**).
 #
 # Here are 8 rows and 10 columns of one trained table.
+# The **median** is the middle value, so half of the sizes lie above it.
 
 # %%
 # CORE: a small piece of one weight table, and two ways to remove half.

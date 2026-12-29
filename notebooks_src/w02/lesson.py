@@ -610,6 +610,21 @@ draw_mask(a, big)
 # %% [markdown]
 # **Notice:** the result has one axis. NumPy cannot keep a table shape, because the `True` cells need not form a block.
 #
+# Three signs join or turn questions. Each question needs its own brackets.
+#
+# | Sign | The answer is `True` when |
+# |---|---|
+# | `(a > 34) & (a < 50)` | both answers are `True` |
+# | `(a < 10) \| (a > 50)` | at least one answer is `True` |
+# | `~(a > 34)` | the answer was `False`: the sign turns it around |
+
+# %%
+# CORE: two questions at once, and one turned around.
+print(a[(a > 34) & (a < 50)])
+print(a[~(a > 9)])                        # the items that are not above 9
+
+# %% [markdown]
+#
 # A slice can also select nothing. Here the stop is smaller than the start.
 
 # %%
@@ -900,7 +915,7 @@ for n in sizes:
     print(f"{n:>9,}: loop {loop_ms[-1]:9.4f} ms   array {array_ms[-1]:7.4f} ms")
 
 # %% [markdown]
-# `a[:n]` is the first `n` items. `lambda:` makes a function with no inputs, so that `fastest` can run it later. `[-1]` is the last item of a list.
+# `a[:n]` is the first `n` items. `lambda:` makes a function with no inputs, so that `fastest` can run it later. `[-1]` is the last item of a list. Python ignores the `_` in `10_000`: it only helps the eye.
 
 # %%
 # PICTURE: this cell only draws. Look at the figure, not the code.

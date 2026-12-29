@@ -6,6 +6,7 @@
      'w04-3'  the gradient vector
      'w04-4'  the chain rule
      'w04-5'  numerical vs analytic gradients
+     'w04-6'  powers and logarithms
    Entry: { week: 'w04', hash: section id in lessons/w04-calculus.html, short, title, points: [three html strings],
             caption, fig: function (figureElement) }. assets/js/recaps.js has five finished examples.
    A lesson that links to these ideas loads this file after recaps.js. */
@@ -189,6 +190,38 @@ Object.assign(window.RECAPS, (function () {
             VZ.text(ctx, 'formula: 2u × 2 = 8', s.w / 2, 150, { size: 13, mono: true, weight: 700, align: 'center', color: C.amber });
             VZ.text(ctx, both ? 'The nudge agrees with the formula.' : 'Close to 8, but too high:', s.w / 2, 172, { size: 12.5, align: 'center' });
             VZ.text(ctx, both ? 'The formula passes the check.' : 'the curve bends upward.', s.w / 2, 189, { size: 12.5, align: 'center' });
+          } });
+      }
+    },
+
+    'w04-6': {
+      week: 'w04', hash: 'powers', short: 'Powers and logs', title: 'Powers and logarithms',
+      points: [
+        'Multiply powers of one number: <b>add</b> the powers. Divide: <b>subtract</b> them. A minus sign means 1 divided by. A power of \\(1/n\\) is the <b>n-th root</b>: \\(9^{1/2} = 3\\) and \\(8^{1/3} = 2\\).',
+        'A <b>logarithm</b> asks for the power: \\(\\log_2 8 = 3\\), because \\(2^3 = \\kx{8}\\).',
+        'So a product becomes a sum, a <b>ratio becomes a difference</b>, and a power becomes a factor: \\(\\log(p^7) = 7 \\log p\\). Also \\(\\log(1/p) = -\\log p\\).'
+      ],
+      caption: 'Each block multiplies by 2. Change the number of blocks.',
+      fig: function (el) {
+        VZ.stage(el, { height: 176, testWidths: W, state: { k: 3 },
+          controls: [{ type: 'slider', key: 'k', label: 'Power', min: -3, max: 5, step: 1, value: 3, fmt: function (v) { return fv(v); } }],
+          draw: function (ctx, s, st) {
+            var k = Math.round(st.k), n = Math.abs(k), neg = k < 0, v = Math.pow(2, n), val = neg ? '1/' + v : String(v);
+            var b = 38, gap = 6, x0 = s.w / 2 - (5 * b + 4 * gap) / 2, y = 34, i, x;
+            VZ.text(ctx, k === 0 ? 'No block: we stay at 1.' : neg ? '1 divided by ' + (n === 1 ? 'one block' : n + ' blocks') : n === 1 ? 'One block' : n + ' blocks', s.w / 2, 17, { size: 12.5, align: 'center' });
+            for (i = 0; i < 5; i++) {
+              x = x0 + i * (b + gap);
+              if (i >= n) VZ.rrect(ctx, x, y, b, b, 7, { stroke: C.grid, width: 1.4, dash: [4, 4] });
+              else {
+                VZ.rrect(ctx, x, y, b, b, 7, neg ? { stroke: C.blue, width: 1.8, dash: [4, 4], fill: C.bg } : { fill: VZ.alpha(C.blue, 0.4), stroke: C.blue, width: 1.8 });
+                VZ.text(ctx, neg ? '÷ 2' : '× 2', x + b / 2, y + b / 2, { size: 12.5, weight: 700, align: 'center' });
+              }
+            }
+            var up = fv(k), o = { size: 21, weight: 700, mono: true, color: C.blue }, u = { size: 14, weight: 700, mono: true, color: C.ink }, rest = ' = ' + val;
+            var w = VZ.measure(ctx, '2', o) + VZ.measure(ctx, up, u) + VZ.measure(ctx, rest, o);
+            x = s.w / 2 - w / 2; x += VZ.text(ctx, '2', x, 104, o); x += VZ.text(ctx, up, x, 96, u); VZ.text(ctx, rest, x, 104, o);
+            VZ.text(ctx, 'The reverse question: which power gives ' + val + '?', s.w / 2, 136, { size: 12, align: 'center', color: C.dim });
+            VZ.text(ctx, 'log₂ ' + (neg ? '(' + val + ')' : val) + ' = ' + fv(k), s.w / 2, 157, { size: 14.5, weight: 700, align: 'center' });
           } });
       }
     }

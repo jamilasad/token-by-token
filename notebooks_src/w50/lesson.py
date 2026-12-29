@@ -63,7 +63,6 @@ np.random.seed(0)
 # DRAWING TOOLS: run this cell once. You do not need to read it.
 GREEN, ROSE, AMBER = "#17694A", "#B3261E", "#B7791F"
 BLUE, VIOLET, GRAY = "#2747D4", "#6B46C1", "#8A92A6"
-LETTERS = "abcdefghijkl"
 plt.rcParams.update({"font.size": 11, "axes.spines.top": False,
                      "axes.spines.right": False, "axes.titleweight": "bold",
                      "axes.titlesize": 12, "legend.frameon": False})
@@ -299,6 +298,8 @@ base = Config()
 
 # %%
 # CORE: make random sequences and their targets.
+LETTERS = "abcdefghijkl"                              # a letter for each of the 12 symbols
+
 def make_batch(cfg, n, length, gen):
     x = torch.randint(0, cfg.vocab, (n, length), generator=gen)
     y = torch.full_like(x, -100)                      # -100 is ignored by the loss
@@ -471,6 +472,8 @@ def run(cfg, resume=None, log_every=25, save_at=()):
 # ### The first row
 #
 # All parts exist. We train for only 5 steps.
+#
+# `table(records)` stands with the drawing tools. It prints one row for each record: its name, its settings, the last loss, the score at both lengths and the run time.
 #
 # Before you run it: pure guessing gives 1 of 12, about 0.083. What will the model score after 5 steps?
 

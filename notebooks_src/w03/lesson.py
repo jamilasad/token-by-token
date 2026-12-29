@@ -206,6 +206,26 @@ def draw_moves(F, moves):
     plt.show()
 
 
+def draw_turn(degrees):
+    """The two basic arrows, turned by an angle, on a circle with radius 1."""
+    t = np.radians(degrees)
+    c, s = np.cos(t), np.sin(t)
+    fig, ax = plt.subplots(figsize=(5.6, 4.6))
+    plane(ax, (-1.35, 1.75), (-0.4, 1.45), f"The two basic arrows, turned by {degrees}°",
+          "across", "up")
+    way = np.linspace(-0.4, np.pi + 0.4, 200)
+    ax.plot(np.cos(way), np.sin(way), color=GRAY, lw=1)
+    arrow(ax, (c, s), BLUE, f"({c:.2f}, {s:.2f})", (c + 0.42, s + 0.08))
+    arrow(ax, (-s, c), AMBER, f"({-s:.2f}, {c:.2f})", (-s - 0.3, c + 0.14))
+    ax.plot([c, c], [0, s], "--", color=BLUE, lw=1.5)
+    arc = np.linspace(0, t, 40)
+    ax.plot(0.35 * np.cos(arc), 0.35 * np.sin(arc), color=VIOLET, lw=2.5)
+    ax.text(0.42, 0.08, f"{degrees}°", color=VIOLET, fontweight="bold")
+    ax.text(c / 2, -0.17, "cosine", color=BLUE, ha="center")
+    ax.text(c + 0.05, s / 2 - 0.05, "sine", color=BLUE)
+    plt.show()
+
+
 def draw_product(A, B):
     """Shows row 0 of A meeting column 0 of B."""
     fig, ax = plt.subplots(figsize=(8, 2.8))
@@ -463,7 +483,9 @@ def make_arrow(length, degrees):
     return length * np.array([np.cos(t), np.sin(t)])
 
 # %% [markdown]
-# NumPy measures angles in **radians**, another unit for angles. `np.radians` converts degrees into it.
+# The tip of an arrow of length 1 lies `np.cos(t)` across and `np.sin(t)` up: the cosine and the **sine** of its angle. Section 6 draws this.
+#
+# NumPy measures angles in **radians**, another unit for angles. Half a turn, 180 degrees, is π ≈ 3.14 radians. `np.radians` converts degrees into it.
 
 # %%
 # CORE: compare the two formulas.
@@ -717,7 +739,50 @@ print("identity:", np.eye(2) @ b)
 #
 # `np.eye(2)` is the **identity** matrix: 1 on the diagonal and 0 elsewhere. It leaves every arrow where it is.
 #
-# ## 6. Rows meet columns
+# ## 6. Turn an arrow
+#
+# **Why now:** one of the four matrices turned the F by 45 degrees. It is full of cosines and sines. Where do they come from?
+#
+# Take an arrow of length 1 that points to the right. Turn it by an angle $\theta$, against the direction of a clock. Its tip then lies $\cos\theta$ across and $\sin\theta$ up.
+
+# %%
+# CORE: the tip of an arrow of length 1, at five angles.
+for degrees in [0, 30, 45, 90, 180]:
+    angle = np.radians(degrees)
+    print(f"{degrees:3d} degrees = {angle:.2f} radians   "
+          f"across {np.cos(angle):5.2f}   up {np.sin(angle):.2f}")
+
+# %% [markdown]
+# **Notice:** at 90 degrees nothing is left across. At 180 degrees the arrow points to the left, so the cosine is −1.
+#
+# Now turn both basic arrows by 30 degrees. The second one is always a quarter turn ahead of the first. Where does it land?
+
+# %%
+# PICTURE: this cell only draws. Look at the figure, not the code.
+draw_turn(30)
+
+# %% [markdown]
+# The first lands on $(\cos\theta, \sin\theta)$ and the second on $(-\sin\theta, \cos\theta)$. In section 5 you saw that the columns of a matrix are the landing places of the two basic arrows. So this matrix turns every arrow:
+#
+# $$R = \begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix}$$
+
+# %%
+# CORE: turn the arrow (2, 1) by 30 degrees.
+angle = np.radians(30)
+turn30 = np.array([[np.cos(angle), -np.sin(angle)],
+                   [np.sin(angle),  np.cos(angle)]])
+before = np.array([2.0, 1.0])
+after = turn30 @ before
+print(turn30)
+print("(2, 1) lands at", after.round(2))
+print("length before and after:", norm(before).round(2), norm(after).round(2))
+
+# %% [markdown]
+# **Notice:** the first number is 2 · 0.866 − 1 · 0.5 = 1.232. The length did not change. Week 19 turns arrows in this way to tell a model where a word stands.
+#
+# **Keep this:** an arrow of length 1 at the angle $\theta$ has its tip at $(\cos\theta, \sin\theta)$. This tip is the first column of the turn matrix. The second column is $(-\sin\theta, \cos\theta)$.
+#
+# ## 7. Rows meet columns
 #
 # **Why now:** a model moves thousands of arrows, and it uses many matrices one after another.
 #
@@ -778,7 +843,7 @@ except ValueError as e:
 #
 # `try` runs a line. If it raises an error, `except` catches it, and here prints the message. Only the end of the message matters: `size 2 is different from 3`.
 #
-# ## 7. First this, then that
+# ## 8. First this, then that
 #
 # **Why now:** two matrices can be combined. Does it matter which one comes first?
 #
@@ -866,7 +931,7 @@ print(f"times fewer: {left_first / right_first:.1f}")
 # %% [markdown]
 # **Notice:** `A (B v)` needs about 500 times fewer multiplications. Several tricks that make models faster use this freedom. So does backpropagation (week 8), which works from the end to the beginning.
 #
-# ## 8. Many words at once
+# ## 9. Many words at once
 #
 # **Why now:** a model treats many words in one step. In a model, each word is a **row**.
 #
@@ -887,6 +952,8 @@ draw_rows(X, names)
 
 # %% [markdown]
 # The first column of `W` is (1, 0, 1): "water plus animals", a question about nature. The second is (0, 1, 0): "money". Here the matrix stands on the right of the rows: `X @ W`.
+#
+# In the loop below, the brackets unpack the pair at once: the first item goes to `nature`, the second to `money`.
 
 # %%
 # CORE: every word answers every question.
@@ -912,7 +979,7 @@ print("from the product:       ", round(float(out[2, 1]), 3))
 # %% [markdown]
 # **Notice:** each number of the result is still one dot product. Rows and columns are counted from 0. The transpose `A.T` turns the shape (2, 3) of `A` into (3, 2).
 #
-# ## 9. The shadow of an arrow
+# ## 10. The shadow of an arrow
 #
 # **Why now:** the dot product says how much two arrows agree. Now we ask which part of `b` lies along `a`.
 
@@ -1005,7 +1072,7 @@ for first, second in [("river", "loan"), ("river", "horse")]:
 #
 # **Notice:** "river" and "loan" are now nearly the same vector. The thing that told them apart is gone. Researchers remove directions in real models to test what a direction is for.
 #
-# ## 10. Same arrow, other numbers
+# ## 11. Same arrow, other numbers
 #
 # **Why now:** a shadow is one number for one direction. Two directions give a full new set of numbers for the same arrow.
 #
@@ -1049,7 +1116,7 @@ print("turned by", round(np.degrees(angle), 1), "degrees:", special @ v)
 #
 # A model may use 512 numbers for a word. These are coordinates in a basis that training happened to choose. One number alone need not mean anything, but a direction may.
 #
-# ## 11. One step further: a thousand dimensions
+# ## 12. One step further: a thousand dimensions
 #
 # **Why now:** our pictures had two dimensions. Models use many more, and some things change there.
 #
@@ -1090,6 +1157,7 @@ draw_angles(angles)
 # | Dot product | Multiply and add. Zero means a right angle. |
 # | Cosine | The dot product with the lengths divided out. |
 # | Matrix | Its columns are where the basic arrows land. |
+# | Turn | The columns are $(\cos\theta, \sin\theta)$ and $(-\sin\theta, \cos\theta)$. |
 # | Matrix product | Rows of the first, dotted with columns of the second. |
 # | Order and grouping | Order matters. Grouping does not. |
 # | Projection | The shadow of b on a, plus a rest at a right angle. |

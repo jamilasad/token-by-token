@@ -1455,7 +1455,7 @@ print(f"median distance to the spiral: noise {gap(path[0]):.3f}",
       f"  samples {gap(path[-1]):.3f}   real points {gap(real):.3f}")
 
 # %% [markdown]
-# `gap` measures how far a typical point is from the spiral.
+# `gap` measures how far a typical point is from the spiral. It takes the median: the middle one of all the distances.
 
 # %%
 # PICTURE: noise turns into a spiral.

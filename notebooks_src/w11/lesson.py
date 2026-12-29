@@ -328,6 +328,8 @@ def signal_through(g, act, depth=20, n=100):
 # | `x.retain_grad()` | PyTorch drops gradients of middle steps. This line keeps them. |
 # | `x.backward(...)` | Starts the backward pass with a random gradient. |
 #
+# The helper `tidy(v)` from the drawing cell writes a number in a short form. It changes nothing else.
+#
 # The first run uses ReLU and $g = 1$. Guess whether the size stays near 1.
 
 # %%
@@ -599,7 +601,7 @@ print("row x1:", table[0].mean().item(), "is the mean, the result is",
 # |---|---|
 # | `dim=-1` | Work along the last direction, here along a row. |
 # | `keepdim=True` | Keep that direction with length 1, so that shapes fit. |
-# | `unbiased=False` | Divide by the number of values, not by one less. |
+# | `unbiased=False` | Divide by the number of values, not by one less. Week 5 says why both ways exist. |
 #
 # Now x3 and x4 leave the batch. Does the row of x1 change?
 
@@ -683,6 +685,7 @@ class BatchNorm:
 # | Line | What it does |
 # |---|---|
 # | `self.mean`, `self.var` | The stored running averages, one per feature. |
+# | `def __call__(self, x):` | Lets you use the object like a function: `bn(x)` runs these lines. |
 # | `if self.training:` | In training, use this batch and update the memory. |
 # | `(1 - m) * old + m * new` | Keep 90% of the old value and take 10% of the new one. |
 # | `else:` | Later, use the stored values and ignore the batch. |
@@ -852,6 +855,7 @@ class DeepMLP(nn.Module):
 # | `nn.ModuleList(...)` | A list of layers that PyTorch can see (week 10). |
 # | `nn.Identity()` | A layer that does nothing, used when the switch is off. |
 # | `if kaiming:` | Switch 1: the Kaiming start. |
+# | `[self.first, *self.blocks]` | The star puts all items of `self.blocks` into the new list, one by one. |
 # | `fc(norm(x))` | Switch 2: layer norm before the linear layer. |
 # | `x + h if self.residual else h` | Switch 3: the shortcut. |
 
@@ -874,6 +878,14 @@ def train(steps=200, lr=1e-3, **switches):
     return losses, first_grads
 
 # %% [markdown]
+# Two stars belong to named inputs. They do opposite things in a `def` and in a call.
+#
+# | Line | What it does |
+# |---|---|
+# | `def train(..., **switches):` | Collects all other named inputs in a dictionary called `switches`. |
+# | `train(kaiming=True)` | Now `switches` is `{"kaiming": True}`. |
+# | `DeepMLP(**switches)` | Hands the dictionary over as named inputs, here as `DeepMLP(kaiming=True)`. |
+#
 # `binary_cross_entropy_with_logits` is the loss for two classes. It takes the raw score of the network. A **gradient size** here is the length of all gradients of one weight table.
 
 # %%

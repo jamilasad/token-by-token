@@ -552,7 +552,7 @@ def causal_attention(x):
 # | Code | What it does |
 # |---|---|
 # | `s = ...` | The scores. |
-# | `later = ...` | Marks the cells above the diagonal. |
+# | `later = ...` | Marks the cells above the diagonal. `torch.triu(table, 1)` keeps the triangle above the diagonal and sets every other cell to `False`. |
 # | `masked_fill` | Writes minus infinity on later tokens. |
 # | `torch.softmax(...) @ W_v(x)` | Weights, then a mix of the values. |
 

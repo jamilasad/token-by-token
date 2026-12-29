@@ -118,7 +118,9 @@ print("✓ Exercise 3")
 # %% [markdown]
 # ## Exercise 4 · Is the gap real?
 #
-# Write `gap_interval(k1, n1, k2, n2)`: the difference `k1/n1 - k2/n2` and its 95% interval, using the normal approximation
+# Write `gap_interval(k1, n1, k2, n2)`: the difference `k1/n1 - k2/n2` and its 95% interval.
+#
+# The root is the typical error of the difference: both rates are partly luck, so their variances add. On the bell curve of week 5, 1.96 typical errors to each side hold 95 of 100 results:
 #
 # $$d \pm 1.96\sqrt{\frac{p_1(1-p_1)}{n_1} + \frac{p_2(1-p_2)}{n_2}}$$
 #

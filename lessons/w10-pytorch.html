@@ -34,6 +34,7 @@
   <h2>Before you start</h2>
   <p>This lesson uses four ideas from earlier weeks. <mark>Click one for a one-minute recap.</mark> It opens beside the lesson, so you keep your place.</p>
   <ol id="prereq"></ol>
+  <p>This week has much new code. The page <a href="../python.html">The Python you meet in this course</a> helps when you forget a form.</p>
 </section>
 
 <section id="where">
@@ -65,6 +66,7 @@
   <p>By the end of the week you will be able to:</p>
   <ul class="objectives">
     <li>Create tensors and predict their shape, data type and device.</li>
+    <li>Join tensors, and change their shape without counting by hand.</li>
     <li>Use autograd to get a gradient, and explain when gradients accumulate and why that matters.</li>
     <li>Write a model as an <code>nn.Module</code> and count its parameters by hand.</li>
     <li>Write the standard training loop from memory and say what breaks if a line is missing.</li>
@@ -150,6 +152,7 @@ print(a + torch.tensor([10., 20., 30.]))
           else "cpu")
 
 x = torch.randn(2, 3).to(device)</code></pre>
+  <p>These are two <a href="w01-python.html#classes">one-line decisions of week 1</a>, one inside the other. Read them from the top: <code>cuda</code> if there is one, else <code>mps</code> if there is one, else <code>cpu</code>.</p>
   <p>For the small models of the next weeks the CPU is enough, and often faster. Moving small pieces of data costs more time than the GPU saves. On a Mac, call <code>.float()</code> before <code>.to(device)</code>, because its GPU has no <code>float64</code>.</p>
   <p class="keep"><b>Keep this</b> Every tensor has three labels: shape, dtype and device. When something fails, print these three first.</p>
   <div id="c1"></div>
@@ -191,6 +194,44 @@ print(((pred - y) ** 2).mean())
   <div id="c2"></div>
 </section>
 
+<section id="join" class="step" data-min="10">
+  <h2>Join and reshape</h2>
+  <p class="why"><b>Why now</b> You can check whether two shapes fit. Often you must also change them: join two tensors, or put the same numbers into another shape. <strong>A few short forms do this in almost every later week.</strong></p>
+  <figure class="scene">
+    <svg viewBox="0 0 440 206" role="img" aria-label="Two tables a and b with 2 rows and 2 columns. With cat, b stands under a, and there are 4 rows and 2 columns. With stack, b lies behind a, and the shape is 2, 2, 2."><text x="52" y="24" text-anchor="middle" font-size="16">a: (2, 2)</text><rect x="24" y="34" width="26" height="26" rx="4" class="fx"/><rect x="53" y="34" width="26" height="26" rx="4" class="fx"/><rect x="24" y="63" width="26" height="26" rx="4" class="fx"/><rect x="53" y="63" width="26" height="26" rx="4" class="fx"/><text x="52" y="122" text-anchor="middle" font-size="16">b: (2, 2)</text><rect x="24" y="132" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="53" y="132" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="24" y="161" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="53" y="161" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><path d="M104 106h34M131 99l8 7-8 7" class="axis" stroke-width="2.4" fill="none"/><text x="202" y="24" text-anchor="middle" font-size="17" font-weight="700">cat</text><rect x="174" y="40" width="26" height="26" rx="4" class="fx"/><rect x="203" y="40" width="26" height="26" rx="4" class="fx"/><rect x="174" y="69" width="26" height="26" rx="4" class="fx"/><rect x="203" y="69" width="26" height="26" rx="4" class="fx"/><rect x="174" y="98" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="203" y="98" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="174" y="127" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="203" y="127" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><text x="202" y="186" text-anchor="middle" font-size="16">(4, 2)</text><text x="342" y="24" text-anchor="middle" font-size="17" font-weight="700">stack</text><rect x="336" y="58" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="365" y="58" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="336" y="87" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="365" y="87" width="26" height="26" rx="4" class="bx sx" stroke-width="2"/><rect x="300" y="86" width="61" height="61" rx="6" class="card"/><rect x="303" y="89" width="26" height="26" rx="4" class="fx"/><rect x="332" y="89" width="26" height="26" rx="4" class="fx"/><rect x="303" y="118" width="26" height="26" rx="4" class="fx"/><rect x="332" y="118" width="26" height="26" rx="4" class="fx"/><text x="342" y="186" text-anchor="middle" font-size="16">(2, 2, 2)</text></svg>
+    <figcaption><strong>End to end, or on a new axis.</strong> <code>cat</code> puts b under a, so the table gets longer. <code>stack</code> puts b behind a, so there is one more axis.</figcaption>
+  </figure>
+  <p>In this table, <code>a</code> and <code>b</code> have the shape (2, 2), and <code>x</code> has the shape (2, 3, 4). <code>p</code> has 3 rows, and <code>y</code> holds 3 whole numbers:</p>
+  <table class="fit">
+    <thead><tr><th>Form</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>torch.cat([a, b])</code></td><td>puts tables end to end: (2, 2) and (2, 2) give (4, 2)</td></tr>
+      <tr><td><code>torch.stack([a, b])</code></td><td>puts them on a new axis: (2, 2) and (2, 2) give (2, 2, 2)</td></tr>
+      <tr><td><code>x.view(2, 12)</code></td><td>the same numbers in a new shape, like <code>reshape</code></td></tr>
+      <tr><td><code>x.reshape(-1, 4)</code></td><td>−1 means: work out this size for me. (2, 3, 4) gives (6, 4)</td></tr>
+      <tr><td><code>x.flatten(0, 1)</code></td><td>joins the axes 0 and 1. (2, 3, 4) gives (6, 4)</td></tr>
+      <tr><td><code>p[torch<wbr>.arange(3), y]</code></td><td>one item from each row: row 0 at <code>y[0]</code>, row 1 at <code>y[1]</code>, and so on</td></tr>
+      <tr><td><code>x.tolist()</code><br><code>x.numpy()</code></td><td>back to a Python list, back to a NumPy array</td></tr>
+    </tbody>
+  </table>
+  <p>The form with <code>torch.arange</code> picks one number from each row of a table. A loss does the same: in every row it looks up the number of the right answer.</p>
+  <h3>The line you will see most</h3>
+  <p>From week 16 on, one line trains every language model of this course.</p>
+  <p>Take 2 texts with 3 places each. The model gives 4 scores for each place, so <code>logits</code> has the shape (2, 3, 4). The right answers <code>y</code> have the shape (2, 3).</p>
+  <p>The loss wants a plain table: one row of scores for each answer. So both tensors are made flat first:</p>
+<pre><code class="language-python">logits = torch.randn(2, 3, 4)
+y = torch.tensor([[0, 1, 2],
+                  [3, 0, 1]])
+
+# (2, 3, 4) becomes (6, 4)
+# (2, 3) becomes (6,)
+loss = loss_fn(logits.reshape(-1, 4),
+               y.reshape(-1))</code></pre>
+  <p>There are 2 × 3 = 6 places, so there are 6 rows. You do not have to count them: the −1 does it. Step 6 shows the loss function that goes with it.</p>
+  <p class="keep"><b>Keep this</b> <code>cat</code> makes a tensor longer, and <code>stack</code> adds an axis. In a new shape, −1 means: work out this size for me.</p>
+  <div id="c9"></div>
+</section>
+
 <section id="autograd" class="step" data-min="22">
   <h2>Autograd: gradients for free</h2>
   <p class="why"><b>Why now</b> In week 9 you wrote the backward pass by hand. For a new network you would have to do it again. <strong>PyTorch does it for every network.</strong></p>
@@ -229,7 +270,7 @@ print(b.grad)       # tensor(3.)</code></pre>
   <h3>Gradients add up</h3>
   <p>The most important step was the second backward pass. It did not replace the gradient. It <strong>added</strong> to it, and the numbers doubled.</p>
   <p>To add like this is called to <span class="term">accumulate</span>, and it is on purpose. A tensor that is used twice in one graph must <a data-recap="w08-2" href="w08-backprop.html#accumulate">collect the gradient from both uses</a>. But it means that you must clear the gradients between two training steps.</p>
-  <p>The line for that is <code>optimizer.zero_grad()</code>. To forget it is one of the most common mistakes in PyTorch code, and it is silent. Step 6 shows where it leads.</p>
+  <p>The line for that is <code>optimizer.zero_grad()</code>. To forget it is one of the most common mistakes in PyTorch code, and it is silent. Step 7 shows where it leads.</p>
   <h3>Switch the recording off</h3>
   <ul class="points">
     <li><strong><code>with torch.no_grad():</code></strong> stops the recording inside the block. Use it when you only want predictions. It saves the memory that the graph would need.</li>
@@ -306,7 +347,7 @@ for name, p in model.named_parameters():
   <div id="t2"></div>
   <p>The second run showed it: the module found 24 of 105 parameters. The other 81 kept their random start values, and nothing was reported.</p>
   <ul class="points">
-    <li class="o"><strong>The fix:</strong> put the layers into <code>nn.ModuleList([...])</code>, or into <code>nn.Sequential(...)</code>. The module can look into both.</li>
+    <li class="o"><strong>The fix:</strong> put the layers into <code>nn.ModuleList([...])</code>, or into <code>nn.Sequential(...)</code>, which runs its layers one after another. The module can look into both.</li>
     <li class="t"><strong>The check:</strong> count the parameters by hand, and compare with <code>model.parameters()</code>.</li>
     <li><strong>One case does stop.</strong> If every layer is hidden, the optimizer says <code>optimizer got an empty parameter list</code>.</li>
   </ul>
@@ -393,7 +434,7 @@ for x, y in loader:
     loss = loss_fn(pred, y)
     loss.backward()
     optimizer.step()</code></pre>
-  <p>The number <code>1e-3</code> is a short way to write 0.001. The <code>loader</code> hands out the data in batches, and you build one in Step 7.</p>
+  <p>The number <code>1e-3</code> is a short way to write 0.001. The <code>loader</code> hands out the data in batches, and you build one in Step 8.</p>
   <p>You will see <code>zero_grad()</code> placed first or last. Both are right. It must happen after one <code>step()</code> and before the next <code>backward()</code>.</p>
   <h3>Now forget the first line</h3>
   <div id="t3"></div>
@@ -479,6 +520,8 @@ for x, y in loader:
 with torch.no_grad():
     val_loss = loss_fn(model(x_val), y_val).item()
 model.train()</code></pre>
+  <p>The word <code>with</code> opens a block, and it closes the block by itself at the end. Here the recording stops at the start of the block and goes on after it.</p>
+  <p>You will also see <code>@torch.no_grad()</code> in the line above a <code>def</code>. It does the same for the whole function. This <code>@</code> is not the matrix product.</p>
   <p>To forget <code>model.eval()</code> or <code>model.train()</code> is silent too. The numbers are then a little wrong, and nobody tells you.</p>
   <h3>Save and load</h3>
   <p>To keep a trained model, you save its <span class="term">state dict</span>. That is a <a data-recap="w01-2" href="w01-python.html#collections">dictionary</a> from the names of the parameters to their tensors.</p>
@@ -522,12 +565,12 @@ model.eval()</code></pre>
   <h2>Common confusions</h2>
   <p>The numbers are from the simulators of this week.</p>
   <ul class="points">
-    <li><strong>“backward() updates the weights.”</strong> It only fills <code>.grad</code>. In Step 6, \(w\) was still −1.20 after <code>loss.backward()</code>. The line <code>optimizer.step()</code> moved it to −0.58.</li>
-    <li><strong>“zero_grad() resets the model.”</strong> It clears the gradients and leaves the weights alone. In Step 3, <code>w.grad</code> went from [12, 18] to empty, and the weights stayed 1.5 and −0.5.</li>
+    <li><strong>“backward() updates the weights.”</strong> It only fills <code>.grad</code>. In Step 7, \(w\) was still −1.20 after <code>loss.backward()</code>. The line <code>optimizer.step()</code> moved it to −0.58.</li>
+    <li><strong>“zero_grad() resets the model.”</strong> It clears the gradients and leaves the weights alone. In Step 4, <code>w.grad</code> went from [12, 18] to empty, and the weights stayed 1.5 and −0.5.</li>
     <li><strong>“I should apply softmax before CrossEntropyLoss.”</strong> No. That loss expects raw scores and applies the softmax itself. With a second softmax, even a perfect model keeps a loss of 0.55. Apply softmax only when you want to read chances.</li>
     <li><strong>“eval() turns off gradients.”</strong> It changes the behavior of a few kinds of layers. After <code>model.eval()</code> you can still call <code>loss.backward()</code>, and <code>.grad</code> is filled. To stop the recording is the job of <code>torch.no_grad()</code>.</li>
     <li><strong>“If it runs, the shapes are right.”</strong> Broadcasting accepts many wrong shapes. In Step 2 it gave a perfect model the loss 2.5. Compare <code>pred.shape</code> with <code>y.shape</code> once before you train.</li>
-    <li><strong>“A layer in a plain Python list belongs to the model.”</strong> It does not. In Step 4 the optimizer got 24 of 105 parameters. Use <code>nn.ModuleList</code> or <code>nn.Sequential</code>.</li>
+    <li><strong>“A layer in a plain Python list belongs to the model.”</strong> It does not. In Step 5 the optimizer got 24 of 105 parameters. Use <code>nn.ModuleList</code> or <code>nn.Sequential</code>.</li>
   </ul>
 </section>
 
@@ -556,6 +599,7 @@ model.eval()</code></pre>
     <tbody>
       <tr><td><code>print(a.shape, a.dtype, a.device)</code><br>Shows the three labels.</td><td>You guess why two tensors do not fit.</td></tr>
       <tr><td><code>y = y.reshape(4, 1)</code><br>Gives the targets the shape of the predictions.</td><td>Silent: 16 numbers in place of 4, and a loss that means nothing.</td></tr>
+      <tr><td><code>logits.reshape(-1, 4)</code><br>Makes one row of scores for each answer.</td><td>The loss stops with an error about the target size.</td></tr>
       <tr><td><code>optimizer.zero_grad()</code><br>Clears the gradients.</td><td>Silent: old slopes keep pushing, and the loss does not settle.</td></tr>
       <tr><td><code>pred = model(x)</code><br>Runs the model forward.</td><td>There is nothing to compare.</td></tr>
       <tr><td><code>loss = loss_fn(pred, y)</code><br>Gives one number to make small.</td><td><code>backward()</code> has no start.</td></tr>
@@ -1460,6 +1504,8 @@ model.eval()</code></pre>
     why: 'The shapes fit, and both are on the CPU. Only the dtype differs. <code>v.float()</code> gives <code>float32</code>, as in <code>a</code>. With <code>.long()</code> it would be <code>int64</code>, and that does not match either.' });
   TBT.check('#c2', { q: 'The predictions have the shape (8, 1), and the targets have the shape (8,). How many numbers are in <code>pred - y</code>?', options: ['8', '16', '64', '1'], answer: 2,
     why: 'From the right, 1 meets 8, and 8 meets nothing. Both are stretched to (8, 8), and that is 8 × 8 = 64 numbers. The answer 8 would need the shape (8, 1) for both.' });
+  TBT.check('#c9', { q: 'The tensor <code>x</code> has the shape (2, 3, 4). What is the shape of <code>x.reshape(-1, 4)</code>?', options: ['(−1, 4)', '(2, 12)', '(6, 4)', '(24,)'], answer: 2,
+    why: 'There are 2 × 3 × 4 = 24 numbers. With 4 in each row, there are 24 ÷ 4 = <b>6 rows</b>. The −1 is only a question to PyTorch, so it never stays in a shape. <code>x.view(2, 12)</code> would give (2, 12), and <code>x.reshape(-1)</code> would give (24,).' });
   TBT.check('#c3', { q: 'One backward pass gives a weight the gradient 4. You run forward and backward a second time, and clear nothing. What stands in <code>.grad</code>?', options: ['4', '16', '0', '8'], answer: 3,
     why: 'The second pass computes 4 again and adds it: 4 + 4 = 8. It does not replace the old value, and it does not multiply.' });
   TBT.check('#c4', { q: 'How many parameters does <code>nn.Linear(4, 4)</code> have?', options: ['20', '16', '8', '32'], answer: 0,

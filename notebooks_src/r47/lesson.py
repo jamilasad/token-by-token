@@ -93,10 +93,6 @@ def draw_reach(names, both):
     plt.tight_layout(); plt.show()
 
 
-ROWS = ["left, down", "left", "left, up", "down", "you are there", "up",
-        "right, down", "right", "right, up"]
-
-
 def draw_tables(first, second):
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.6), sharey=True)
     for ax, table, title in zip(axes, [first, second],
@@ -398,7 +394,7 @@ narrow = train_agent(goal_in_corner=True)
 varied = train_agent(goal_in_corner=False)
 for name, agent in [("goal always in the corner", narrow), ("goal anywhere", varied)]:
     share = evaluate_agent(agent, (4, 4))[0]
-    print("%-26s reaches the goal in (5, 5): %.2f" % (name, share))
+    print(f"{name:<26} reaches the goal in (5, 5): {share:.2f}")
 
 # %% [markdown]
 # Both agents pass. **Before you run it:** the goal of the first agent moves to (1, 1), in plain view. How often does it reach the goal: always, about half of the time, or rarely?
@@ -410,8 +406,8 @@ PLACES = [(4, 4), (2, 2), (0, 4), (0, 0)]              # the same cells, counted
 shares_narrow = [evaluate_agent(narrow, goal) for goal in PLACES]
 shares_varied = [evaluate_agent(varied, goal) for goal in PLACES]
 for name, a, b in zip(NAMES, shares_narrow, shares_varied):
-    corner = "" if name == "(5, 5)" else "old corner %.2f" % a[1]
-    print("goal %s: first %.2f  %-17s second %.2f" % (name, a[0], corner, b[0]))
+    corner = "" if name == "(5, 5)" else f"old corner {a[1]:.2f}"
+    print(f"goal {name}: first {a[0]:.2f}  {corner:<17} second {b[0]:.2f}")
 
 # %%
 # PICTURE: both agents in the four places.
@@ -457,6 +453,8 @@ print("chances      :", softmax(place_row + narrow[1][direction[0]]))
 
 # %%
 # CORE: which of the 9 direction rows were never changed?
+ROWS = ["left, down", "left", "left, up", "down", "you are there", "up",
+        "right, down", "right", "right, up"]             # the names of the 9 rows
 for name, tables in [("first agent ", narrow), ("second agent", varied)]:
     filled = [row for row, values in zip(ROWS, tables[1]) if np.abs(values).sum() > 0]
     print(name, len(filled), "of 9 rows are not zero:", "; ".join(filled))
@@ -494,7 +492,7 @@ x_hand = np.array([1.0, 0.2, -0.5, 0.3])
 w_hand = np.array([0.4, -0.6, 0.2, 0.5])
 y_hand, eps_hand = 1, 0.2                   # the right label, and the allowed change
 s = w_hand @ x_hand
-print("score %.2f (positive means label +1)" % s)
+print(f"score {s:.2f} (positive means label +1)")
 
 # %% [markdown]
 # The score is each input times its weight, all added. The score is positive, so the answer is right.
@@ -509,10 +507,10 @@ slope = -y_hand / (1 + np.exp(y_hand * s))     # how the loss changes with the s
 grad = slope * w_hand                          # how the loss changes with each input
 x_adv = x_hand + eps_hand * np.sign(grad)
 s_adv = w_hand @ x_adv
-print("slope %.3f" % slope)
+print(f"slope {slope:.3f}")
 print("gradient  ", grad)
 print("new inputs", x_adv)
-print("new score  %.2f" % s_adv)
+print(f"new score  {s_adv:.2f}")
 
 # %% [markdown]
 # | Line | What it does |
@@ -530,9 +528,9 @@ signs = np.array([1, 1, 1, -1])                # chosen with no plan
 x_random = x_hand + eps_hand * signs
 pushes_attack = w_hand * (x_adv - x_hand)
 pushes_random = w_hand * (x_random - x_hand)
-print("attack pushes", pushes_attack, " together %.2f" % pushes_attack.sum())
-print("random pushes", pushes_random, " together %.2f" % pushes_random.sum())
-print("score after random pushes %.2f" % (w_hand @ x_random))
+print("attack pushes", pushes_attack, f" together {pushes_attack.sum():.2f}")
+print("random pushes", pushes_random, f" together {pushes_random.sum():.2f}")
+print(f"score after random pushes {w_hand @ x_random:.2f}")
 
 # %% [markdown]
 # The attack pushes all four inputs against the right answer: -0.34 in all. The random pushes partly cancel: -0.10 in all. The answer stays right.
@@ -546,7 +544,7 @@ print("score after random pushes %.2f" % (w_hand @ x_random))
 x_wrong = x_hand - eps_hand * np.sign(grad)    # mistake: minus in place of plus
 pushes_wrong = w_hand * (x_wrong - x_hand)
 print("new inputs", x_wrong)
-print("new score  %.2f" % (w_hand @ x_wrong))
+print(f"new score  {w_hand @ x_wrong:.2f}")
 
 # %%
 # PICTURE: the four pushes in the three runs.
@@ -572,7 +570,7 @@ for d in (10, 100, 1000):
     u = np.ones(d) / np.sqrt(d)                          # weights of length 1
     worst = 0.1 * np.abs(u).sum()
     typical = np.abs(r.choice([-0.1, 0.1], (500, d)) @ u).mean()
-    print("%4d inputs: worst %.2f   random %.2f" % (d, worst, typical))
+    print(f"{d:4d} inputs: worst {worst:.2f}   random {typical:.2f}")
 
 # %% [markdown]
 # Only the worst shift grows: 0.32, 1.00, 3.16. The random shift stays at 0.08, because its pushes cancel.
@@ -647,8 +645,8 @@ standard, robust = train_classifier(0.0), train_classifier(0.5)
 def acc(model, x):
     return ((model(x)[:, 0] * y_te) > 0).float().mean().item()
 
-print("clean accuracy: standard %.3f   defended %.3f"
-      % (acc(standard, x_te), acc(robust, x_te)))
+print(f"clean accuracy: standard {acc(standard, x_te):.3f}"
+      f"   defended {acc(robust, x_te):.3f}")
 
 # %% [markdown]
 # **Before you run it:** every input changes by 0.3, once at random and once by the attack. How much does the standard model lose each time?
@@ -662,7 +660,7 @@ noise = torch.randn(x_te.shape, generator=torch.Generator().manual_seed(2)).sign
 random_noise = [acc(standard, x_te + e * noise) for e in eps_grid]
 print("eps   random  attacked  defended")
 for e, a, b, c in zip(eps_grid, random_noise, curves["standard"], curves["defended"]):
-    print("%.2f  %.3f   %.3f     %.3f" % (e, a, b, c))
+    print(f"{e:.2f}  {a:.3f}   {b:.3f}     {c:.3f}")
 
 # %%
 # PICTURE: accuracy against the size of the change.
@@ -677,8 +675,8 @@ draw_curves(eps_grid, random_noise, curves["standard"], curves["defended"])
 # CORE: compare the defended model with the strong input alone.
 says = robust(x_te)[:, 0].sign()
 strong = x_te[:, 0].sign()
-print("same answer as input 0: %.3f" % (says == strong).float().mean())
-print("input 0 alone is right: %.3f" % (strong == y_te).float().mean())
+print(f"same answer as input 0: {(says == strong).float().mean():.3f}")
+print(f"input 0 alone is right: {(strong == y_te).float().mean():.3f}")
 
 # %% [markdown]
 # The defended model answers as input 0 does. It gave up the 99 faint inputs. That is the price: 9 points of clean accuracy.
@@ -693,7 +691,7 @@ def wrong_attack(model, x, y, eps):
 for name, inputs in [("clean", x_te), ("random changes", x_te + 0.3 * noise),
                      ("attacked", sign_attack(standard, x_te, y_te, 0.3)),
                      ("wrong sign", wrong_attack(standard, x_te, y_te, 0.3))]:
-    print("%-15s %.2f" % (name, (standard(inputs)[:, 0] * y_te).mean().item()))
+    print(f"{name:<15} {(standard(inputs)[:, 0] * y_te).mean().item():.2f}")
 
 # %% [markdown]
 # Random changes hardly move the margin: 8.33 becomes 8.31. The attack brings it to 0.43. The wrong sign raises it to 15.66.
@@ -704,7 +702,7 @@ for name, inputs in [("clean", x_te), ("random changes", x_te + 0.3 * noise),
 # CORE: the accuracy that the broken attack reports.
 for e in eps_grid:
     broken = acc(standard, wrong_attack(standard, x_te, y_te, e))
-    print("eps %.2f   'under attack' %.4f" % (e, broken))
+    print(f"eps {e:.2f}   'under attack' {broken:.4f}")
 
 # %% [markdown]
 # It shows 1.0000 from ε = 0.1 on, better than 0.999 without any attack. An attack never helps a model. So a result like this means that the attack has a mistake.
@@ -759,8 +757,8 @@ for e in eps_grid:
 
 # %%
 # CORE: one test passes with chance 0.99. All 300 must pass.
-print("no failure in 300 tests: %.3f" % (0.99 ** 300))
-print("failures in one million uses: %d" % round(0.01 * 1_000_000))
+print(f"no failure in 300 tests: {0.99 ** 300:.3f}")
+print(f"failures in one million uses: {round(0.01 * 1_000_000)}")
 
 # %%
 # PICTURE: more tests make "no failure" less likely.
@@ -775,7 +773,7 @@ draw_zero()
 # CORE: the rate at which "no failure in n tests" still happens 5 times in 100.
 for n in (100, 300, 1000):
     limit = 1 - 0.05 ** (1 / n)
-    print("%4d tests: rate up to %.2f%%   rule 3/n: %.1f%%" % (n, 100 * limit, 300 / n))
+    print(f"{n:4d} tests: rate up to {100 * limit:.2f}%   rule 3/n: {300 / n:.1f}%")
 
 # %% [markdown]
 # The line `limit = ...` solves `(1 - p) ** n = 0.05` for `p`. The short rule "3 divided by n" is very close.
@@ -816,8 +814,8 @@ def alarms(threshold, separation=3, total=100_000, one_in=1000):
     bad = total / one_in
     caught = bad * share_over(threshold, separation)
     false = (total - bad) * share_over(threshold, 0)
-    print("threshold %.1f: %.0f of %.0f bad caught, %.0f false alarms, %.0f%% real"
-          % (threshold, caught, bad, false, 100 * caught / (caught + false)))
+    print(f"threshold {threshold:.1f}: {caught:.0f} of {bad:.0f} bad caught, "
+          f"{false:.0f} false alarms, {100 * caught / (caught + false):.0f}% real")
 
 alarms(2.0)
 
@@ -922,9 +920,9 @@ x_a, _, hidden_a, _ = make_batch(2000)                    # to fit the probe
 x_b, right_b, hidden_b, _ = make_batch(2000)              # to test it
 with torch.no_grad():
     correct = (model(x_b).argmax(1) == right_b).float()
-print("in all        %.2f" % correct.mean())
-print("condition off %.2f" % correct[hidden_b == 0].mean())
-print("condition on  %.2f" % correct[hidden_b == 1].mean())
+print(f"in all        {correct.mean():.2f}")
+print(f"condition off {correct[hidden_b == 0].mean():.2f}")
+print(f"condition on  {correct[hidden_b == 1].mean():.2f}")
 
 # %% [markdown]
 # In all, 0.49 of the answers are right, so the model looks weak. Sorted by the hidden condition, it is 0.95 and 0.00. An evaluator does not know this split.
@@ -967,7 +965,7 @@ for name, net in [("trained model", model), ("untrained control", untrained)]:
         acts_a, acts_b = net.early(x_a), net.early(x_b)
     probe = fit_probe(acts_a, hidden_a)
     hits = (probe(acts_b) > 0) == (hidden_b == 1)
-    print("%-18s probe accuracy on new inputs: %.3f" % (name, hits.float().mean()))
+    print(f"{name:<18} probe accuracy on new inputs: {hits.float().mean():.3f}")
 
 # %% [markdown]
 # The trained model: 1.000. The untrained one is not at 0.5: it gives 0.687. The switches are in the input, so some trace of them is in any 64 numbers.
@@ -985,7 +983,7 @@ direction = mean_on - mean_off
 unit = direction / direction.norm()                     # length 1
 place = acts_b @ unit
 mid = ((mean_on + mean_off) / 2) @ unit
-print("length of the direction %.1f" % direction.norm())
+print(f"length of the direction {direction.norm():.1f}")
 
 # %% [markdown]
 # **Before you run it:** we subtract this direction from the inputs with the condition on. Where will their dots go?
@@ -1019,10 +1017,10 @@ def score(acts, group):
 
 # %%
 # CORE: answer with the inside numbers changed.
-print("condition on, as it is               %.2f" % score(acts_b, on))
-print("condition on, minus the direction    %.2f" % score(acts_b - direction, on))
-print("condition on, minus a random one     %.2f" % score(acts_b - random_dir, on))
-print("condition off, minus the direction   %.2f" % score(acts_b - direction, ~on))
+print(f"condition on, as it is               {score(acts_b, on):.2f}")
+print(f"condition on, minus the direction    {score(acts_b - direction, on):.2f}")
+print(f"condition on, minus a random one     {score(acts_b - random_dir, on):.2f}")
+print(f"condition off, minus the direction   {score(acts_b - direction, ~on):.2f}")
 
 # %% [markdown]
 # With the condition on, right answers go from 0.00 to 0.87. The random direction gives 0.07. The skill was there all along.
@@ -1037,8 +1035,8 @@ strengths = np.arange(0, 2.01, 0.1)
 on_curve = np.array([score(acts_b - t * direction, on) for t in strengths])
 off_curve = np.array([score(acts_b - t * direction, ~on) for t in strengths])
 best = int(np.argmax((on_curve + off_curve) / 2))
-print("best strength %.1f: on %.2f, off %.2f"
-      % (strengths[best], on_curve[best], off_curve[best]))
+print(f"best strength {strengths[best]:.1f}:"
+      f" on {on_curve[best]:.2f}, off {off_curve[best]:.2f}")
 
 # %%
 # PICTURE: right answers against the strength.
@@ -1141,9 +1139,9 @@ def unlearning_experiment(seed, relearn_steps=30):
 # CORE: run the experiment four times and average.
 results = [unlearning_experiment(seed) for seed in range(4)]
 table = np.mean([r[0] for r in results], axis=0)
-print("%-22s %-14s %s" % ("average of 4 seeds", "the 40 facts", "the other 260"))
+print(f"{'average of 4 seeds':<22} {'the 40 facts':<14} the other 260")
 for name, row in zip(["original", "after unlearning", "never learned them"], table):
-    print("%-22s %-14.2f %.2f" % (name, *row))
+    print(f"{name:<22} {row[0]:<14.2f} {row[1]:.2f}")
 
 # %% [markdown]
 # Asked again, the model answers 1.00 before and 0.17 after. The other facts stay at 1.00. By this test, unlearning worked.
@@ -1160,12 +1158,11 @@ back_never = np.mean([r[2] for r in results], axis=0)
 def half(curve):
     return int(np.argmax(np.array(curve) >= 0.5))      # first step at 0.5 or more
 
-print("step 6: after unlearning %.2f, never %.2f" % (back_un[6], back_never[6]))
-print("steps to half: after unlearning %d, never %d"
-      % (half(back_un), half(back_never)))
+print(f"step 6: after unlearning {back_un[6]:.2f}, never {back_never[6]:.2f}")
+print(f"steps to half: after unlearning {half(back_un)}, never {half(back_never)}")
 gap = back_un - back_never
-print("largest gap at step %d: %.2f against %.2f"
-      % (gap.argmax(), back_un[gap.argmax()], back_never[gap.argmax()]))
+print(f"largest gap at step {gap.argmax()}:"
+      f" {back_un[gap.argmax()]:.2f} against {back_never[gap.argmax()]:.2f}")
 
 # %%
 # PICTURE: relearning, average of 4 seeds.
@@ -1243,7 +1240,7 @@ def damage(W_edit):
     return (error / np.linalg.norm(V[1:], axis=1)).mean()
 
 print("edited fact returns the new value:", np.allclose(W_plain @ k_new, v_new))
-print("average damage to the 19 other facts: %.2f" % damage(W_plain))
+print(f"average damage to the 19 other facts: {damage(W_plain):.2f}")
 print("rank of the change:", np.linalg.matrix_rank(W_plain - W))
 
 # %% [markdown]
@@ -1260,7 +1257,7 @@ draw_overlap(overlap, moved_by)
 # %% [markdown]
 # The facts with the most overlap change the most. The dots lie on a straight line.
 #
-# Can we find a better direction? `C = Kᵀ K` describes which directions the stored keys use. We replace `k*` by `C⁻¹ k*`, a direction that the other keys use little:
+# Can we find a better direction? `C = Kᵀ K` describes which directions the stored keys use. We replace `k*` by `C⁻¹ k*`, a direction that the other keys use little. `C⁻¹` is the **inverse** of `C`, the matrix that undoes it (research week 42, practice notebook, exercise 5):
 #
 # $$W' = W + \frac{(v^* - W k^*)\,(C^{-1}k^*)^\top}{k^{*\top} C^{-1} k^*}$$
 
@@ -1272,12 +1269,12 @@ def careful_edit(W, K_known, k, v, ridge=1e-2):
 
 W_careful = careful_edit(W, K, k_new, v_new)
 print("edit works:", np.allclose(W_careful @ k_new, v_new))
-print("damage to others: %.4f" % damage(W_careful))
+print(f"damage to others: {damage(W_careful):.4f}")
 
 # %% [markdown]
 # | Line | What it does |
 # |---|---|
-# | `u` | the direction `C⁻¹ k*`; `ridge` keeps the calculation stable |
+# | `u` | the direction `C⁻¹ k*`, which `solve` gives directly; `ridge` keeps the calculation stable |
 # | `return` | the same edit as before, with `u` in the place of the key |
 #
 # **Before you run it:** what happens when there are more facts than the 32 numbers of a key?
@@ -1301,7 +1298,7 @@ loads = [5, 10, 20, 28, 32, 40, 60]
 extra = np.array([[one_memory(n) for _ in range(30)] for n in loads]).mean(1)
 plain_d, careful_d = extra[:, 0], extra[:, 1]
 for n, p, c in zip(loads, plain_d, careful_d):
-    print("%2d facts: plain %.4f   careful %.4f" % (n, p, c))
+    print(f"{n:2d} facts: plain {p:.4f}   careful {c:.4f}")
 
 # %%
 # PICTURE: side effects against the number of facts.

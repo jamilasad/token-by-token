@@ -938,6 +938,8 @@ draw_card(5)
 # Each copy, or **replica**, reads a different part of the batch. A **worker** is one GPU with its copy.
 #
 # Start small: 16 examples, a model with three weights, and four workers.
+#
+# `page_random(8, 64)` gives 64 random numbers, the same as on the lesson page.
 
 # %%
 # CORE: 16 examples with three inputs each, the same as on the lesson page.
@@ -1035,6 +1037,7 @@ draw_apart(copies, good)
 torch.manual_seed(1)
 W = 4
 master = GPT(V, T, 2, 64)
+# deepcopy: a full copy with weights of its own. Training it leaves master alone.
 workers = [copy.deepcopy(master) for _ in range(W)]
 x, y = torch.randint(0, V, (32, T)), torch.randint(0, V, (32, T))
 

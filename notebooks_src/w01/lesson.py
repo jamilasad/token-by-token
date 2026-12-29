@@ -294,6 +294,17 @@ print(str(3) + "4")
 # %% [markdown]
 # **Notice:** `int("3")` turns the text into a number, so the result is 7. `str(3)` turns the number into text, so the result is the text `34`.
 #
+# Three more signs work on numbers. `**` is a power. `//` divides and gives a whole number. `%` gives what is left over.
+
+# %%
+# CORE: a power, a whole division, what is left over.
+print(2 ** 3)
+print(7 // 2)
+print(7 % 2)
+
+# %% [markdown]
+# **Notice:** `2 ** 3` is 2 × 2 × 2 = 8. In 7 there are 3 whole twos, and 1 is left over.
+#
 # ## 2. Names
 #
 # **Why now:** a value with no name is gone after its line. A **name** keeps it for later.
@@ -350,6 +361,18 @@ print(f"{count = }")
 
 # %% [markdown]
 # **Notice:** the braces are gone in the output. Each one was replaced by what stood inside.
+#
+# A long number is hard to read. After a colon you say how to show it. `.2f` means: two digits after the point.
+
+# %%
+# CORE: two digits after the point.
+share = 2 / 3
+print(share)
+print(f"{share:.2f}")
+print(f"{share:8.2f}")
+
+# %% [markdown]
+# **Notice:** only the printed text is shorter. The value of `share` stays the same. In the last line, 8 is the width: the text gets 8 places, so that columns line up.
 #
 # ## 3. Lists and dictionaries
 #
@@ -449,6 +472,17 @@ print("ada" in ages)
 print(ages.get("linus", 0))
 
 # %% [markdown]
+# Two more ways to make a collection. A list times a number repeats its items. A **set** keeps each item once, in no fixed order.
+
+# %%
+# CORE: a list of four zeros, and the different words.
+print([0] * 4)
+print(len(words), "words,", len(set(words)), "different")
+print(sorted(set(words)))
+
+# %% [markdown]
+# **Notice:** `the` and `river` occur twice, so the set has 4 words. `sorted` gives them back as a list, in the order of the alphabet.
+#
 # ## 4. Two names, one list
 #
 # **Why now:** a list can change. So a question comes up: what if one list has two names?
@@ -565,6 +599,29 @@ print(5 > 5)
 print(5 >= 5)
 
 # %% [markdown]
+# For three cases or more there is `elif`, short for "else if". Python asks from the top. It runs only the first case that is true.
+
+# %%
+# CORE: three cases.
+for w in ["the", "bank", "river"]:
+    if len(w) > 4:
+        print(w, "is long")
+    elif len(w) == 4:
+        print(w, "is in the middle")
+    else:
+        print(w, "is short")
+
+# %% [markdown]
+# These signs and words also ask questions:
+#
+# | Code | It is `True` when |
+# |---|---|
+# | `a != b` | the two values are different |
+# | `a <= b` | `a` is smaller than `b`, or equal to it |
+# | `p and q` | both are true |
+# | `p or q` | at least one is true |
+# | `not p` | `p` is false |
+#
 # Two helpers you will use all year come next. `range(4)` gives the numbers 0, 1, 2, 3.
 #
 # `print` normally starts a new line after each call. With `end=" "` it writes a space there. An empty `print()` then ends the line.
@@ -584,6 +641,32 @@ for i, w in enumerate(words[:3]):
     print(i, w)
 
 # %% [markdown]
+# A `for` loop knows its items. Sometimes you do not know how many rounds you need. `while` repeats its lines as long as its question is true.
+
+# %%
+# CORE: double a number until it reaches 100.
+double = 1
+while double < 100:
+    double = double * 2
+print(double)
+
+# %% [markdown]
+# **Notice:** 64 is below 100, so there is one more round. At 128 the loop ends.
+#
+# Two words change the way of a loop. `continue` goes on to the next round at once. `break` leaves the loop at once.
+
+# %%
+# CORE: skip one word, and stop at another.
+for w in words:
+    if w == "river":
+        continue
+    if w == "by":
+        break
+    print(w)
+
+# %% [markdown]
+# **Notice:** `river` is skipped. At `by` the loop ends, so the last two words are never read. Both words work in a `while` loop too.
+#
 # ### The word counter
 #
 # Start with an empty dictionary `{}`. For every word, take its old count, or 0 if it is new. Add 1 and store the result.
@@ -615,6 +698,18 @@ for w in words:
 
 # %% [markdown]
 # **Notice:** on pass 5 the word is `the` again. `get` finds 1, so 2 is stored.
+#
+# Adding to a value has a short form. `sum_letters += len(w)` means `sum_letters = sum_letters + len(w)`.
+
+# %%
+# CORE: count all letters of the six words.
+sum_letters = 0
+for w in words:
+    sum_letters += len(w)
+print(sum_letters)
+
+# %% [markdown]
+# **Notice:** 3 + 5 + 4 + 2 + 3 + 5 = 22.
 #
 # ### The longest word
 #
@@ -695,6 +790,14 @@ print(len(tokens), "words")
 print(tokens[:6])
 
 # %% [markdown]
+# There is also a way back. `join` puts the words of a list together. The string before the dot stands between them.
+
+# %%
+# CORE: from a list back to one string.
+print(" ".join(tokens[:6]))
+print("-".join(["a", "b", "c"]))
+
+# %% [markdown]
 # ## 7. Functions
 #
 # **Why now:** the counting lines are useful. We want them again without copying them.
@@ -763,6 +866,34 @@ for word, n in ranked[:6]:
 
 # %% [markdown]
 # **Notice:** `the` stands far above the rest.
+#
+# ### An input you may leave out
+#
+# A parameter can have a **default**: a value that is used when the caller gives none. Write it with `=` in the `def` line.
+
+# %%
+# CORE: repeats is 2, if you do not say anything else.
+def repeat(word, repeats=2):
+    return word * repeats
+
+print(repeat("ha"))
+print(repeat("ha", repeats=3))
+
+# %% [markdown]
+# Often the default is `None`, the value for "nothing". The function then asks with `is None` whether it got something.
+
+# %%
+# CORE: with no limit, take all the words.
+def first_words(words, limit=None):
+    if limit is None:
+        limit = len(words)
+    return words[:limit]
+
+print(first_words(words))
+print(first_words(words, limit=2))
+
+# %% [markdown]
+# **Notice:** the first call gave no limit, so the function used the length of the list.
 #
 # ### Calls, frames and names
 #
@@ -917,6 +1048,52 @@ print(word_to_id, id_to_word)
 print([x * 2 for x in [1, 2, 3]])
 
 # %% [markdown]
+# ### Shorter ways to write it
+#
+# The list comprehension is one of several short forms. Later weeks use them all the time. Read the long form first.
+#
+# This is a decision in the long form:
+#
+# ```python
+# if len(w) > 3:
+#     size = "long"
+# else:
+#     size = "short"
+# ```
+#
+# In the short form, the question stands in the middle: this value, if the answer is yes, else that value.
+
+# %%
+# CORE: a decision in one line.
+for w in ["the", "river"]:
+    size = "long" if len(w) > 3 else "short"
+    print(w, size)
+
+# %% [markdown]
+# The loop of a list comprehension also works in other places. The long form of the first line below is:
+#
+# ```python
+# number = {}
+# for i, w in enumerate(["the", "river"]):
+#     number[w] = i
+# ```
+#
+# Curly braces with a colon build a dictionary. Without a colon they build a set. A function such as `sum` can take the loop directly.
+
+# %%
+# CORE: the loop of a list comprehension, in three other places.
+number = {w: i for i, w in enumerate(["the", "river"])}   # builds a dictionary
+different = {w for w in words}                            # builds a set
+letters = sum(len(w) for w in words)                      # feeds sum, no list needed
+print(number)
+print(sorted(different))
+print(letters)
+
+# %% [markdown]
+# **Notice:** 22 letters again, as with `+=`. The short form says the same in one line.
+#
+# ### The class
+#
 # Now the class. A function inside a class is a method. The word `self` means "this object", and a name after `self.` is an **attribute**: data that the object keeps.
 #
 # `__init__`, with two underscores on each side, runs when a new object is made. The test `word not in ...` is true when the key is missing.
@@ -1159,7 +1336,9 @@ print("words that occur exactly once:", len(once), "of", len(ranked))
 # | keep many values | `[ ]` | Indexes start at 0. |
 # | find by a key | `{ }` | `get` handles a missing key. |
 # | repeat | `for w in words:` | Indented lines run once for each item. |
-# | decide | `if` and `else` | `>` and `>=` differ when both sides are equal. |
+# | repeat while something is true | `while double < 100:` | `break` leaves the loop. |
+# | decide | `if`, `elif` and `else` | `>` and `>=` differ when both sides are equal. |
+# | write it shorter | `total += n`, `[len(w) for w in words]`, `"long" if n > 3 else "short"` | The long form means the same. |
 # | reuse lines | `def`, `return` | Names inside are local. |
 # | keep data together | `class` | Methods keep the two halves in step. |
 # | find a mistake | the traceback | Read it from the bottom. |

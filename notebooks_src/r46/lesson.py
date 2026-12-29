@@ -167,7 +167,7 @@ def draw_grok(logs):
         ax.plot(log[:, 0], log[:, 1], color=BLUE, lw=2, label="training accuracy")
         ax.plot(log[:, 0], log[:, 2], color=GREEN, lw=2, label="test accuracy")
         ax.set_xscale("log"); ax.set_xlabel("training step (log scale)")
-        ax.set_title("weight decay %.1f" % wd)
+        ax.set_title(f"weight decay {wd:.1f}")
     axes[0].set_ylabel("accuracy"); axes[0].legend(loc="center left")
     plt.tight_layout(); plt.show()
 
@@ -176,7 +176,7 @@ def draw_norms(logs):
     fig, ax = plt.subplots(figsize=(6.6, 3.4))
     for wd, style in [(0.0, "--"), (1.0, "-")]:
         ax.plot(logs[wd][:, 0], logs[wd][:, 3], style, color=AMBER, lw=2,
-                label="weight decay %.1f" % wd)
+                label=f"weight decay {wd:.1f}")
     ax.set_xscale("log"); ax.set_xlabel("training step (log scale)")
     ax.set_ylabel("length of all weights"); ax.legend()
     ax.set_title("Without weight decay, the weights grow"); plt.show()
@@ -257,7 +257,7 @@ def draw_target():
     fig, axes = plt.subplots(1, 3, figsize=(11, 3.0), sharey=True)
     for i, ax in enumerate(axes):
         ax.plot(X[:, i], y, "o", color=BLUE, ms=3)
-        ax.set_xlabel("input %d" % (i + 1))
+        ax.set_xlabel(f"input {i + 1}")
     axes[0].set_ylabel("noisy answer y")
     fig.suptitle("300 examples, seen through 3 of the 6 inputs", fontweight="bold")
     plt.tight_layout(); plt.show()
@@ -279,7 +279,7 @@ def draw_line(width, show_held_out):
     ax.set_ylabel("test error (log scale)")
     ax.legend(loc="lower left")
     title = "the line misses" if show_held_out else "a straight line fits well"
-    ax.set_title("%d units: %s" % (width, title)); plt.show()
+    ax.set_title(f"{width} units: {title}"); plt.show()
 
 # %% [markdown]
 # ## 1. Three bins
@@ -798,7 +798,7 @@ for step in range(1000):
     X, y, x_new, target = make_prompts(256)
     loss = ((layer(X, y, x_new) - target) ** 2).mean()
     opt.zero_grad(); loss.backward(); opt.step()
-print("trained on %d prompts, each with its own rule" % (1000 * 256))
+print(f"trained on {1000 * 256} prompts, each with its own rule")
 
 # %% [markdown]
 # Now we test on 20,000 new prompts. We compare the layer with three other methods.

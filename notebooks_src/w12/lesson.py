@@ -539,7 +539,7 @@ print(", ".join(names[:12]))
 # CORE: hold back every fifth name for testing.
 train_names = [w for i, w in enumerate(names) if i % 5 != 4]
 held_names = [w for i, w in enumerate(names) if i % 5 == 4]
-chars = ["."] + [chr(ord("a") + i) for i in range(26)]
+chars = list(".abcdefghijklmnopqrstuvwxyz")      # a list of 27 characters: the dot, then a to z
 stoi = {c: i for i, c in enumerate(chars)}
 V = len(chars)
 print(len(train_names), "for training,", len(held_names), "held back")
@@ -590,6 +590,9 @@ top = N.flatten().topk(5)
 for c, i in zip(top.values.tolist(), top.indices.tolist()):
     print(chars[i // V] + chars[i % V], int(c))
 
+# %% [markdown]
+# **Read the last lines.** `N.flatten().topk(5)` finds the 5 largest counts of the table: `.values` holds the counts, and `.indices` holds their places in the table laid out as one long row.
+
 # %%
 # PICTURE: the whole count table.
 draw_heatmap(N, chars)
@@ -610,6 +613,8 @@ for c in ".qb":
 print("empty cells:", f"{(N == 0).float().mean():.0%}")
 
 # %% [markdown]
+# **Read the long line.** `best` has two parts: the 5 largest probabilities and their places. The star in `zip(*...)` hands these two lists to `zip` as two inputs, so each probability `p` comes with its place `i`.
+#
 # **Notice:** the row of "." says how names begin: "w", "s", "h", "c" lead. More than half of all cells are empty.
 #
 # ### Draw by chance
@@ -996,6 +1001,7 @@ class NGram:
 # | Code | What it does |
 # |---|---|
 # | `__init__` | Counts what followed each beginning of n − 1 characters. |
+# | `defaultdict(Counter)` | A dictionary that makes an empty `Counter` by itself when a new beginning is asked for. So no line has to check whether the beginning is already there. |
 # | `split` | Cuts names into pairs of (beginning, next character). |
 # | `prob` | Add-k smoothing, for one next character. |
 # | `perplexity` | e to the average surprise. |

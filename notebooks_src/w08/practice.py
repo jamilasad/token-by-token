@@ -185,7 +185,9 @@ def gradients_agree(f, numbers):
         up, down = list(numbers), list(numbers)
         up[i] += h
         down[i] -= h
-        numeric = (f(*map(Value, up)).number - f(*map(Value, down)).number) / (2 * h)
+        above = f(*[Value(n) for n in up]).number
+        below = f(*[Value(n) for n in down]).number
+        numeric = (above - below) / (2 * h)
         if not close(v.grad, numeric, 1e-5):
             return False
     return True

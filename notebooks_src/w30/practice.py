@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Week 30 · Practice: LoRA and low rank
 #
-# Six exercises, from rebuilding a matrix out of simple pieces to serving several thin pairs from one base.
+# Seven exercises. You rebuild a matrix out of simple pieces, serve several thin pairs from one base, and write PCA.
 #
 # **How it works**
 #
@@ -227,6 +227,46 @@ for i, w in enumerate(who.tolist()):
     assert torch.allclose(out[i], (W + B @ A) @ xb[i], atol=1e-4), f"row {i} should use pair {w}"
 full, small = 4 * W.numel(), W.numel() + sum(A.numel() + B.numel() for A, B in adapters)
 print(f"✓ Exercise 6   four merged copies would store {full} numbers; one base plus thin pairs stores {small}")
+
+# %% [markdown]
+# ## Exercise 7 · Write PCA
+#
+# In week 14 the two directions for the map of words were given. Now find them yourself.
+#
+# **Principal component analysis**, or PCA, finds the directions along which points are spread the most. It is the singular value decomposition of the centered points.
+#
+# Write `pca_2d(X)`. `X` has shape `(n, d)`: one point in each row. Return a pair:
+#
+# - the points, centered and projected onto the two directions of largest spread, with shape `(n, 2)`,
+# - the share of the total variance that these two directions keep.
+#
+# <details><summary>Hint</summary>
+#
+# Subtract the mean of each column first. The rows of `Vt` are the directions, the biggest first. The variance along each direction is proportional to `S ** 2`, so the share is a ratio of sums, as in exercise 2.
+#
+# </details>
+
+# %%
+def pca_2d(X):
+    ### BEGIN SOLUTION
+    X = X - X.mean(axis=0)
+    U, S, Vt = np.linalg.svd(X, full_matrices=False)
+    return X @ Vt[:2].T, (S[:2] ** 2).sum() / (S ** 2).sum()
+    ### END SOLUTION
+
+# %%
+rng = np.random.default_rng(1)
+flat = rng.normal(size=(200, 2)) @ rng.normal(size=(2, 6)) + 5.0      # points on a tilted plane in 6 dimensions, away from zero
+xy, share = pca_2d(flat)
+assert xy.shape == (200, 2), "two numbers for each point"
+assert share > 0.9999, "these points lie on a plane, so two directions keep everything (did you subtract the mean?)"
+assert abs(xy.mean(axis=0)).max() < 1e-8, "the projected points should be centered"
+assert xy[:, 0].var() >= xy[:, 1].var(), "the first direction should have the larger spread"
+before, after = np.linalg.norm(flat[0] - flat[1]), np.linalg.norm(xy[0] - xy[1])
+assert np.isclose(before, after), "for points on a plane, the distances should not change"
+_, share_ball = pca_2d(rng.normal(size=(2000, 6)))
+assert 0.33 < share_ball < 0.40, "a round cloud in 6 dimensions has no best directions: two of six keep about a third"
+print(f"✓ Exercise 7   two directions keep {share:.0%} of a flat cloud, and {share_ball:.0%} of a round one")
 
 # %% [markdown]
 # ## Think it through

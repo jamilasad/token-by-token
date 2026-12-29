@@ -590,26 +590,14 @@ for T, p in [(24, 0.5), (1, 4)]:
 #
 # ### How often is an answer stale?
 #
-# A copy is **stale** if the document changed after the copy was read. With $\lambda$
-# edits per hour, the chance is
+# A copy is **stale** if the document changed after the copy was read. A customer asks at a
+# random moment. Is the served copy stale then?
 #
-# $$P(\text{stale}) = 1 - e^{-\lambda p}\,\frac{1 - e^{-\lambda T}}{\lambda T}$$
-#
-# In words: one minus the chance of no edit since the copy was read. The formula takes
-# the average over all moments.
+# We count it: random edits, 20,000 random moments, and one look at the copy for each.
 
 # %%
-# CORE: the formula.
-def stale_formula(T, p, lam):
-    return 1 - np.exp(-lam * p) * (1 - np.exp(-lam * T)) / (lam * T)
-
-# %% [markdown]
-# Now check it by counting. We draw random edits, ask at random moments, and look
-# whether the served copy is out of date.
-
-# %%
-# CORE: the same chance, counted at 20,000 random moments.
-def stale_simulated(T, p, lam, horizon=60000, questions=20000):
+# CORE: the share of stale answers, counted at 20,000 random moments.
+def stale_simulated(T, p, lam, rng, horizon=60000, questions=20000):
     edits = np.cumsum(rng.exponential(1 / lam, int(horizon * lam * 1.3) + 50))
     now = rng.uniform(p + T, horizon, questions)
     copy_taken = np.floor((now - p) / T) * T      # when the live copy was read
@@ -617,19 +605,77 @@ def stale_simulated(T, p, lam, horizon=60000, questions=20000):
     return (np.searchsorted(edits, now) > np.searchsorted(edits, copy_taken)).mean()
 
 # %% [markdown]
+# | Name | What it is |
+# |---|---|
+# | `lam` | edits per hour. One edit a day is 1/24. |
+# | `now` | the random moments of the questions |
+# | `copy_taken` | the start of the last run that was finished at that moment |
+# | `np.searchsorted(edits, now)` | the number of edits before that moment |
+
+# %%
+# CORE: four intervals, with one edit a day and half an hour of work.
+lam = 1 / 24
+for T in (24, 12, 4, 1):
+    stale = stale_simulated(T, 0.5, lam, np.random.default_rng(1))
+    print(f"every {T:2} h: average wait {0.5 + T / 2:4.1f} h, stale answers {stale:.0%}")
+
+# %% [markdown]
+# A shorter interval helps twice: edits wait less, and fewer answers are stale.
+#
 # **Predict:** one job runs every 15 minutes and needs 4 hours. Another runs every 4
 # hours and needs half an hour. Which gives fewer stale answers?
 
 # %%
-# CORE: five settings, one edit per day.
-lam = 1 / 24
-for T, p in [(24, 0), (24, 2), (4, 0.5), (1, 0.5), (0.25, 4)]:
-    print(f"every {T:5.2f} h, takes {p:3.1f} h:  formula {stale_formula(T, p, lam):.3f}"
-          f"   simulated {stale_simulated(T, p, lam):.3f}")
+# CORE: a slow job that starts often, and a quick job that starts rarely.
+for T, p in [(0.25, 4), (4, 0.5)]:
+    stale = stale_simulated(T, p, lam, np.random.default_rng(1))
+    print(f"every {T:5.2f} h, takes {p:3.1f} h: stale answers {stale:.0%}")
 
 # %% [markdown]
-# The slow job loses: 15.8% against 9.8% by the formula. It starts often, but every copy
-# is 4 hours old when it goes live. Fix the slow stage first.
+# The slow job loses. It starts often, but every copy is 4 hours old when it goes live.
+# Fix the slow stage first.
+#
+# ### The formula behind the count (optional)
+#
+# <details><summary>Where does it come from?</summary>
+#
+# Let $a$ be the age of the copy in hours, and $\lambda$ (say "lambda") the edits per hour.
+#
+# 1. **No edit in $a$ hours.** Cut the time into many short moments. All of them must pass without an edit, so the chances multiply. The more moments you cut, the closer the product comes to $e^{-\lambda a}$.
+# 2. **The average over all ages.** The age lies between $p$ and $p + T$, and all ages are equally likely. Take many ages, and average the chance at each. The more ages you take, the closer you come to the fraction $e^{-\lambda p}\,\dfrac{1 - e^{-\lambda T}}{\lambda T}$.
+# 3. **The rest, up to 1,** is the chance of a stale answer.
+#
+# </details>
+#
+# $$P(\text{stale}) = 1 - e^{-\lambda p}\,\frac{1 - e^{-\lambda T}}{\lambda T}$$
+#
+# First we check both steps with numbers: one edit a day, a run every 24 hours, no work time.
+
+# %%
+# CORE: many short moments, and many ages.
+for pieces in (24, 1440, 86400):              # 24 hours in hours, minutes, seconds
+    print(f"{pieces:6d} moments: chance of no edit {(1 - 1 / pieces) ** pieces:.3f}")
+print(f"        e^(-1) = {np.exp(-1):.3f}")
+for number in (4, 100, 10_000):
+    ages = (np.arange(number) + 0.5) * 24 / number      # spread evenly from 0 to 24
+    print(f"{number:6d} ages: average chance {np.exp(-lam * ages).mean():.3f}")
+print(f"  the fraction = {1 - np.exp(-1):.3f}")                # lam * T is 1 here
+
+# %% [markdown]
+# So 0.632 of the answers are right, and 0.368 are stale. Now the whole formula, against
+# the count.
+
+# %%
+# CORE: the formula and the count for five settings, one edit per day.
+def stale_formula(T, p, lam):
+    return 1 - np.exp(-lam * p) * (1 - np.exp(-lam * T)) / (lam * T)
+
+for T, p in [(24, 0), (24, 2), (4, 0.5), (1, 0.5), (0.25, 4)]:
+    print(f"every {T:5.2f} h, takes {p:3.1f} h:  formula {stale_formula(T, p, lam):.3f}"
+          f"   simulated {stale_simulated(T, p, lam, rng):.3f}")
+
+# %% [markdown]
+# They agree to about one percentage point.
 
 # %%
 # PICTURE: the formula for three edit rates.

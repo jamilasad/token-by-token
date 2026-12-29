@@ -1063,8 +1063,10 @@ def run_in_order(order):
 
 # %%
 # CORE: the mistake in the order, and the repair.
-print("mistake L, u, v:  x gets %.0f, u ends with %.0f" % run_in_order(["L", "u", "v"]))
-print("right   L, v, u:  x gets %.0f, u ends with %.0f" % run_in_order(["L", "v", "u"]))
+gx, gu = run_in_order(["L", "u", "v"])
+print(f"mistake L, u, v:  x gets {gx:.0f}, u ends with {gu:.0f}")
+gx, gu = run_in_order(["L", "v", "u"])
+print(f"right   L, v, u:  x gets {gx:.0f}, u ends with {gu:.0f}")
 truth = nudge_gradients(lambda x: 2 * x * (2 * x + 1), [1.5])[0]
 print("nudging        :  x =", round(truth, 4))
 
@@ -1403,7 +1405,7 @@ tests = {
 
 # %%
 # CORE: 20 random tries for each formula.
-rnd = random.Random(0)
+rnd = random.Random(0)          # a random generator with seed 0
 for name, (f, k) in tests.items():
     worst = 0.0
     for trial in range(20):

@@ -1075,6 +1075,12 @@ def make_requests(n, rate, rng):
 arrivals, lengths = make_requests(600, rate=0.1, rng=np.random.default_rng(5))
 print("average length:", lengths.mean().round(1), "  longest:", lengths.max())
 
+# %% [markdown]
+# | Code | What it does |
+# |---|---|
+# | `rng.exponential(1 / rate, n)` | `n` random waiting times between two requests, on average `1 / rate` steps. |
+# | `rng.geometric(1 / 40, n)` | `n` random lengths. Each token is the last with chance 1/40, so 40 tokens on average. |
+
 # %%
 # PICTURE: this cell only draws. Look at the figure, not the code.
 draw_requests(arrivals, lengths)

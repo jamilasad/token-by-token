@@ -91,19 +91,21 @@ print("✓ Exercise 2")
 # %% [markdown]
 # ## Exercise 3 · Choose the sync interval
 #
-# A source changes `edits_per_day` times a day at random. A run takes `p` hours to publish. You want the chance that an answer is out of date to be at most `target`. With $\lambda$ in edits per hour,
+# A source changes `edits_per_day` times a day at random. A run starts every `T` hours and takes `p` hours to publish. You want the chance that an answer is out of date to be at most `target`.
 #
-# $$P(\text{stale}) = 1 - e^{-\lambda p}\,\frac{1 - e^{-\lambda T}}{\lambda T}$$
+# `p_stale(T, p, edits_per_day)` is given. It returns this chance, with the formula from the optional part of the lesson. You only need to call it.
 #
-# Write `p_stale(T, p, edits_per_day)` and `longest_interval(options, p, edits_per_day, target)`, which returns the largest interval in the list `options` that meets the target, or `None` if none does.
+# Write `longest_interval(options, p, edits_per_day, target)`. It returns the largest interval in the list `options` that meets the target, or `None` if none does.
 
 # %%
 def p_stale(T, p, edits_per_day):
-    ### BEGIN SOLUTION
-    lam = edits_per_day / 24
+    lam = edits_per_day / 24                  # edits per hour
     return 1 - np.exp(-lam * p) * (1 - np.exp(-lam * T)) / (lam * T)
-    ### END SOLUTION
 
+for T in (24, 4, 1):
+    print(f"every {T:2} h, half an hour of work, one edit a day: {p_stale(T, 0.5, 1):.0%} stale")
+
+# %%
 def longest_interval(options, p, edits_per_day, target):
     ### BEGIN SOLUTION
     good = [T for T in options if p_stale(T, p, edits_per_day) <= target]
@@ -112,7 +114,6 @@ def longest_interval(options, p, edits_per_day, target):
 
 # %%
 options = [0.25, 1, 4, 12, 24]
-assert np.isclose(p_stale(24, 0, 1), 1 - (1 - np.exp(-1))), "one edit a day, nightly run: about 0.37 (did you convert to edits per hour?)"
 assert longest_interval(options, 0.0, 1, 0.05) == 1
 assert longest_interval(options, 0.0, 0.1, 0.05) == 24, "a source that rarely changes can wait"
 assert longest_interval(options, 6.0, 1, 0.05) is None, "when processing takes six hours, no interval helps"

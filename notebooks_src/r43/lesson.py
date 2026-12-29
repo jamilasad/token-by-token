@@ -944,9 +944,12 @@ draw_sequences(demo, demo_P, NAMES)
 # Here is the example of the lesson page: the block `e t f c d r l s`, three times.
 
 # %%
-# PICTURE: the running example. Only draws.
+# CORE: the running example: token numbers (x8), block length (P8), letters (seq).
 x8, P8 = make_repeats(1, torch.Generator().manual_seed(4), period=8)
 seq = [NAMES[t] for t in x8[0]]
+
+# %%
+# PICTURE: the running example. Only draws.
 draw_sequences(x8, P8, NAMES)
 
 # %% [markdown]

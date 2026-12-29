@@ -1008,8 +1008,12 @@ base = dict(requests=20_000, n_in=1800, n_out=250, strong_share=0.3, hit=0.1, fi
 centre = monthly_cost(**base)
 moves = []
 for key in base:
-    low, high = (monthly_cost(**{**base, key: base[key] * f}) for f in (0.7, 1.3))
-    moves.append((key, low - centre, high - centre))
+    costs = []
+    for f in (0.7, 1.3):
+        changed = base.copy()              # the same guesses, with one of them changed
+        changed[key] = base[key] * f
+        costs.append(monthly_cost(**changed))
+    moves.append((key, costs[0] - centre, costs[1] - centre))
 moves.sort(key=lambda move: abs(move[2] - move[1]))
 
 # %%

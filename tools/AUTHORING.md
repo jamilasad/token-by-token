@@ -732,6 +732,24 @@ knob grid, tables and code that scroll inside their own box). A lesson has three
 - Practice: each exercise states the task, shows one worked input and output, and has a hint. Readers are weak in
   code: ask for three to six lines, not a whole program.
 
+### Taught before it is used
+
+The course has no prerequisites, so a lesson may use only what an earlier week taught. This holds for a form of
+Python, an idea or a sign of mathematics, and a method of statistics.
+
+- **Order.** Weeks 1 to 40 are for everybody. A week of a path may build on weeks 1 to 40 and on earlier weeks of
+  its own path. Weeks 49 to 52 may build on weeks 1 to 40 only.
+- **Python.** Weeks 1, 2 and 10 teach the forms; `python.html` ("The Python you meet in this course") lists them
+  with the week of each (the data is `assets/js/pyref.js`). A form that is not on that list is either explained
+  where it first appears, in one sentence or a line-by-line table, and then added to the list, or it is replaced
+  by a form that is on it. A core cell never uses a name that only a picture cell defines: move the line that
+  defines it into the core cell, or say in one sentence what the helper gives.
+- **Mathematics and statistics.** Weeks 3, 4 and 5 teach the base. A later week links back with a recap, and the
+  recap must really cover the thing. A sign that the reader has not met is read aloud once ("the sign ∈ means: is
+  in") and added to "Signs and letters" in the glossary (`assets/js/signs.js`). A letter that gets a second job
+  is named as such ("this σ is the sigmoid, not the spread").
+- **A reference to another week** ("week 5 explained this") is a promise. Open that week and check it.
+
 ### Before you say a version 2 lesson is done
 
 Run the two commands of section 8, then read the page top to bottom as the learner and ask of every section: Do I

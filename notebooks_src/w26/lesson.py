@@ -76,19 +76,6 @@ plt.rcParams.update({"font.size": 10.5, "axes.spines.top": False,
                      "axes.spines.right": False, "axes.titlesize": 11.5,
                      "axes.titleweight": "bold", "legend.frameon": False})
 
-# Data of the page: 24 small sentences, written for this lesson.
-CORPUS = """the river bank was flooded/the river bank was steep/the city bank was closed
-the river bank was green/the old bank was closed/the river was cold
-the river was high after the long storm/the boat was old/the storm was long
-the field was flooded after the storm/the road was flooded after the long rain
-the house was flooded after the big storm/after the long winter the river was high
-after the long storm the road was closed/after the rain the field was green
-the city was dark after the big storm/the old house was dark
-the cellar was flooded after the rain/the long road was closed after the storm
-the river bank was closed after the long storm/they slept after the long walk
-she read after the long day/the shop was closed after the long night
-the road was dry before the long summer""".replace("\n", "/").split("/")
-
 
 def page_scores(tokens):
     """The router scores of the page: 12 tokens, 6 experts. Same small random maker."""
@@ -504,6 +491,21 @@ draw_grids([("blue: encoder. amber: cross. green: decoder", both, big)], size=4.
 # Such a model is a **masked language model**.
 #
 # First we guess by counting. Here are 24 small sentences. They were written for this lesson.
+
+# %%
+# CORE: the 24 sentences. In the text a "/" or a new line ends each one.
+CORPUS = """the river bank was flooded/the river bank was steep/the city bank was closed
+the river bank was green/the old bank was closed/the river was cold
+the river was high after the long storm/the boat was old/the storm was long
+the field was flooded after the storm/the road was flooded after the long rain
+the house was flooded after the big storm/after the long winter the river was high
+after the long storm the road was closed/after the rain the field was green
+the city was dark after the big storm/the old house was dark
+the cellar was flooded after the rain/the long road was closed after the storm
+the river bank was closed after the long storm/they slept after the long walk
+she read after the long day/the shop was closed after the long night
+the road was dry before the long summer""".replace("\n", "/").split("/")
+print(len(CORPUS), "sentences. The first one:", CORPUS[0])
 
 # %%
 # PICTURE: this cell only draws. Look at the figure, not the code.
@@ -1389,6 +1391,7 @@ for g in [32, 16, 8, 4]:
 # 3. Their outputs are mixed, with weights from the scores.
 #
 # Here are scores for 12 tokens and 6 experts, the same as on the lesson page.
+# `page_scores` makes them: one row for each token, one column for each expert.
 
 # %%
 # CORE: the scores of the router.

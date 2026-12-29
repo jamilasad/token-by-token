@@ -40,7 +40,7 @@ carngate heronwood fernlow barrowridge elmford elmport cornhurst swanden penngat
 barrowport rookworth saltgate ravenstow stanport elmmere ashcombe dungate stanthorpe pennthorpe longford linwell fernton whitness goldham elmstow
 stonewell fairwald
 """.split()
-symbols = ["."] + [chr(ord("a") + i) for i in range(26)]
+symbols = list(".abcdefghijklmnopqrstuvwxyz")      # a list of 27 symbols: the dot, then a to z
 stoi = {s: i for i, s in enumerate(symbols)}
 print(len(names), "names")
 

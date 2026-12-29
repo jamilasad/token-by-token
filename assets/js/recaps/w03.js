@@ -6,6 +6,7 @@
      'w03-3'  matrices as transformations
      'w03-4'  matrix multiplication and shapes
      'w03-5'  projection and basis
+     'w03-6'  rotation, sine and cosine
    Entry: { week: 'w03', hash: section id in lessons/w03-linear-algebra.html, short, title, points: [three html strings],
             caption, fig: function (figureElement) }. assets/js/recaps.js has five finished examples.
    A lesson that links to these ideas loads this file after recaps.js. */
@@ -160,6 +161,40 @@ Object.assign(window.RECAPS, (function () {
             list.push([' = ', C.ink], [String(Z[r][c]), C.green]);
             parts(ctx, list, s.w / 2, 167, 13);
             VZ.text(ctx, 'inner sizes: 3 and 3, they match', s.w / 2, 187, { size: 12, align: 'center', color: C.dim });
+          } });
+      }
+    },
+
+    'w03-6': {
+      week: 'w03', hash: 'turn', short: 'Turn an arrow', title: 'Turn an arrow',
+      points: [
+        'An arrow of length 1 at the angle \\(\\kb{\\theta}\\) has its tip at \\((\\cos \\kb{\\theta}, \\sin \\kb{\\theta})\\): <b>cosine</b> across, <b>sine</b> up. In <b>radians</b>, half a turn is π ≈ 3.14.',
+        'The <b>turn matrix</b> has the columns \\(\\kx{(\\cos \\theta, \\sin \\theta)}\\) and \\(\\kw{(-\\sin \\theta, \\cos \\theta)}\\).',
+        'So \\((x_1, x_2)\\) lands on \\((x_1 \\cos \\kb{\\theta} - x_2 \\sin \\kb{\\theta},\\; x_1 \\sin \\kb{\\theta} + x_2 \\cos \\kb{\\theta})\\). Its length stays.'
+      ],
+      caption: 'Turn the two basic arrows. Their tips are the columns of the matrix.',
+      fig: function (el) {
+        VZ.stage(el, { height: 218, testWidths: W, state: { a: 30 },
+          controls: [{ type: 'slider', key: 'a', label: 'Angle', min: -180, max: 180, step: 5, value: 30, fmt: function (v) { return fv(v) + '°'; } }],
+          draw: function (ctx, s, st) {
+            var a = st.a * Math.PI / 180, c = Math.cos(a), n = Math.sin(a), u = 74, ox = 14 + u, oy = 100, narrow = s.w < 340;
+            if (narrow) { u = 66; ox = 12 + u; }
+            VZ.line(ctx, ox - u, oy, ox + u, oy, { color: C.axis, width: 1 }); VZ.line(ctx, ox, oy - u, ox, oy + u, { color: C.axis, width: 1 });
+            VZ.circle(ctx, ox, oy, u, { stroke: C.dim, width: 1.2 });
+            var arc = [], i; for (i = 0; i <= 40; i++) arc.push([ox + 20 * Math.cos(a * i / 40), oy - 20 * Math.sin(a * i / 40)]);
+            VZ.poly(ctx, arc, { stroke: C.violet, width: 3, close: false });
+            VZ.arrow(ctx, ox, oy, ox - n * u, oy - c * u, { color: C.amber, width: 3.4, head: 11 });
+            VZ.arrow(ctx, ox, oy, ox + c * u, oy - n * u, { color: C.blue, width: 3.4, head: 11 });
+            /* the matrix, with the two tips as its columns */
+            var mx = ox + u + (s.w - ox - u) / 2, dx = narrow ? 30 : 36, M = [[c, -n], [n, c]], col = [C.blue, C.amber], r, j;
+            VZ.text(ctx, 'the matrix', mx, 48, { size: 12, align: 'center', color: C.dim });
+            for (r = 0; r < 2; r++) for (j = 0; j < 2; j++) VZ.text(ctx, fv(M[r][j]), mx + (j ? dx : -dx), 78 + r * 30, { size: 14.5, mono: true, weight: 700, align: 'center', color: col[j] });
+            [-1, 1].forEach(function (d) { var x = mx + d * (dx + 27); VZ.poly(ctx, [[x - d * 6, 62], [x, 62], [x, 124], [x - d * 6, 124]], { stroke: C.dim, width: 1.8, close: false }); });
+            VZ.text(ctx, fv(st.a) + '° = ' + fv(a) + ' rad', mx, 148, { size: 12.5, align: 'center', weight: 700, color: C.violet });
+            var o = { size: 12.5, mono: true, weight: 700, color: C.blue, align: narrow ? 'center' : 'right' };
+            VZ.text(ctx, '(1, 0) → (' + fv(c) + ', ' + fv(n) + ')', narrow ? s.w / 2 : s.w / 2 - 6, narrow ? 184 : 200, o);
+            o.color = C.amber; o.align = narrow ? 'center' : 'left';
+            VZ.text(ctx, '(0, 1) → (' + fv(-n) + ', ' + fv(c) + ')', narrow ? s.w / 2 : s.w / 2 + 6, narrow ? 203 : 200, o);
           } });
       }
     }

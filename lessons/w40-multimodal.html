@@ -406,7 +406,7 @@ hidden = lm(torch.cat([visual, text]))</code></pre>
   <p>A model can then predict the next sound token, as it predicts the next word. One entry is only a rough description. So codecs often use <strong>several codebooks</strong>, and each one corrects what the ones before it left over.</p>
   <p>The number of frames in symbols: \(\kt{L}\) is the length of the sound. \(w\) is the length of a window, and \(h\) is the step to the next one. All three count values.</p>
   <div class="math-block">\[ \text{frames} = \left\lfloor \frac{\kt{L} - w}{h} \right\rfloor + 1 = \left\lfloor \frac{16000 - 400}{160} \right\rfloor + 1 = 98 \]</div>
-  <p>The half brackets mean: leave out the part after the decimal point.</p>
+  <p>The half brackets mean: round down. Leave out the part after the decimal point.</p>
   <p class="keep"><b>Keep this</b> Cut the sound into short frames. Each frame is a vector, or the number of the nearest entry in a list.</p>
   <div id="c7"></div>
 </section>
@@ -456,6 +456,7 @@ hidden = lm(torch.cat([visual, text]))</code></pre>
   <div class="math-block">\[ x_t = \sqrt{\bar\alpha_t}\; \ko{x_0} + \sqrt{1-\bar\alpha_t}\;\ke{\epsilon} \]</div>
   <ul class="points">
     <li>\(\bar\alpha_t\) (say “alpha bar”) is the share of the signal. It goes from almost 1, a clean picture, to almost 0, pure noise.</li>
+    <li>The square roots keep the <a data-recap="w05-6" href="w05-probability.html#spread">spread</a> at 1, if the pictures have the spread 1 too. The two variances are then \(\bar\alpha_t\) and \(1-\bar\alpha_t\), and together they are 1.</li>
     <li class="e">The network gets \(x_t\), the level \(t\) and the caption. It predicts \(\ke{\epsilon}\).</li>
   </ul>
   <h3>How real systems do it</h3>
@@ -1547,7 +1548,7 @@ hidden = lm(torch.cat([visual, text]))</code></pre>
             { dur: 6.4, say: '<b>Training starts with clean pictures and adds noise.</b> The share of the signal falls from ' + pct(AB[40]) + ' to ' + MIX.slice(1).map(function (k) { return pct(AB[k]); }).join(', ').replace(/, (\d+%)$/, ', and at last to $1') + '. In the end <u>only noise</u> is left. A network must learn to guess the noise in each mixture.' },
             { dur: 1.6, say: '<b>Now we go the other way.</b> We start with ' + K + ' new points of <u>pure noise</u>. There is no picture in them. The prompt says: “a ring”.' },
             { dur: 5, say: function () { var p = run('ring', 1), q = p[AT][one()], c = guesses(AT)[one()], n = p[AT + 1][one()]; return '<b>We stop at step ' + AT + ' and look at one point.</b> The best guess of its clean place is the <em class="m-o">green ring</em>. The point does not jump there. It goes only a small part of the way: ' + n2(Math.hypot(n[0] - q[0], n[1] - q[1])) + ' of ' + n2(Math.hypot(c[0] - q[0], c[1] - q[1])) + '. Then we guess again.'; } },
-            { dur: 9.4, say: function () { var m = medians(); return '<b>All forty steps.</b> The points come closer to the ring: the median distance is ' + n2(m[0]) + ' at the start. After 20 steps it is still ' + n2(m[20]) + ', and after 40 it is <em class="m-o">' + n2(m[40]) + '</em>. The best guesses form a ring well before the points do. So the layout comes first, and the detail last.'; } },
+            { dur: 9.4, say: function () { var m = medians(); return '<b>All forty steps.</b> The points come closer to the ring. The median distance (the middle one of all ' + K + ') is ' + n2(m[0]) + ' at the start. After 20 steps it is still ' + n2(m[20]) + ', and after 40 it is <em class="m-o">' + n2(m[40]) + '</em>. The best guesses form a ring well before the points do. So the layout comes first, and the detail last.'; } },
             { say: '<b>Guidance 0: the prompt is ignored.</b> The noise is guessed without it. Where do the ' + K + ' points go?',
               ask: { options: ['To both shapes', 'Only to the ring', 'They stay noise'], answer: 0, dur: 6, why: function () { var n = nearRing(run('ring', 0)[STEPS]); return '<b>To both shapes.</b> Without the prompt, the model only knows what its training pictures look like, and there are two kinds. ' + n + ' points end nearest to the ring, and ' + (K - n) + ' nearest to the cross. With guidance 1 it is ' + nearRing(run('ring', 1)[STEPS]) + ' for the ring.'; } } },
             { set: { guide: 1 }, say: function (st) {

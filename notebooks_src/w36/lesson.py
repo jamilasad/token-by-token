@@ -564,7 +564,7 @@ class MockLLM:
 # %% [markdown]
 # | Code | What it does |
 # |---|---|
-# | `_luck(...)` | Turns a prompt into a fixed "random" number. |
+# | `_luck(...)` | Turns a prompt into a fixed "random" number. `*parts` collects any number of inputs into one tuple. |
 # | `truth`, `hard` | The right label, and whether two topics appear. |
 # | `shown` | The labels of the examples in the prompt. |
 # | `p_right` | 0.96 for easy messages. For hard ones, 0.40 plus 0.09 per example. |
@@ -646,10 +646,12 @@ def accuracy(prompt_function, data, model, sample=0):
 # CORE: zero-shot against few-shot.
 variants = {"bare question": lambda m: build_prompt(m),
             "labels listed": lambda m: build_prompt(m, system, LABELS)}
-for k in [1, 3, 5]:
-    name = f"labels + {k} example" + ("s" if k > 1 else "")
-    variants[name] = lambda m, k=k: build_prompt(m, system, LABELS, EXAMPLES[:k])
 scores = {name: accuracy(f, dev, llm).mean() for name, f in variants.items()}
+for k in [1, 3, 5]:
+    def with_examples(m):                       # the labels and the first k examples
+        return build_prompt(m, system, LABELS, EXAMPLES[:k])
+    name = f"labels + {k} example" + ("s" if k > 1 else "")
+    scores[name] = accuracy(with_examples, dev, llm).mean()
 for name, s in scores.items():
     print(f"{name:>20}: {s:.2f}")
 
@@ -699,8 +701,11 @@ draw_order(wrong_by_last)
 # It must add five numbers.
 
 # %%
-# PICTURE: the task. Below each number is the sum up to there.
+# CORE: the five numbers.
 NUMBERS = [12, 7, 25, 4, 19]
+
+# %%
+# PICTURE: the task. Below each number is the sum up to there.
 draw_chain(NUMBERS)
 
 # %% [markdown]
@@ -1033,8 +1038,8 @@ def mask(probs, so_far, valid):
 
 masked, total = mask(wants, so_far, BOXES)
 print(f"allowed share: {total:.2f}")
-print(f'"M" becomes  : {wants[chr(34) + "M" + chr(34)]:.2f} / {total:.2f} = '
-      f'{masked[chr(34) + "M" + chr(34)]:.2f}')
+key = '"M"'                              # the quotes belong to the token
+print(f"{key} becomes  : {wants[key]:.2f} / {total:.2f} = {masked[key]:.2f}")
 
 # %%
 # PICTURE: before and after the mask.
@@ -1367,6 +1372,8 @@ def one_test(rng, n, p_a=0.80, p_b=0.83):
     return a, b
 
 # %% [markdown]
+# `page_rng(36)` gives a function. Each call returns the next random number from 0 to 1, the same ones as on the lesson page.
+#
 # **Predict.** We test both prompts on 50 cases, four times. Will B win all four?
 
 # %%
@@ -1399,7 +1406,7 @@ draw_piles({n: piles[n] for n in [50, 200, 1000]})
 # **Notice:** with 4 times as many cases, the pile is about half as wide.
 # A small test can pick the worse prompt. Half the gap needs four times as many cases.
 #
-# A and B are drawn independently here. When both answer the same cases, the spread is often somewhat smaller.
+# A and B are drawn independently here. When both answer the same cases, the typical error is often somewhat smaller.
 #
 # ### The same question with `MockLLM`
 #

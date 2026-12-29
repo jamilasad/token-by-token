@@ -1001,6 +1001,8 @@ print("\nif the comparison is still missing on day 12:")
 review({**state, "day": 12}, stop_criteria)
 
 # %% [markdown]
+# `{**state, "day": 12}` makes a copy of `state` with one change. The two stars put every entry of `state` into the new dictionary, and then `"day"` gets the value 12.
+#
 # On day 5 the first two checks are clear, so the project continues. On day 12 the third one fires. Then you drop every should and could, and that is the plan working.
 #
 # **Keep this:** test the biggest risk in the first two days. Write down today what will make you change course.

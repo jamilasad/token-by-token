@@ -206,13 +206,15 @@ print("✓ Exercise 4")
 #
 # $$W = (H^\top H + \lambda I)^{-1} H^\top Y$$
 #
+# > **The small −1: a matrix that undoes another one.** $A^{-1}$ is called the **inverse** of $A$. If $A$ doubles the first number and triples the second, then $A^{-1}$ halves the first and divides the second by 3. You never have to compute $A^{-1}$ itself: `torch.linalg.solve(A, B)` gives $A^{-1}B$ directly. With this $A$ and the numbers 8 and 9 in $B$, it gives 4 and 3.
+#
 # Write `probe(H_train, labels_train, H_test, labels_test, n_classes, lam=1e-2)` returning the accuracy on the test part.
 #
 # Then write `selectivity(H, labels, control, n_classes)`: split in half (first half train, second half test), and return `(task accuracy, control accuracy, task minus control)`.
 #
 # <details><summary>Hint</summary>
 #
-# `torch.linalg.solve(A, B)` solves `A W = B`. Use `F.one_hot(labels, n_classes).float()`.
+# `torch.linalg.solve(A, B)` solves `A W = B`. Here `A` is everything inside the brackets, and `B` is everything to the right of the −1. Use `F.one_hot(labels, n_classes).float()`.
 #
 # </details>
 

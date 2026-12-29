@@ -251,7 +251,7 @@ print("✓ Exercise 5")
 #
 # <details><summary>Hint</summary>
 #
-# $p^n \ge t$ means $n\ln p \ge \ln t$. Because $\ln p$ is negative, dividing by it turns the inequality around: $n \le \ln t / \ln p$.
+# The logarithm of a power puts the power in front (week 4): $\ln(p^n) = n\ln p$. So $p^n \ge t$ means $n\ln p \ge \ln t$. Because $\ln p$ is negative, dividing by it turns the inequality around: $n \le \ln t / \ln p$.
 #
 # </details>
 

@@ -241,8 +241,11 @@ LENGTH = 2 * PAIRS + 1                                      # 9 tokens
 # Here is the example we follow through the whole notebook. It asks about the letter `a`.
 
 # %%
-# PICTURE: the running example. Only draws.
+# CORE: the running example, as a text.
 EXAMPLE_TEXT = "c 4 a 7 f 1 h 9 a"
+
+# %%
+# PICTURE: the running example. Only draws.
 draw_tokens([EXAMPLE_TEXT.split()], ["input"], "The answer is 7",
             marks=[{9: AMBER, 4: GREEN}])
 

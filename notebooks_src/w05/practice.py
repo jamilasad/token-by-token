@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Week 5 · Practice: probability and information
 #
-# Seven exercises. In each one you write a small piece of the week yourself.
+# Eight exercises. In each one you write a small piece of the week yourself.
 #
 # **How it works**
 #
@@ -258,6 +258,44 @@ for s, answer in [("una rosa la mira", "A"), ("the lamp and the moon", "B"), ("l
 print("✓ Exercise 7")
 
 # %% [markdown]
+# ## Exercise 8 · How far can a score be off?
+#
+# A model answers each question right with the chance `p`. Its score is the average of `n` yes-or-no results. Write
+#
+# - `yes_no_spread(p, n)`: the typical error of this score, $\sqrt{p(1-p)/n}$,
+# - `share_inside(p, n, k)`: draw 10,000 scores with the given `rng`, and return the share of them that lie within `k` typical errors of `p`.
+#
+# <details><summary>Hint</summary>
+#
+# `rng.random((10_000, n)) < p` gives 10,000 rows of right and wrong results. The mean of each row is one score. Then compare the distance `abs(scores - p)` with `k * yes_no_spread(p, n)`.
+#
+# </details>
+
+# %%
+def yes_no_spread(p, n):
+    ### BEGIN SOLUTION
+    return np.sqrt(p * (1 - p) / n)
+    ### END SOLUTION
+
+def share_inside(p, n, k):
+    rng = np.random.default_rng(0)
+    ### BEGIN SOLUTION
+    scores = (rng.random((10_000, n)) < p).mean(axis=1)
+    return (abs(scores - p) <= k * yes_no_spread(p, n)).mean()
+    ### END SOLUTION
+
+# %%
+assert np.isclose(yes_no_spread(0.5, 100), 0.05), "with p = 0.5 and 100 questions the typical error is 0.05"
+assert np.isclose(yes_no_spread(0.8, 1600), 0.01), "with p = 0.8 and 1,600 questions the typical error is 0.01"
+inside = share_inside(0.8, 500, 1.96)
+print("within 1.96 typical errors:", inside)
+assert 0.93 < inside < 0.97, f"about 95 of 100 scores should lie inside, got {inside}"
+assert 0.62 < share_inside(0.8, 500, 1) < 0.72, "about 68 of 100 scores should lie within one typical error"
+print("✓ Exercise 8")
+
+# %% [markdown]
+# **Notice:** on 500 questions, a score of 0.80 can easily be 0.035 too high or too low. Week 27 uses this when it compares two models.
+#
 # ## Think it through
 #
 # No code. Write two or three sentences for each, then compare with the solutions notebook.

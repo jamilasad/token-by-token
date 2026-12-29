@@ -1206,6 +1206,7 @@ draw_lengths(reference, week)
 # CORE: both numbers for each week, and the KS limit that luck rarely passes.
 print("                  PSI      KS    KS limit (5%)")
 for name, x in week.items():
+    # 1.36 comes from a printed table for this statistic (5 in 100)
     limit = 1.36 * math.sqrt(1 / len(reference) + 1 / len(x))
     print(f"{name:14s} {psi(reference, x):6.3f}  "
           f"{ks_statistic(reference, x):6.3f}   {limit:6.3f}")

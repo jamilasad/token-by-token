@@ -360,8 +360,8 @@ def train(net, data, steps=500, replay=None, anchor=None, strength=0.0, log_ever
 # CORE: train on task A only.
 after_A = new_net()
 log_A = train(after_A, A)
-print("after task A:  A %.3f   B %.3f   (guessing gives about 0.25)"
-      % (accuracy(after_A, A_test), accuracy(after_A, B_test)))
+print(f"after task A:  A {accuracy(after_A, A_test):.3f}"
+      f"   B {accuracy(after_A, B_test):.3f}   (guessing gives about 0.25)")
 
 # %% [markdown]
 # The network learned A and knows nothing about B. Now you train it on B only.
@@ -373,10 +373,10 @@ print("after task A:  A %.3f   B %.3f   (guessing gives about 0.25)"
 naive, with_replay = copy.deepcopy(after_A), copy.deepcopy(after_A)
 log_naive = train(naive, B)
 log_replay = train(with_replay, B, replay=(A[0][:400], A[1][:400]))
-print("naive:   A %.3f -> %.3f   B %.3f"
-      % (log_A[-1, 1], log_naive[-1, 1], log_naive[-1, 2]))
-print("replay:  A %.3f -> %.3f   B %.3f"
-      % (log_A[-1, 1], log_replay[-1, 1], log_replay[-1, 2]))
+print(f"naive:   A {log_A[-1, 1]:.3f} -> {log_naive[-1, 1]:.3f}"
+      f"   B {log_naive[-1, 2]:.3f}")
+print(f"replay:  A {log_A[-1, 1]:.3f} -> {log_replay[-1, 1]:.3f}"
+      f"   B {log_replay[-1, 2]:.3f}")
 
 # %% [markdown]
 # The line `log_naive = train(naive, B)` is training without any remedy. It is often called **naive** training. `replay=` hands over the first 400 examples of A.
@@ -404,7 +404,7 @@ for n in sizes:
     rep.append(train(net, B, replay=memory, log_every=500)[-1, 1:])
 rep = np.array(rep)
 for n, (a, b) in zip(sizes, rep):
-    print("replay  %4d examples   A %.3f   B %.3f" % (n, a, b))
+    print(f"replay  {n:4d} examples   A {a:.3f}   B {b:.3f}")
 
 # %% [markdown]
 # More stored examples keep more of A. B hardly changes.
@@ -423,7 +423,7 @@ for s in strengths:
     pen.append(train(net, B, anchor=anchor, strength=s, log_every=500)[-1, 1:])
 pen = np.array(pen)
 for s, (a, b) in zip(strengths, pen):
-    print("penalty %5.3f   A %.3f   B %.3f" % (s, a, b))
+    print(f"penalty {s:5.3f}   A {a:.3f}   B {b:.3f}")
 
 # %%
 # PICTURE: what each remedy keeps and costs. Only draws.
@@ -511,7 +511,8 @@ for noise in (0.0, 0.4, 0.8):
     rows.append((noise, score(trained, old, noise), score(trained, new, noise),
                  score(with_table, old, noise), score(with_table, new, noise)))
     r = rows[-1]
-    print("noise %.1f   trained: old %.2f new %.2f    table: old %.2f new %.2f" % r)
+    print(f"noise {r[0]:.1f}   trained: old {r[1]:.2f} new {r[2]:.2f}"
+          f"    table: old {r[3]:.2f} new {r[4]:.2f}")
 
 # %%
 # PICTURE: the same scores as bars. Only draws.
@@ -616,7 +617,7 @@ scratch = np.array([[few_examples(int(n), s, False) for s in range(4)] for n in 
 headstart = np.array([[few_examples(int(n), s, True) for s in range(4)] for n in ns])
 print("examples   from nothing   with a head start")
 for n, a, b_ in zip(ns, scratch.mean(1), headstart.mean(1)):
-    print("%8d   %12.2f   %17.2f" % (n, a, b_))
+    print(f"{n:8d}   {a:12.2f}   {b_:17.2f}")
 
 # %% [markdown]
 # Each row is the mean of 4 seeds. To compare fairly, pick one accuracy and ask how many examples each learner needs.
@@ -640,9 +641,9 @@ def examples_needed(target, means):
 target = 0.75
 need_s = examples_needed(target, scratch.mean(1))
 need_h = examples_needed(target, headstart.mean(1))
-print("for %.0f%% accuracy:  from nothing %.0f,  with a head start %.0f"
-      % (100 * target, need_s, need_h))
-print("the learner from nothing needs %.1f times as many" % (need_s / need_h))
+print(f"for {100 * target:.0f}% accuracy:  from nothing {need_s:.0f},"
+      f"  with a head start {need_h:.0f}")
+print(f"the learner from nothing needs {need_s / need_h:.1f} times as many")
 
 # %%
 # PICTURE: the two learning curves. Only draws.
@@ -667,7 +668,7 @@ draw_samples(ns, scratch, headstart, majority, target, need_s, need_h)
 # %%
 # CORE: the chance that n steps in a row are all right.
 for n in (2, 10, 20, 50):
-    print("%2d steps: 0.95 ** %-2d = %.4f" % (n, n, 0.95 ** n))
+    print(f"{n:2d} steps: 0.95 ** {n:<2} = {0.95 ** n:.4f}")
 
 # %%
 # PICTURE: the share of runs still without an error. Only draws.
@@ -708,7 +709,7 @@ def success_rate(p, n_steps, catch=0.0, retries=3, trials=4000):
 # %%
 # CORE: check the simulation against the formula.
 sim = success_rate(0.98, 50)
-print("simulated %.3f,   formula 0.98 ** 50 = %.3f" % (sim, 0.98 ** 50))
+print(f"simulated {sim:.3f},   formula 0.98 ** 50 = {0.98 ** 50:.3f}")
 
 # %% [markdown]
 # Both numbers are close. So we can trust the simulation and use it for the checker.
@@ -721,7 +722,7 @@ steps = [1, 5, 10, 20, 50, 100]
 agents = [(0.99, 0), (0.95, 0), (0.95, 0.8), (0.95, 0.5)]
 curves = {(p, c): [success_rate(p, n, c) for n in steps] for p, c in agents}
 for (p, c), rates in curves.items():
-    print("step %.2f, noticed %.1f:  at 50 steps %.2f" % (p, c, rates[steps.index(50)]))
+    print(f"step {p:.2f}, noticed {c:.1f}:  at 50 steps {rates[steps.index(50)]:.2f}")
 
 # %%
 # PICTURE: the four agents. Only draws.
@@ -736,8 +737,8 @@ def effective(p, catch, retries=3):
     again = (1 - p) * catch
     return p + p * sum(again ** k for k in range(1, retries + 1))
 
-print("effective step accuracy of B: %.4f" % effective(0.95, 0.8))
-print("50 steps:   A %.3f   B %.3f" % (0.99 ** 50, effective(0.95, 0.8) ** 50))
+print(f"effective step accuracy of B: {effective(0.95, 0.8):.4f}")
+print(f"50 steps:   A {0.99 ** 50:.3f}   B {effective(0.95, 0.8) ** 50:.3f}")
 
 # %% [markdown]
 # `again` is the chance that a try is wrong and noticed. Each term of the sum is one more retry that ends right. B works like an agent with 98.96% per step, so it finishes 59% of the tasks, against 61% for A.
@@ -749,8 +750,8 @@ print("50 steps:   A %.3f   B %.3f" % (0.99 ** 50, effective(0.95, 0.8) ** 50))
 # %%
 # CORE: try two values.
 for c in (0.70, 0.75):
-    print("errors noticed %.0f%%:  50 steps work in %.0f%% of runs"
-          % (100 * c, 100 * effective(0.95, c) ** 50))
+    print(f"errors noticed {100 * c:.0f}%:  50 steps work in "
+          f"{100 * effective(0.95, c) ** 50:.0f}% of runs")
 
 # %% [markdown]
 # It must notice about 75%. The simulation and the formula assume that errors are independent. Real errors are not: one unnoticed error often causes others.
@@ -805,7 +806,7 @@ def runs(models, pairs, changes, seeds=3):
 plans = {"all wide": runs(4, 3, 6), "only models wide": runs(4, 1, 2),
          "only data pairs wide": runs(1, 3, 2), "only changes wide": runs(1, 1, 6),
          "all narrow": runs(1, 1, 2)}
-for name, n in plans.items(): print("%-21s %3d runs" % (name, n))
+for name, n in plans.items(): print(f"{name:<21} {n:3d} runs")
 
 # %% [markdown]
 # "All narrow" is one model, one pair of data sets, and two changes: with and without replay.
@@ -831,11 +832,11 @@ def scope(configs, seeds, hours_per_run, runs_twice=1.5, machine_hours=200,
           work_weeks=2.5, weeks_available=4, overrun=1.5):
     compute = configs * seeds * hours_per_run * runs_twice
     work, machine = work_weeks * overrun / weeks_available, compute / machine_hours
-    print("runs: %d configurations x %d seeds = %d" % (configs, seeds, configs * seeds))
-    print("compute: %.0f machine hours of %.0f available  -> load %.2f"
-          % (compute, machine_hours, machine))
-    print("work: %.1f weeks x %.1f overrun of %d available -> load %.2f"
-          % (work_weeks, overrun, weeks_available, work))
+    print(f"runs: {configs} configurations x {seeds} seeds = {configs * seeds}")
+    print(f"compute: {compute:.0f} machine hours of {machine_hours:.0f} available"
+          f"  -> load {machine:.2f}")
+    print(f"work: {work_weeks:.1f} weeks x {overrun:.1f} overrun of {weeks_available}"
+          f" available -> load {work:.2f}")
     load = max(machine, work)
     print("verdict:", "too big, cut something" if load > 1 else
           "about right" if load > 0.4 else "small: ask a sharper or second question")
@@ -890,8 +891,8 @@ draw_loads({"12 configs, 4 h": first, "6 configs, 2 h": cut,
 def worth(chance, learn):
     return chance + (1 - chance) * learn
 
-print("likely to work, little to learn from failure: %.2f" % worth(0.6, 0.4))
-print("unlikely to work, much to learn from failure: %.2f" % worth(0.3, 0.9))
+print(f"likely to work, little to learn from failure: {worth(0.6, 0.4):.2f}")
+print(f"unlikely to work, much to learn from failure: {worth(0.3, 0.9):.2f}")
 
 # %% [markdown]
 # Yes. It scores 0.93, more than the safer project with 0.76. A risky project is fine when a "no" also tells people something.
@@ -910,7 +911,7 @@ total = 9 * 4
 shares = {"setup and baseline": 20, "main experiment": 30, "controls and seeds": 20,
           "writing and figures": 20, "slack": 10}
 for name, s in shares.items():
-    print("%-20s %3d%%   %4.1f hours" % (name, s, total * s / 100))
+    print(f"{name:<20} {s:3d}%   {total * s / 100:4.1f} hours")
 
 # %%
 # PICTURE: the four weeks with two decision flags. Only draws.
@@ -1004,12 +1005,10 @@ def decide(before, naive_old, replay_old, naive_new, replay_new):
 # CORE: the rule for every buffer size.
 before = accuracy(after_A, A_test)
 naive_old, naive_new = rep[0]
-print("before B %.3f,   without replay: A %.3f, B %.3f"
-      % (before, naive_old, naive_new))
+print(f"before B {before:.3f},   without replay: A {naive_old:.3f}, B {naive_new:.3f}")
 for n, (a, b_) in zip(sizes[1:], rep[1:]):
     recovery, cost, verdict = decide(before, naive_old, a, naive_new, b_)
-    result = (n, recovery, cost, verdict)
-    print("%4d examples   recovery %.2f   cost %6.3f   %s" % result)
+    print(f"{n:4d} examples   recovery {recovery:.2f}   cost {cost:6.3f}   {verdict}")
 
 # %% [markdown]
 # No: 20 examples recover only 0.17 of the loss. With 100 examples, 5% of the data, the recovery is 0.62 and the claim is supported.
@@ -1018,8 +1017,7 @@ for n, (a, b_) in zip(sizes[1:], rep[1:]):
 # CORE: the same rule for the weight penalty.
 for s, (a, b_) in zip(strengths[1:], pen[1:]):
     recovery, cost, verdict = decide(before, naive_old, a, naive_new, b_)
-    result = (s, recovery, cost, verdict)
-    print("penalty %5.3f   recovery %.2f   cost %6.3f   %s" % result)
+    print(f"penalty {s:5.3f}   recovery {recovery:.2f}   cost {cost:6.3f}   {verdict}")
 
 # %% [markdown]
 # No penalty passes. The strongest one recovers 0.74, but it costs 0.41 on the new task.
@@ -1031,10 +1029,10 @@ for s, (a, b_) in zip(strengths[1:], pen[1:]):
 # %%
 # CORE: the wrong comparison, next to the right one.
 few_old = rep[1][0]
-print("wrong: replay_old / before       = %.2f" % (few_old / before))
-print("same wrong number without replay = %.2f" % (naive_old / before))
-print("right: share of the loss         = %.2f"
-      % ((few_old - naive_old) / (before - naive_old)))
+print(f"wrong: replay_old / before       = {few_old / before:.2f}")
+print(f"same wrong number without replay = {naive_old / before:.2f}")
+print("right: share of the loss         = "
+      f"{(few_old - naive_old) / (before - naive_old):.2f}")
 
 # %% [markdown]
 # The wrong number is 0.52, so it seems to pass the limit of half. But with no replay at all it is already 0.43. Always subtract what you have without the method.

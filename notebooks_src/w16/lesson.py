@@ -626,6 +626,7 @@ def gradient_by_distance(scale, use_tanh, T=40, n=32, seed=0):
 #
 # | Code | What it does |
 # |---|---|
+# | `torch.linalg.eigvals(W)` | Measures the growth factor of `W`. You need not know how. |
 # | `W * scale / ...max()` | Sets the growth factor of `W` to `scale`. |
 # | `h = W @ h + ...` | One step, with some random input. |
 # | `h.retain_grad()` | Asks PyTorch to keep the gradient of this state. |
@@ -846,6 +847,9 @@ with torch.no_grad():
 
 # %% [markdown]
 # **Notice:** `fork_rng` keeps the random numbers of the later cells unchanged.
+#
+# `nn.LSTM` gives back two things: the hidden states of all steps, and a pair with the last hidden state and the last cell state.
+# So `_, (h_ref, c_ref) = ...` puts the first thing into `_`, a name for what we do not need, and it gives each part of the pair a name of its own.
 
 # %%
 # CORE: compare the last states.
@@ -1122,6 +1126,7 @@ def train_reversal(attend, steps=600):
 # | `torch.randint(4, 11, ...)` | A length from 4 to 10 for this batch. |
 # | `y = x.flip(1)` | The target is the input reversed. |
 # | `model(x, y)` | Teacher forcing. |
+# | `logits.reshape(-1, K)` | The loss wants one row of scores for each symbol. `-1` means: work out this size for me (week 10). So (64, n, K) becomes (64 · n, K), and `y.reshape(-1)` becomes one list of 64 · n targets. |
 # | `CosineAnnealingLR` | Large steps first, then smaller (week 11). |
 # | `clip_grad_norm_` | Gradient clipping. |
 

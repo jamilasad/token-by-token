@@ -27,7 +27,12 @@ def softmax(z):
 #
 # <details><summary>Hint</summary>
 #
-# $\log \pi(a) = \theta_a - \log \sum_k e^{\theta_k}$. Differentiate each term. The second gives you the probabilities back.
+# $\log \pi(a) = \theta_a - \log \sum_k e^{\theta_k}$. Nudge one logit $\theta_i$ and add the slopes of the two terms.
+#
+# 1. **First term.** $\theta_a$ has the slope 1 if $i$ is the token $a$, and 0 if it is another token.
+# 2. **Second term.** The slope of a logarithm is the slope of the inside divided by the inside. The inside is the sum, and only $e^{\theta_i}$ in it changes. So the slope is $e^{\theta_i} / \sum_k e^{\theta_k}$, which is $\pi(i)$. It has a minus sign in front.
+#
+# Do this for every $i$. You get one number for each logit.
 #
 # </details>
 
@@ -46,7 +51,7 @@ for a in range(3):
     for i in range(3):
         d = np.zeros(3); d[i] = 1e-5
         num[i] = (np.log(softmax(theta + d)[a]) - np.log(softmax(theta - d)[a])) / 2e-5
-    assert np.allclose(grad_log_pi(theta, a), num, atol=1e-6), "does not match a numerical derivative for action %d" % a
+    assert np.allclose(grad_log_pi(theta, a), num, atol=1e-6), f"does not match a numerical derivative for action {a}"
 avg = sum(softmax(theta)[a] * grad_log_pi(theta, a) for a in range(3))
 assert np.allclose(avg, 0), "averaged over the policy this gradient must be zero"
 print("✓ Exercise 1   and its average under the policy is zero, which is why a baseline adds no bias")
@@ -137,8 +142,10 @@ assert np.allclose(g[:2].mean(axis=1), 0, atol=1e-9) and np.allclose(g[:2].std(a
 assert np.allclose(g[2], 0), "a group in which all rewards are equal teaches nothing"
 assert b[0, 2] > 0 and b[1, 1] < 0, "check batch_adv: it subtracts one number from everything"
 assert g[0, 2] < 0 and g[1, 1] > 0, "check group_adv: it should compare answers to the same prompt"
-print("batch baseline praises the worst easy answer (%+.2f) and blames the best hard one (%+.2f)" % (b[0, 2], b[1, 1]))
-print("group baseline does the opposite:             %+.2f and %+.2f" % (g[0, 2], g[1, 1]))
+print(f"batch baseline praises the worst easy answer ({b[0, 2]:+.2f})"
+      f" and blames the best hard one ({b[1, 1]:+.2f})")
+print("group baseline does the opposite:             "
+      f"{g[0, 2]:+.2f} and {g[1, 1]:+.2f}")
 print("✓ Exercise 4")
 
 # %% [markdown]
@@ -184,7 +191,8 @@ def gain(adv_fn, lr):
     return np.mean([(train_policy(R, adv_fn, 100, 8, lr, s) - start) / (best - start) for s in range(3)])
 batch_gain = max(gain(batch_adv, lr) for lr in (0.3, 1.0, 3.0))
 group_gain = max(gain(group_adv, lr) for lr in (0.3, 1.0, 3.0))
-print("share of the possible improvement:  batch baseline %.2f   group baseline %.2f   (best of three learning rates each)" % (batch_gain, group_gain))
+print(f"share of the possible improvement:  batch baseline {batch_gain:.2f}"
+      f"   group baseline {group_gain:.2f}   (best of three learning rates each)")
 assert group_gain > 0.8, "with group advantages the policy should get most of the way to the best answers"
 assert group_gain > batch_gain + 0.1, "with prompts this different, a baseline per prompt should win clearly"
 print("✓ Exercise 5")
@@ -229,15 +237,16 @@ for _ in range(200):
     hack = exploit(inp)
     assert weak_reward(inp, hack) == 1.0, "the exploit must earn full reward from the weak checker"
     wrong += hack != truth
-    assert strong_reward(inp, truth) == 1.0, "strong_reward rejects the correct output for %s" % inp
-    assert strong_reward(inp, hack) == float(hack == truth), "strong_reward accepts the exploit for %s" % inp
+    assert strong_reward(inp, truth) == 1.0, f"strong_reward rejects the correct output for {inp}"
+    assert strong_reward(inp, hack) == float(hack == truth), f"strong_reward accepts the exploit for {inp}"
     for _ in range(5):                                       # random attempts must be judged correctly too
         guess = gen.integers(0, 6, size=gen.integers(0, 6)).tolist()
-        assert strong_reward(inp, guess) == float(guess == truth), "wrong verdict for input %s, output %s" % (inp, guess)
+        assert strong_reward(inp, guess) == float(guess == truth), f"wrong verdict for input {inp}, output {guess}"
     if len(truth) > 1:
         assert strong_reward(inp, truth[::-1]) == 0.0, "order must be kept"
 assert wrong > 180, "the exploit should be wrong nearly always"
-print("✓ Exercise 6   the exploit was wrong on %d of 200 inputs and always got full reward" % wrong)
+print(f"✓ Exercise 6   the exploit was wrong on {wrong} of 200 inputs"
+      " and always got full reward")
 
 # %% [markdown]
 # ## Think it through

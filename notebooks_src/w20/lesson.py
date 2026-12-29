@@ -695,6 +695,8 @@ for i, b in enumerate(blocks):
 
 # %% [markdown]
 # **Notice:** `contributions` holds the input and six additions.
+#
+# A line with two `=` signs stores one result in two places. Here the result gets the short name `a`, and it becomes an entry of `contributions`.
 
 # %%
 # CORE: compare the sum with the stack itself.

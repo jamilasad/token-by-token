@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Week 1 · Practice: Python from zero
 #
-# Seven exercises, from a two-line function to a class of your own.
+# Eight exercises, from a two-line function to a class of your own.
 #
 # **How it works**
 #
@@ -286,6 +286,72 @@ print("✓ Exercise 7   the machine writes:", " ".join(line))
 # %% [markdown]
 # That last line is text generation: look at the latest word, choose a likely next one, repeat. The models later in this course do the same thing with a far better way of choosing.
 #
+# ## Exercise 8 · Short and long
+#
+# Three lines are written in the short form. Write each one as a function in the **long** form, with ordinary `if` and `for` lines:
+#
+# 1. `size(word)` does the same as `"long" if len(word) > 3 else "short"`.
+# 2. `positions(words)` does the same as `{w: i for i, w in enumerate(words)}`.
+# 3. `count_letters(words)` does the same as `sum(len(w) for w in words)`. Use `+=`.
+#
+# Then the other way round. `long_words(words)` collects all words with more than 3 letters:
+#
+# ```python
+# result = []
+# for w in words:
+#     if len(w) > 3:
+#         result.append(w)
+# return result
+# ```
+#
+# Write it as one `return` line with a list comprehension.
+#
+# <details><summary>Hint</summary>
+#
+# For 2, start with an empty dictionary `{}` before the loop. For the last one, the `if` stands at the end, inside the brackets: `[... for w in words if ...]`.
+#
+# </details>
+
+# %%
+def size(word):
+    ### BEGIN SOLUTION
+    if len(word) > 3:
+        return "long"
+    else:
+        return "short"
+    ### END SOLUTION
+
+def positions(words):
+    ### BEGIN SOLUTION
+    result = {}
+    for i, w in enumerate(words):
+        result[w] = i
+    return result
+    ### END SOLUTION
+
+def count_letters(words):
+    ### BEGIN SOLUTION
+    total = 0
+    for w in words:
+        total += len(w)
+    return total
+    ### END SOLUTION
+
+def long_words(words):
+    ### BEGIN SOLUTION
+    return [w for w in words if len(w) > 3]
+    ### END SOLUTION
+
+# %%
+six = ["the", "river", "bank", "by", "the", "river"]
+assert size("river") == "long" and size("the") == "short", "river has 5 letters, the has 3"
+assert positions(["the", "river"]) == {"the": 0, "river": 1}, "each word belongs to its index"
+assert positions(six)["the"] == 4, "a word that comes twice keeps its last index, as in the short form"
+assert count_letters(six) == 22 and count_letters([]) == 0, "the six words have 22 letters"
+assert long_words(six) == ["river", "bank", "river"], f"unexpected words: {long_words(six)}"
+print("✓ Exercise 8")
+
+# %% [markdown]
 # ## Think it through
 #
 # No code. Write two or three sentences for each, then compare with the solutions notebook.

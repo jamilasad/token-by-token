@@ -11,13 +11,14 @@
 #
 # 1. Tensors and their three labels
 # 2. A wrong shape that gives no error, and its repair
-# 3. Autograd, checked by hand and against your week 9 formulas
-# 4. A model as a module, and layers that the model cannot see
-# 5. Raw scores, and a softmax applied twice
-# 6. Five lines of training, and one forgotten line
-# 7. A dataset and a data loader
-# 8. A full training run on two spirals, with validation
-# 9. Saving and loading
+# 3. Seven short forms that join and reshape tensors
+# 4. Autograd, checked by hand and against your week 9 formulas
+# 5. A model as a module, and layers that the model cannot see
+# 6. Raw scores, and a softmax applied twice
+# 7. Five lines of training, and one forgotten line
+# 8. A dataset and a data loader
+# 9. A full training run on two spirals, with validation
+# 10. Saving and loading
 #
 # **Three kinds of code cells**
 #
@@ -398,7 +399,7 @@ except RuntimeError as err:
 print("after .float():", a @ v.float())
 
 # %% [markdown]
-# Class labels are different. A label such as "class 0" is a whole number, and PyTorch wants `int64`, also called `Long`. Here `CrossEntropyLoss` is a loss for classes. Section 5 explains it.
+# Class labels are different. A label such as "class 0" is a whole number, and PyTorch wants `int64`, also called `Long`. Here `CrossEntropyLoss` is a loss for classes. Section 6 explains it.
 
 # %%
 # CORE: class labels as decimals.
@@ -434,6 +435,8 @@ x = torch.ones(3).to("cpu")                      # .to(device) would move it
 print(x.device)
 
 # %% [markdown]
+# These are two one-line decisions (week 1), one inside the other: `cuda` if there is one, else `mps` if there is one, else `cpu`.
+#
 # **Notice:** your machine can print `cpu`, `cuda` or `mps`. This notebook stays on the CPU, which is enough for small models.
 #
 # Two tensors in one operation must be on the same device. If one is on a GPU and one on the CPU, you get an error. The message often begins with `Expected all tensors to be on the same device`, but its words differ between machines. The cure is `.to(device)`.
@@ -486,7 +489,77 @@ print("loss:", nn.MSELoss()(off, y.reshape(4, 1)).item())
 # %% [markdown]
 # **Notice:** `nn.MSELoss()` is PyTorch's mean squared error. The one error of 2 gives 4, and 4 divided by 4 is 1.
 #
-# ## 3. Autograd: gradients for free
+# ## 3. Join and reshape
+#
+# **Why now:** you can check whether two shapes fit. Often you must also change them. Seven short forms do nearly all of this work in the later weeks.
+#
+# First, join two tables. `torch.cat` puts them end to end. `torch.stack` puts them on a new axis.
+
+# %%
+# CORE: two tables, joined in two ways.
+top = torch.tensor([[1, 2], [3, 4]])             # shape (2, 2)
+bottom = torch.tensor([[5, 6], [7, 8]])          # shape (2, 2)
+print(torch.cat([top, bottom]))
+print("cat:  ", tuple(torch.cat([top, bottom]).shape))
+print("stack:", tuple(torch.stack([top, bottom]).shape))
+
+# %% [markdown]
+# **Notice:** `cat` gives one longer table with 4 rows. `stack` keeps two tables, one behind the other. So there is one more axis.
+#
+# Next, the same numbers in another shape. A −1 means: work out this size for me.
+
+# %%
+# CORE: 24 numbers in four shapes.
+block = torch.arange(24).reshape(2, 3, 4)
+print("view(2, 12):   ", tuple(block.view(2, 12).shape))
+print("reshape(-1, 4):", tuple(block.reshape(-1, 4).shape))
+print("flatten(0, 1): ", tuple(block.flatten(0, 1).shape))
+print("reshape(-1):   ", tuple(block.reshape(-1).shape))
+
+# %% [markdown]
+# **Notice:** 24 numbers with 4 in each row need 6 rows, so the −1 becomes 6. `flatten(0, 1)` joins the first two axes and gives the same shape.
+#
+# Now take one number from each row. Row 0 gives the number at position `right[0]`, row 1 at `right[1]`, and so on.
+
+# %%
+# CORE: one number from each row, then back to Python and NumPy.
+table = torch.tensor([[0.7, 0.2, 0.1],
+                      [0.1, 0.8, 0.1],
+                      [0.3, 0.3, 0.4]])
+right = torch.tensor([0, 1, 2])
+picked = table[torch.arange(3), right]
+print("picked:", picked)
+print("as a list: ", right.tolist())
+print("as an array:", right.numpy())
+
+# %% [markdown]
+# | Form | What it does |
+# |---|---|
+# | `torch.cat([a, b])` | Puts tables end to end: (2, 2) and (2, 2) give (4, 2). |
+# | `torch.stack([a, b])` | Puts them on a new axis: (2, 2) and (2, 2) give (2, 2, 2). |
+# | `x.view(2, 12)` | The same numbers in a new shape, like `reshape`. |
+# | `x.reshape(-1, 4)` | Works out the first size: (2, 3, 4) gives (6, 4). |
+# | `x.flatten(0, 1)` | Joins the axes 0 and 1: (2, 3, 4) gives (6, 4). |
+# | `p[torch.arange(3), y]` | One item from each row. |
+# | `x.tolist()`, `x.numpy()` | Back to a Python list, back to a NumPy array. |
+#
+# These forms meet in one line that trains every language model from week 16 on. Take 2 texts with 3 places each, and 4 scores for each place. The loss wants one row of scores for each answer. Section 6 explains this loss.
+
+# %%
+# CORE: the loss line of the language models.
+# The dot in 24. makes decimals.
+scores = torch.arange(24.).reshape(2, 3, 4) / 10    # 2 texts, 3 places, 4 scores
+answers = torch.tensor([[0, 1, 2], [3, 0, 1]])      # the right answer at each place
+flat_scores, flat_answers = scores.reshape(-1, 4), answers.reshape(-1)
+print(tuple(flat_scores.shape), tuple(flat_answers.shape))
+print("one loss for all 6 places:", nn.CrossEntropyLoss()(flat_scores, flat_answers).item())
+
+# %% [markdown]
+# **Notice:** 6 rows of scores meet 6 answers.
+#
+# **Keep this:** `cat` makes a tensor longer, `stack` adds an axis, and −1 means "work out this size for me".
+#
+# ## 4. Autograd: gradients for free
 #
 # **Why now:** in week 9 you wrote the backward pass by hand. For each new network you would have to write it again.
 #
@@ -545,9 +618,9 @@ b.grad = None
 print("cleared first:", w.grad, b.grad)
 
 # %% [markdown]
-# During training, `optimizer.zero_grad()` empties the boxes of all weights at once. You meet it in section 6.
+# During training, `optimizer.zero_grad()` empties the boxes of all weights at once. You meet it in section 7.
 #
-# Sometimes you only want a prediction. Inside `torch.no_grad()` PyTorch records nothing.
+# Sometimes you only want a prediction. Inside `torch.no_grad()` PyTorch records nothing. The word `with` opens a block, and it closes the block by itself at the end.
 
 # %%
 # CORE: no recording inside no_grad.
@@ -605,7 +678,7 @@ for n in P:
 # %% [markdown]
 # **Notice:** the differences are zero or tiny rounding errors. From now on you write only the forward pass.
 #
-# ## 4. A model is a module
+# ## 5. A model is a module
 #
 # **Why now:** four loose weight arrays were fine for two layers. A model with a hundred layers needs order.
 #
@@ -670,6 +743,17 @@ print("parameters:", sum(p.numel() for p in MLP(2, 16, 1).parameters()))
 # %% [markdown]
 # **Notice:** 65, not 66. The first layer has 48 and the second has 17.
 #
+# When the layers follow one another, there is a shorter way. `nn.Sequential` runs them in the order in which they stand.
+
+# %%
+# CORE: the same kind of network, without a class.
+short = nn.Sequential(nn.Linear(2, 8), nn.ReLU(), nn.Linear(8, 1))
+print("output shape:", tuple(short(torch.ones(5, 2)).shape))
+print("parameters:", sum(p.numel() for p in short.parameters()))
+
+# %% [markdown]
+# **Notice:** 33 parameters, the same count as `MLP(2, 8, 1)`. `nn.ReLU()` is the ReLU as a layer, and it has no parameters.
+#
 # ### A mistake: layers in a plain list
 #
 # The next model has three layers. Two of them are stored together. The argument `wrap` decides how.
@@ -697,7 +781,7 @@ print("output shape:", broken(torch.randn(4, 2)).shape)
 print("found:", sum(p.numel() for p in broken.parameters()))
 
 # %% [markdown]
-# **Notice:** the forward pass works, but only 24 of 105 numbers are found. The optimizer of section 6 gets only what `parameters()` returns. Let us train and watch one hidden weight.
+# **Notice:** the forward pass works, but only 24 of 105 numbers are found. The optimizer of section 7 gets only what `parameters()` returns. Let us train and watch one hidden weight.
 
 # %%
 # CORE: 50 training steps with the broken model.
@@ -740,7 +824,7 @@ except ValueError as err:
     print("ValueError:", err)
 
 # %% [markdown]
-# ## 5. Scores in, not chances
+# ## 6. Scores in, not chances
 #
 # **Why now:** the model gives numbers out. The loss must know what kind of numbers it gets.
 #
@@ -841,7 +925,7 @@ print(f"softmax twice, loss after 20 steps: {train_scores(True):.3f}")
 #
 # **Notice:** the broken run still learns, only worse. The fix is in the model: `forward` returns the raw scores, with no softmax.
 #
-# ## 6. Five lines, round after round
+# ## 7. Five lines, round after round
 #
 # **Why now:** tensors, gradients, a module and a loss are ready. Now one more part moves the weights.
 #
@@ -881,6 +965,8 @@ loss_fn = nn.MSELoss()
 
 # %% [markdown]
 # Here is round 1. Guess which of the five lines changes the weights.
+#
+# In later weeks, and in other programs, you will see several short steps on one line, with a semicolon `;` between them. It means the same as one step on each line.
 
 # %%
 # CORE: the five lines, once.
@@ -955,7 +1041,7 @@ print("loss, rounds 1 to 8:", [round(v, 2) for v in bad["loss"][:8]])
 draw_line_runs(X, Y, good, bad)
 
 # %% [markdown]
-# ## 7. Data: Dataset and DataLoader
+# ## 8. Data: Dataset and DataLoader
 #
 # **Why now:** the loop wants small groups of examples, the **batches**. Somebody must cut the data and mix it.
 #
@@ -1106,7 +1192,7 @@ print("batch sizes:", [len(x) for x, t in train_loader])
 # %% [markdown]
 # **Notice:** 300 rows give four batches of 64 and one of 44.
 #
-# ## 8. The whole loop, with validation
+# ## 9. The whole loop, with validation
 #
 # **Why now:** all parts are there. Train a real network and measure it on points it has not seen.
 #
@@ -1171,6 +1257,8 @@ with torch.no_grad():
 # %% [markdown]
 # **Notice:** `eval()` does not turn gradients off. For a measurement, use both switches.
 #
+# You will also see `@torch.no_grad()` in the line above a `def`. It switches the recording off for the whole function. This `@` is not the matrix product.
+#
 # For one raw score per point, the loss is `BCEWithLogitsLoss`, binary cross-entropy from scores.
 
 # %%
@@ -1218,10 +1306,12 @@ def train(model, optimizer, epochs):
 # CORE: train with Adam, 80 epochs.
 torch.manual_seed(0)
 model = SpiralNet()
-print("before: loss %.3f, accuracy %.2f" % evaluate(model, val_loader))
+val_loss, val_acc = evaluate(model, val_loader)
+print(f"before: loss {val_loss:.3f}, accuracy {val_acc:.2f}")
 adam = torch.optim.Adam(model.parameters(), lr=0.01)
 adam_history = train(model, adam, epochs=80)
-print("after:  loss %.3f, accuracy %.2f" % evaluate(model, val_loader))
+val_loss, val_acc = evaluate(model, val_loader)
+print(f"after:  loss {val_loss:.3f}, accuracy {val_acc:.2f}")
 
 # %% [markdown]
 # Now change one line, the optimizer. The model, the start weights and the data stay the same.
@@ -1233,7 +1323,8 @@ sgd_model = SpiralNet()
 sgd = torch.optim.SGD(sgd_model.parameters(), lr=0.5)
 train_loader.generator.manual_seed(0)            # the same order of batches
 sgd_history = train(sgd_model, sgd, epochs=80)
-print("SGD:    loss %.3f, accuracy %.2f" % evaluate(sgd_model, val_loader))
+val_loss, val_acc = evaluate(sgd_model, val_loader)
+print(f"SGD:    loss {val_loss:.3f}, accuracy {val_acc:.2f}")
 
 # %%
 # PICTURE: this cell only draws. Look at the figure, not the code.
@@ -1315,7 +1406,7 @@ draw_zero_grad(good_run, bad_run)
 #
 # No error message appears at any point. When a loss starts well and then falls apart, look for `zero_grad` first.
 #
-# ## 9. Save and load
+# ## 10. Save and load
 #
 # **Why now:** the model is trained. Keep it, so that you do not have to train it again.
 #
@@ -1372,6 +1463,7 @@ print("folder still there:", os.path.exists(folder))
 #
 # - Every tensor has a shape, a dtype and a device. Print them first when something fails.
 # - Broadcasting accepts many wrong shapes without a message.
+# - `cat` makes a tensor longer, `stack` adds an axis. In a new shape, −1 is worked out for you.
 # - `backward()` adds to `.grad` and changes no weight.
 # - A module owns its parameters. A plain list hides layers.
 # - `CrossEntropyLoss` wants raw scores.

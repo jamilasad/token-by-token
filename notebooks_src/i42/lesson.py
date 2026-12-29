@@ -407,8 +407,11 @@ draw_memory(lengths_tok, fits)
 # Here are twelve requests. The machine has 4 places.
 
 # %%
+# CORE: the steps that each request needs.
+LENGTHS = [3, 9, 4, 6, 2, 8, 3, 5, 7, 2, 4, 6]
+
+# %%
 # PICTURE: the twelve requests, before we run them.
-LENGTHS = [3, 9, 4, 6, 2, 8, 3, 5, 7, 2, 4, 6]   # steps that each request needs
 draw_lengths(LENGTHS)
 
 # %% [markdown]
@@ -918,8 +921,11 @@ draw_runs(results)
 # Here a customer sends 20 requests within one second, twice.
 
 # %%
-# PICTURE: the arrival times of the 40 requests.
+# CORE: the arrival times in seconds: 20 requests from second 2, and 20 from second 12.
 burst = [2 + 0.05 * i for i in range(20)] + [12 + 0.05 * i for i in range(20)]
+
+# %%
+# PICTURE: the 40 requests on a time line.
 draw_requests(burst)
 
 # %% [markdown]

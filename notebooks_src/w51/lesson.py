@@ -184,12 +184,6 @@ def draw_failures(failures):
     plt.tight_layout(); plt.show()
 
 
-TICKETS = {
-    "keyword vote":   [0.702, 0.713, 0.693, 0.684, 0.690, 0.689, 0.704, 0.738],
-    "student":        [0.761, 0.764, 0.734, 0.738, 0.751, 0.741, 0.749, 0.783],
-    "no pretraining": [0.688, 0.696, 0.707, 0.672, 0.691, 0.691, 0.694, 0.725],
-    "no soft labels": [0.756, 0.762, 0.737, 0.738, 0.759, 0.720, 0.765, 0.783],
-}
 RUN_NAMES = ["kw_v2", "exp_17", "exp_12", "exp_15b"]
 
 
@@ -478,7 +472,9 @@ flipped[0] = -flipped[0]
 print(f"mean {diff.mean():.3f}   with the first sign flipped {flipped.mean():.3f}")
 
 # %% [markdown]
-# One flipped sign already lowers the mean. Now we try **all** patterns: two choices for each of 8 differences gives 256. The share that reaches our mean is the **p-value** (week 27).
+# One flipped sign already lowers the mean. Now we try **all** patterns: two choices for each of 8 differences gives 256. The share that reaches our mean is called the **p-value**.
+#
+# It answers one question: if the two methods were equal, how often would luck alone give a mean at least this large? If the p-value is under 0.05, the usual limit, people call the difference **significant**.
 
 # %%
 # CORE: the exact sign-flip test.
@@ -503,7 +499,8 @@ draw_flips(diff)
 
 # %%
 # CORE: the difference with its interval, and the p-value.
-print("mean difference and interval: %.3f ± %.3f" % mean_interval(diff))
+mean, half = mean_interval(diff)
+print(f"mean difference and interval: {mean:.3f} ± {half:.3f}")
 p = sign_flip_test(records["rotary"], records[BASELINE])
 print(f"p-value with 8 seeds: {p:.4f}   ({round(p * 256)} of 256 patterns)")
 
@@ -672,7 +669,8 @@ my_old = np.array([1, 0, 1, 1, 0, 1, 0, 1, 1, 0], bool)
 my_new = np.array([1, 1, 1, 0, 1, 1, 0, 1, 1, 1], bool)
 better, worse = (~my_old & my_new).sum(), (my_old & ~my_new).sum()
 print("better:", int(better), "  worse:", int(worse))
-print("gain %+.3f, interval %+.3f to %+.3f" % paired_bootstrap(my_old, my_new))
+my_gain, my_low, my_high = paired_bootstrap(my_old, my_new)
+print(f"gain {my_gain:+.3f}, interval {my_low:+.3f} to {my_high:+.3f}")
 
 # %% [markdown]
 # ## 3. Read the failures
@@ -858,6 +856,15 @@ print(f"the scores: {0.75 / 0.70:.2f} times as high")
 
 # %% [markdown]
 # The second bar looks 3.5 times as tall, although the score is only 1.07 times as high. Now the same trick with our four classifiers.
+
+# %%
+# CORE: the scores of the four classifiers, one for each of eight splits (synthetic).
+TICKETS = {
+    "keyword vote":   [0.702, 0.713, 0.693, 0.684, 0.690, 0.689, 0.704, 0.738],
+    "student":        [0.761, 0.764, 0.734, 0.738, 0.751, 0.741, 0.749, 0.783],
+    "no pretraining": [0.688, 0.696, 0.707, 0.672, 0.691, 0.691, 0.694, 0.725],
+    "no soft labels": [0.756, 0.762, 0.737, 0.738, 0.759, 0.720, 0.765, 0.783],
+}
 
 # %%
 # PICTURE: the chart made in a hurry: cut axis, run names, title "Results".

@@ -106,7 +106,7 @@ print("✓ Exercise 3")
 #
 # <details><summary>Hint</summary>
 #
-# `softmax(np.log(ref) + r / beta)`. In `kl`, treat terms with `p = 0` as zero: compute only where `p > 0`.
+# `softmax(np.log(ref) + r / beta)`, because `p · e^c = e^(ln p + c)`: a factor moves into the exponent as a sum. In `kl`, treat terms with `p = 0` as zero: compute only where `p > 0`.
 #
 # </details>
 

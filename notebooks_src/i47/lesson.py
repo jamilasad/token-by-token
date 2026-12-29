@@ -601,8 +601,8 @@ def stream(r, months=6, incidents=8, plain=250):
 # %%
 # CORE: make the data, with its own seed.
 X_s, y_s, month, group = stream(np.random.default_rng(3))
-print("messages:", len(y_s),
-      "  from incidents: %.0f%%" % (100 * (np.bincount(group)[group] > 1).mean()))
+share = (np.bincount(group)[group] > 1).mean()      # groups with more than one message
+print("messages:", len(y_s), f"  from incidents: {share:.0%}")
 
 # %%
 # PICTURE: the six months. Each dot is a message, each square block an incident.
@@ -732,7 +732,7 @@ def fit_curve(n, acc):
     best = None
     for c in np.linspace(0.05, 2, 196):
         A = np.column_stack([np.ones(len(n)), -np.asarray(n, float) ** -c])
-        (a, b), *_ = np.linalg.lstsq(A, acc, rcond=None)
+        a, b = np.linalg.lstsq(A, acc, rcond=None)[0]
         err = ((A @ [a, b] - acc) ** 2).sum()
         if a <= 1 and (best is None or err < best[0]):
             best = (err, a, b, c)
@@ -742,7 +742,7 @@ def fit_curve(n, acc):
 # | Line | Meaning |
 # |---|---|
 # | `for c in ...` | try 196 values of the speed |
-# | `lstsq` | for this $c$, find the best $a$ and $b$ |
+# | `lstsq(...)[0]` | for this $c$, find the best $a$ and $b$. They are the first thing that it returns. |
 # | `err` | the sum of squared gaps |
 # | `a <= 1` | a ceiling above 100% makes no sense |
 

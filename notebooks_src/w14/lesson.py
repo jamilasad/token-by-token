@@ -773,7 +773,7 @@ def group_similarity(m, groups):
 # %%
 # CORE: train with 1 made-up pair for each real pair.
 small_groups = [range(0, 4), range(4, 8), range(8, 12)]
-settings = dict(d=2, batch=50, seed=9, lr=0.02)
+settings = dict(d=2, batch=50, seed=9, lr=0.02)       # the same as {"d": 2, "batch": 50, "seed": 9, "lr": 0.02}
 runs = {n: train(small_data, k=1, steps=n // 50, **settings) for n in
         [0, 2000, 20000, 60000]}
 for n, (m, l) in runs.items():
@@ -836,7 +836,7 @@ draw_mistake(runs[60000], broken[60000], nouns)
 # %%
 # CORE: the fix, side by side.
 for name, m in [("0 negatives", broken[60000][0]), ("1 negative ", runs[60000][0])]:
-    print(name, " between groups: %.2f" % group_similarity(m, small_groups)[1])
+    print(name, f" between groups: {group_similarity(m, small_groups)[1]:.2f}")
 
 # %% [markdown]
 # The lesson page gets 0.97, −0.18 and 0.69 from its own JavaScript run.
@@ -932,9 +932,12 @@ stoi = {w: i for i, w in enumerate(vocab)}
 print(len(vocab), "words in the vocabulary;", "most common:", counts.most_common(5))
 
 # %%
-# PICTURE: which words stand near each noun and person (window of 2).
-topic_of = {n: t for t, d in topics.items() for n in d["nouns"]}
+# CORE: the words we look at from here on: the 20 nouns, then the 8 people.
+topic_of = {n: t for t, d in topics.items() for n in d["nouns"]}      # each noun with its topic
 shown = list(topic_of) + list(royal) + list(common)
+
+# %%
+# PICTURE: which words stand near each noun and person (window of 2).
 draw_pair_counts(make_pairs(sents, stoi), vocab, shown,
                  "The bigger corpus: word (row) beside word (column)")
 
@@ -1241,6 +1244,8 @@ for t, h in hits.items():
 #
 # **Principal component analysis** (PCA) finds the two directions where the points spread most.
 # Then it draws each point along these two.
+#
+# The directions come from `np.linalg.svd`. Week 30 explains this tool. Here we only use the two directions it finds.
 
 # %%
 # CORE: PCA with NumPy's singular value decomposition.
